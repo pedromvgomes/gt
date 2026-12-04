@@ -12,6 +12,7 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -57,9 +58,17 @@ func (c Context) Vars() map[string]string {
 }
 
 // Env returns "KEY=VALUE" pairs suitable for exec.Cmd.Env, layered on top of
-// the parent environment.
+// the parent environment minus the shell-init hand-off variable. That file
+// belongs to the gt command the user typed: a template that runs `gt wt add`
+// with it inherited would write its own path there and move the user's shell.
 func (c Context) Env() []string {
-	env := os.Environ()
+	prefix := shellinit.CDFileEnv + "="
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, prefix) {
+			env = append(env, kv)
+		}
+	}
 	for k, v := range c.Vars() {
 		env = append(env, k+"="+v)
 	}
@@ -207,8 +216,9 @@ func (c Context) InWorktree(dir string) Context {
 // single confirmation: the plan is printed and gated once, and the user's
 // answer covers every worktree. Every worktree has to exist before anything
 // runs, because a template whose WorkDir is missing would otherwise run at the
-// bare root. On the first non-zero exit it stops, naming the worktree and the
-// `gt setup --from <name>` resume point.
+// bare root. On the first non-zero exit it stops, naming the worktree, the
+// worktrees that already completed the plan, and the `gt setup --from <name>`
+// resume point.
 func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, worktrees []string, opts RunOptions) error {
 	if len(worktrees) == 0 {
 		return errors.New("no worktree to run setup in")
@@ -253,20 +263,37 @@ func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, wo
 		return nil
 	}
 
-	for _, dir := range worktrees {
+	for n, dir := range worktrees {
 		c := plan.Ctx.InWorktree(dir)
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> %s\n", dir)
 		for i, t := range templates {
 			_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> [%d/%d] %s\n", i+1, len(templates), t.Name)
 			if err := runTemplate(ctx, inv, t, c); err != nil {
-				return fmt.Errorf(
-					"setup template %q failed in %s: %v\n  resume with: gt setup --from %s",
-					t.Name, dir, err, t.Name)
+				return worktreeFailure(t.Name, dir, worktrees[:n], err)
 			}
 		}
 	}
 	inv.Success("Setup complete")
 	return nil
+}
+
+// worktreeFailure reports a template failing in dir. `gt setup --from <name>`
+// runs the remaining templates in every worktree, so once an earlier worktree
+// has completed the plan the error names it and says the resume reruns
+// templates there, rather than offering the resume line as if it picked up
+// only where the failure happened.
+func worktreeFailure(name, dir string, completed []string, err error) error {
+	if len(completed) == 0 {
+		return fmt.Errorf(
+			"setup template %q failed in %s: %v\n  resume with: gt setup --from %s",
+			name, dir, err, name)
+	}
+	return fmt.Errorf(
+		"setup template %q failed in %s: %v\n"+
+			"  already completed the plan: %s\n"+
+			"  gt setup --from %s runs %q and every template after it in every worktree again,\n"+
+			"  including those; the templates must tolerate a rerun there",
+		name, dir, err, strings.Join(completed, ", "), name, name)
 }
 
 // DetectFromCWD walks up from cwd to find a gt-managed root or a plain git

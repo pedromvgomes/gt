@@ -11,6 +11,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -386,6 +387,28 @@ func TestExecuteExportsGTVarsToRunSteps(t *testing.T) {
 	}
 }
 
+func TestExecuteHidesTheShellInitHandOffFromTemplates(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(shellinit.CDFileEnv, filepath.Join(dir, "outer-cd"))
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "env", Run: `printf '%s' "${GT_CD_FILE-unset}" > "$GT_WORKDIR/cd.txt"`},
+		},
+		Ctx: setup.Context{Root: dir, WorkDir: dir, Layout: setup.LayoutPlain},
+	}
+	if err := setup.Execute(context.Background(), inv, plan, setup.RunOptions{Yes: true}); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "cd.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "unset" {
+		t.Fatalf("template saw %s = %q, want it unset", shellinit.CDFileEnv, got)
+	}
+}
+
 func TestExecutePromptDeclines(t *testing.T) {
 	out := &bytes.Buffer{}
 	inv := testInvocation("n\n", out, out, true)
@@ -680,6 +703,36 @@ func TestExecuteInWorktreesFailureNamesWorktreeAndResumePoint(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error = %v, missing %q", err, want)
 		}
+	}
+}
+
+func TestExecuteInWorktreesLaterFailureNamesCompletedWorktreesAndRerun(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "boom", Run: `[ "$GT_WORKDIR" != "` + worktrees[1] + `" ]`},
+		},
+		Ctx: c,
+	}
+	err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true})
+	if err == nil {
+		t.Fatal("ExecuteInWorktrees() succeeded, want error")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"failed in " + worktrees[1],
+		"already completed the plan: " + worktrees[0],
+		"gt setup --from boom",
+		"every worktree again",
+		"tolerate a rerun",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error = %v, missing %q", err, want)
+		}
+	}
+	if strings.Contains(msg, "resume with:") {
+		t.Fatalf("error = %v, offers a plain resume although %s already completed the plan", err, worktrees[0])
 	}
 }
 
