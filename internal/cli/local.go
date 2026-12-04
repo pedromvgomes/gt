@@ -324,20 +324,29 @@ func newSetupCommand() *spec.Command {
 			if err != nil {
 				return err
 			}
-			templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, setup.SelectOptions{
+			selectOpts := setup.SelectOptions{
 				NoSetup: noSetup.Get(inv),
 				Names:   parseNames(names.Get(inv)),
-			})
-			if err != nil {
-				return err
 			}
-			plan := setup.Plan{Templates: templates, Ctx: rcontext}
-			return setup.Execute(ctx, inv, plan, setup.RunOptions{
+			runOpts := setup.RunOptions{
 				Yes:    yes.Get(inv),
 				Show:   show.Get(inv),
 				DryRun: dryRun.Get(inv),
 				From:   from.Get(inv),
-			})
+			}
+			if rcontext.Layout == setup.LayoutBare {
+				plan, err := setup.BarePlan(cfg.Setup, rcontext, selectOpts)
+				if err != nil {
+					return err
+				}
+				return setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), runOpts)
+			}
+			templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, selectOpts)
+			if err != nil {
+				return err
+			}
+			plan := setup.Plan{Templates: templates, Ctx: rcontext}
+			return setup.Execute(ctx, inv, plan, runOpts)
 		},
 	}
 }

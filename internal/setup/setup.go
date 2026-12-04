@@ -12,6 +12,7 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"go.vipengele.org/cli/spec"
 )
 
 const (
@@ -20,11 +21,12 @@ const (
 )
 
 // Setup phases, exposed to templates as GT_SETUP_PHASE so a single template can
-// branch on what triggered it.
+// branch on what triggered it. A bare layout runs setup only inside its
+// worktrees, never at the bare root, so every bare-layout run is PhaseWorktree:
+// after 'gt clone', after 'gt wt add', and on demand via 'gt setup'.
 const (
-	PhaseClone    = "clone"    // run after 'gt clone' against the default branch
-	PhaseWorktree = "worktree" // run after 'gt wt add' against the new worktree
-	PhaseManual   = "manual"   // run on demand via 'gt setup'
+	PhaseWorktree = "worktree" // run inside a worktree of a bare layout
+	PhaseManual   = "manual"   // run on demand via 'gt setup' in a plain checkout
 )
 
 // Context captures the resolved repository state used to build environment
@@ -64,8 +66,10 @@ func (c Context) Env() []string {
 	return env
 }
 
-// FromBareClone builds a Context for a freshly created gt-managed root.
-func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
+// FromBareRoot builds a Context for a gt-managed root. WorkDir is the
+// default-branch worktree: it is where the repository's committed .gt.yaml is
+// read from, and the first of the worktrees the plan runs in.
+func FromBareRoot(root, defaultBranch, repoURL string) (Context, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return Context{}, fmt.Errorf("resolve root path: %w", err)
@@ -78,7 +82,7 @@ func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
 		Root:          absRoot,
 		WorkDir:       filepath.Join(absRoot, defaultBranch),
 		Layout:        LayoutBare,
-		Phase:         PhaseClone,
+		Phase:         PhaseWorktree,
 		DefaultBranch: defaultBranch,
 		RepoOwner:     owner,
 		RepoName:      name,
@@ -86,9 +90,8 @@ func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
 	}, nil
 }
 
-// FromWorktree builds a Context for a freshly created worktree. Unlike
-// FromBareClone, WorkDir points at the new worktree itself, so repo-declared
-// setup templates run inside it.
+// FromWorktree builds a Context for a freshly created worktree. WorkDir points
+// at the new worktree itself, so repo-declared setup templates run inside it.
 func FromWorktree(root, worktreePath, defaultBranch, repoURL string) (Context, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -114,6 +117,116 @@ func FromWorktree(root, worktreePath, defaultBranch, repoURL string) (Context, e
 	}, nil
 }
 
+// WorktreeTargets returns the worktrees a bare layout's setup plan runs in, in
+// order. The bare root is never one of them: agent configuration rendered there
+// sits above every worktree, so each session started in a worktree loads it a
+// second time on top of the worktree's own.
+func WorktreeTargets(c Context) []string {
+	return []string{filepath.Join(c.Root, c.DefaultBranch)}
+}
+
+// InWorktree returns c re-pointed at one worktree of a bare layout.
+func (c Context) InWorktree(dir string) Context {
+	c.WorkDir = dir
+	c.Phase = PhaseWorktree
+	return c
+}
+
+// ExecuteInWorktrees runs one plan in each of worktrees, in order, behind a
+// single confirmation: the plan is printed and gated once, and the user's
+// answer covers every worktree. Every worktree has to exist before anything
+// runs, because a template whose WorkDir is missing would otherwise run at the
+// bare root. On the first non-zero exit it stops, naming the worktree and the
+// `gt setup --from <name>` resume point.
+func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, worktrees []string, opts RunOptions) error {
+	if len(worktrees) == 0 {
+		return errors.New("no worktree to run setup in")
+	}
+	templates := plan.Templates
+	if opts.From != "" {
+		idx := -1
+		for i, t := range templates {
+			if t.Name == opts.From {
+				idx = i
+				break
+			}
+		}
+		if idx == -1 {
+			return fmt.Errorf("template %q is not in the resolved plan", opts.From)
+		}
+		templates = templates[idx:]
+	}
+
+	if len(templates) == 0 {
+		inv.Info("No setup templates apply.")
+		return nil
+	}
+
+	first := plan.Ctx.InWorktree(worktrees[0])
+	if opts.Show {
+		printDetailed(inv, templates, first.Vars())
+	} else {
+		printTerse(inv, templates, strings.Join(worktrees, ", "))
+	}
+
+	if opts.DryRun {
+		return nil
+	}
+
+	for _, dir := range worktrees {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("setup worktree: %w", err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("setup worktree %s is not a directory", dir)
+		}
+	}
+
+	ok, err := confirmPlan(inv, plan.Untrusted, templates, first.Vars(), opts.Yes)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		inv.Info("Aborted before running setup")
+		return nil
+	}
+
+	for _, dir := range worktrees {
+		c := plan.Ctx.InWorktree(dir)
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> %s\n", dir)
+		for i, t := range templates {
+			_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> [%d/%d] %s\n", i+1, len(templates), t.Name)
+			if err := runTemplate(ctx, inv, t, c); err != nil {
+				return fmt.Errorf(
+					"setup template %q failed in %s: %v\n  resume with: gt setup --from %s",
+					t.Name, dir, err, t.Name)
+			}
+		}
+	}
+	inv.Success("Setup complete")
+	return nil
+}
+
+// confirmPlan applies the plan-wide untrusted gate and the confirmation prompt.
+// An untrusted plan never runs without a TTY unless yes is set, and the
+// warning that its commands come from the repository is written past --quiet,
+// like the question it introduces.
+func confirmPlan(inv *spec.Invocation, untrusted bool, templates []config.Template, vars map[string]string, yes bool) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if untrusted && !inv.Env.IsTerminal(spec.Stdin) {
+		return false, errors.New(
+			"refusing to auto-run repo-declared setup templates without a TTY; re-run with --yes to confirm")
+	}
+	if untrusted {
+		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
+			"These setup templates are declared by the repository's .gt.yaml and will run shell commands."))
+	}
+	return promptConfirm(inv, templates, vars)
+}
+
 // DetectFromCWD walks up from cwd to find a gt-managed root or a plain git
 // repository, then resolves the default branch and origin URL.
 func DetectFromCWD(ctx context.Context, runner git.Runner, cwd string) (Context, error) {
@@ -135,7 +248,7 @@ func detectBare(ctx context.Context, runner git.Runner, root string) (Context, e
 		Root:          root,
 		WorkDir:       filepath.Join(root, defaultBranch),
 		Layout:        LayoutBare,
-		Phase:         PhaseManual,
+		Phase:         PhaseWorktree,
 		DefaultBranch: defaultBranch,
 		RepoOwner:     owner,
 		RepoName:      name,

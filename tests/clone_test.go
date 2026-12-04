@@ -214,6 +214,149 @@ func TestRunInvokesSetupTemplates(t *testing.T) {
 	}
 }
 
+func TestRunExecutesSetupInsideWorktreesNeverAtTheRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "marker", Match: []string{"*"}, Run: `printf '%s' "$GT_SETUP_PHASE" > ran.txt`},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("gt", "ran.txt")); err == nil {
+		t.Fatal("setup ran at the bare root")
+	}
+	data, err := os.ReadFile(filepath.Join("gt", "main", "ran.txt"))
+	if err != nil {
+		t.Fatalf("expected setup to run in the default-branch worktree: %v", err)
+	}
+	if string(data) != "worktree" {
+		t.Fatalf("GT_SETUP_PHASE = %q, want worktree", data)
+	}
+}
+
+func TestRunSetupFailureLeavesWorktreesInPlace(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "boom", Match: []string{"*"}, Run: "exit 1"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "gt setup --from boom") {
+		t.Fatalf("Run() error = %v, want the failing template's resume point", err)
+	}
+	for _, path := range []string{filepath.Join("gt", ".bare"), filepath.Join("gt", "main")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected %s to survive the setup failure: %v", path, err)
+		}
+	}
+}
+
+// repoTemplateRunner checks out a committed .gt.yaml into every worktree it
+// adds, so clone sees a repository that declares its own setup templates.
+type repoTemplateRunner struct {
+	fakeGitRunner
+	gtYAML string
+}
+
+func (r *repoTemplateRunner) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	res, err := r.fakeGitRunner.Run(ctx, dir, args...)
+	if err != nil {
+		return res, err
+	}
+	if len(args) >= 5 && args[1] == "worktree" && args[2] == "add" {
+		target := filepath.Join(dir, args[3])
+		if err := os.WriteFile(filepath.Join(target, ".gt.yaml"), []byte(r.gtYAML), 0o644); err != nil {
+			return git.Result{}, err
+		}
+	}
+	return res, nil
+}
+
+func TestRunRefusesRepoTemplatesWithoutTTY(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &repoTemplateRunner{
+		fakeGitRunner: fakeGitRunner{responses: map[string]git.Result{
+			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+		}},
+		gtYAML: "setup:\n  templates:\n    - name: repo\n      run: touch repo-ran.txt\n",
+	}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "global", Match: []string{"*"}, Run: "touch global-ran.txt"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "without a TTY") {
+		t.Fatalf("Run() error = %v, want the untrusted-template refusal", err)
+	}
+	for _, dir := range []string{"gt", filepath.Join("gt", "main")} {
+		for _, marker := range []string{"repo-ran.txt", "global-ran.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				t.Fatalf("%s ran in %s although the plan was refused", marker, dir)
+			}
+		}
+	}
+}
+
+func TestRunConfirmsRepoAndGlobalTemplatesOnce(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &repoTemplateRunner{
+		fakeGitRunner: fakeGitRunner{responses: map[string]git.Result{
+			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+		}},
+		gtYAML: "setup:\n  templates:\n    - name: repo\n      run: touch repo-ran.txt\n",
+	}
+	var stderr strings.Builder
+	inv := testInvocation("y\n", ioDiscard{}, &stderr, true)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "global", Match: []string{"*"}, Run: "touch global-ran.txt"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if n := strings.Count(stderr.String(), "Run these?"); n != 1 {
+		t.Fatalf("prompted %d times, want 1; stderr = %q", n, stderr.String())
+	}
+	for _, marker := range []string{"repo-ran.txt", "global-ran.txt"} {
+		if _, err := os.Stat(filepath.Join("gt", "main", marker)); err != nil {
+			t.Fatalf("expected %s in the default-branch worktree: %v", marker, err)
+		}
+		if _, err := os.Stat(filepath.Join("gt", marker)); err == nil {
+			t.Fatalf("%s ran at the bare root", marker)
+		}
+	}
+}
+
 func TestRunSkipsSetupWhenNoSetup(t *testing.T) {
 	t.Chdir(t.TempDir())
 	runner := &fakeGitRunner{responses: map[string]git.Result{

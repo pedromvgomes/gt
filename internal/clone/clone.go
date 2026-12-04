@@ -161,34 +161,23 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	}
 
 	if !opts.NoSetup {
-		rcontext, err := setup.FromBareClone(folder, defaultBranch, repoURL)
+		rcontext, err := setup.FromBareRoot(folder, defaultBranch, repoURL)
 		if err != nil {
 			return err
 		}
-		templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, setup.SelectOptions{
-			Names:   opts.SetupNames,
-			NoSetup: opts.NoSetup,
-		})
+		// The repository's own committed .gt.yaml, now checked out in the
+		// default-branch worktree, joins the plan and makes it untrusted; an
+		// explicit --setup subset selects from the global config only.
+		plan, err := setup.BarePlan(cfg.Setup, rcontext, setup.SelectOptions{Names: opts.SetupNames})
 		if err != nil {
 			return err
 		}
-		// Templates committed in the repo's own .gt.yaml (now checked out on the
-		// default branch) run unconditionally. Skip them when --setup names an
-		// explicit subset, which selects from the global config only.
-		untrusted := false
-		if len(opts.SetupNames) == 0 {
-			repoTemplates, err := setup.LoadRepoTemplates(rcontext.WorkDir)
-			if err != nil {
-				return err
-			}
-			untrusted = len(repoTemplates) > 0
-			templates = setup.MergeTemplates(templates, repoTemplates)
-		}
-		if len(templates) == 0 {
+		if len(plan.Templates) == 0 {
 			return nil
 		}
-		plan := setup.Plan{Templates: templates, Ctx: rcontext, Untrusted: untrusted}
-		if err := setup.Execute(ctx, inv, plan, setup.RunOptions{
+		// The worktrees already exist, so a failing template leaves them in
+		// place for `gt setup --from <name>` to resume against.
+		if err := setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), setup.RunOptions{
 			Yes:    opts.YesSetup,
 			Show:   opts.ShowSetup,
 			DryRun: opts.DryRunSetup,
