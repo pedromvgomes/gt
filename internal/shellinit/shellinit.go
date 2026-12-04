@@ -89,7 +89,13 @@ func RecordCD(dir string) error {
 	if !filepath.IsAbs(file) {
 		return fmt.Errorf("record directory for the shell function: %s %q is not an absolute path", CDFileEnv, file)
 	}
-	if err := os.WriteFile(filepath.Clean(file), []byte(dir), 0o600); err != nil {
+	// Writing through a root confines the write to the file's own directory.
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return fmt.Errorf("record directory for the shell function: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.WriteFile(filepath.Base(file), []byte(dir), 0o600); err != nil {
 		return fmt.Errorf("record directory for the shell function: %w", err)
 	}
 	return nil
