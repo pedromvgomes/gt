@@ -193,7 +193,7 @@ func localDefaultBranch(ctx context.Context, runner git.Runner, root string) (st
 	}
 	result, err := runner.Run(ctx, "", absGitDir(root), "remote", "show", "origin")
 	if err != nil {
-		return "", err
+		return "", err // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
 	}
 	if branch := git.ParseDefaultBranch(result.Stdout); branch != "" {
 		return branch, nil

@@ -241,6 +241,22 @@ func TestScratchEnsureFailedFetchCreatesNothing(t *testing.T) {
 	}
 }
 
+func TestScratchEnsureFailedWorktreeAddReportsNotCreated(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeGitRunner{errs: map[string]error{
+		gitDirKey(root, "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/main"): errors.New("boom"),
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+
+	created, err := scratch.Ensure(context.Background(), runner, inv, root, "main")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Ensure() error = %v, want the worktree add failure", err)
+	}
+	if created {
+		t.Fatal("Ensure() created = true after worktree add failed, want false")
+	}
+}
+
 func TestScratchEnsureFetchedGoesStraightToTheWorktree(t *testing.T) {
 	root := makeManagedRoot(t)
 	runner := &fakeGitRunner{}

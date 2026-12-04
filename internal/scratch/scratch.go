@@ -244,7 +244,7 @@ func resolveDefaultBranch(ctx context.Context, runner git.Runner, root string) (
 func currentBranch(ctx context.Context, runner git.Runner, path string) (string, bool) {
 	result, err := runner.Run(ctx, "", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
-		return "", false
+		return "", false // [lydite:exclude_from_mutation][the string is discarded: every caller reads it only when the bool is true]
 	}
 	branch := strings.TrimSpace(result.Stdout)
 	return branch, branch != ""
