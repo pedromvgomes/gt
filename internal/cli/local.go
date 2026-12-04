@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/pedromvgomes/gt/internal/clone"
 	"github.com/pedromvgomes/gt/internal/git"
@@ -9,6 +10,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/setauth"
 	"github.com/pedromvgomes/gt/internal/setssh"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"github.com/pedromvgomes/gt/internal/worktree"
 	"go.vipengele.org/cli/spec"
 )
@@ -353,6 +355,22 @@ func newSetupCommand() *spec.Command {
 			}
 			plan := setup.Plan{Templates: templates, Ctx: rcontext}
 			return setup.Execute(ctx, inv, plan, runOpts)
+		},
+	}
+}
+
+func newShellInitCommand() *spec.Command {
+	return &spec.Command{
+		Name:    "shell-init",
+		Summary: "Print the shell function that lets gt wt add cd into the new worktree (bash, zsh or fish)",
+		Args:    spec.ExactArgs(1),
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			script, err := shellinit.Script(inv.Args[0])
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(inv.Env.Stdout, script)
+			return err
 		},
 	}
 }

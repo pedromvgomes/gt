@@ -12,6 +12,7 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"github.com/pedromvgomes/gt/internal/worktree"
 )
 
@@ -653,5 +654,116 @@ func TestPruneBranchesIgnoresDetachedWorktrees(t *testing.T) {
 	if !strings.Contains(out.String(), "Would delete branch: feature/orphan") ||
 		strings.Contains(out.String(), "feature/active") {
 		t.Fatalf("output = %q, want only feature/orphan flagged", out.String())
+	}
+}
+
+// worktreeAddCDCase runs `wt add feature/new-thing --from main` against a fake
+// git and returns the worktree path and the error Add returned.
+func worktreeAddCDCase(t *testing.T, runner git.Runner, root string, opts worktree.AddOptions) (string, error) {
+	t.Helper()
+	opts.Spec = "feature/new-thing"
+	opts.From = "main"
+	opts.CWD = root
+	err := worktree.Add(context.Background(), runner, quietInvocation(), testConfig(), opts)
+	return filepath.Join(root, "feature", "new-thing"), err
+}
+
+func newWorktreeAddRunner(root string) *fakeGitRunner {
+	return &fakeGitRunner{
+		errs: map[string]error{
+			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/heads/feature/new-thing"): errors.New("missing"),
+		},
+	}
+}
+
+// emptyCDFile stands in for the temp file the shell function creates and
+// points GT_CD_FILE at it.
+func emptyCDFile(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "gt-cd")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(shellinit.CDFileEnv, file)
+	return file
+}
+
+func readCDFile(t *testing.T, file string) string {
+	t.Helper()
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+func TestWorktreeAddRecordsNewWorktreePathForShellFunction(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+
+	path, err := worktreeAddCDCase(t, newWorktreeAddRunner(root), root, worktree.AddOptions{})
+	if err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	if got := readCDFile(t, file); got != path {
+		t.Fatalf("cd file = %q, want %q", got, path)
+	}
+}
+
+func TestWorktreeAddRecordsNothingWithoutCDFile(t *testing.T) {
+	root := makeManagedRoot(t)
+	t.Setenv(shellinit.CDFileEnv, "")
+
+	if _, err := worktreeAddCDCase(t, newWorktreeAddRunner(root), root, worktree.AddOptions{}); err != nil {
+		t.Fatalf("Add() error = %v, want no hand-off attempted", err)
+	}
+}
+
+func TestWorktreeAddRecordsNoPathWhenWorktreeCreationFails(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+	runner := newWorktreeAddRunner(root)
+	path := filepath.Join(root, "feature", "new-thing")
+	runner.errs[gitDirKey(root, "worktree", "add", "--no-track", "-b", "feature/new-thing", path, "origin/main")] = errors.New("worktree add failed")
+
+	if _, err := worktreeAddCDCase(t, runner, root, worktree.AddOptions{}); err == nil {
+		t.Fatal("Add() succeeded, want the worktree add failure")
+	}
+	if got := readCDFile(t, file); got != "" {
+		t.Fatalf("cd file = %q, want it left empty", got)
+	}
+}
+
+// setupFailingRunner checks out a worktree whose committed .gt.yaml declares a
+// setup template that exits non-zero.
+type setupFailingRunner struct {
+	*fakeGitRunner
+}
+
+func (r setupFailingRunner) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	res, err := r.fakeGitRunner.Run(ctx, dir, args...)
+	if target, ok := worktreeAddTarget(dir, args); ok && err == nil {
+		body := "setup:\n  templates:\n    - name: broken\n      run: exit 7\n"
+		if werr := os.WriteFile(filepath.Join(target, ".gt.yaml"), []byte(body), 0o644); werr != nil {
+			return git.Result{}, werr
+		}
+	}
+	return res, err
+}
+
+func TestWorktreeAddRecordsNoPathWhenSetupFails(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+	runner := setupFailingRunner{newWorktreeAddRunner(root)}
+
+	path, err := worktreeAddCDCase(t, runner, root, worktree.AddOptions{YesSetup: true})
+	if err == nil || !strings.Contains(err.Error(), `setup template "broken" failed`) {
+		t.Fatalf("Add() error = %v, want the setup failure", err)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("worktree %s was not created: %v", path, statErr)
+	}
+	if got := readCDFile(t, file); got != "" {
+		t.Fatalf("cd file = %q, want it left empty", got)
 	}
 }

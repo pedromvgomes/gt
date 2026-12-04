@@ -118,6 +118,10 @@ command gt setup
   flag --show bool default=false "show full template bodies before prompting"
   flag --yes bool default=false "skip the confirmation prompt"
   exclusive: no-setup setup
+command gt shell-init
+  aliases: -
+  summary: Print the shell function that lets gt wt add cd into the new worktree (bash, zsh or fish)
+  args: exactly 1 argument
 command gt wt
   aliases: worktree
   summary: Manage gt worktrees

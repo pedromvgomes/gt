@@ -133,6 +133,16 @@ prompt_completion() {
   esac
 }
 
+# shell_init_hint names the line each shell's rc file needs for 'gt wt add' to
+# cd into the worktree it creates. The installer edits no rc file itself.
+# shellcheck disable=SC2016 # the lines are printed for the user to paste, unexpanded
+shell_init_hint() {
+  echo "To let 'gt wt add' cd into the new worktree, add the line for your shell to its rc file:"
+  echo '  bash (~/.bashrc):                  eval "$(gt shell-init bash)"'
+  echo '  zsh  (~/.zshrc):                   eval "$(gt shell-init zsh)"'
+  echo '  fish (~/.config/fish/config.fish): gt shell-init fish | source'
+}
+
 main() {
   need_cmd curl
   need_cmd tar
@@ -176,6 +186,7 @@ main() {
   fi
 
   echo "gt installed at $dir/gt"
+  shell_init_hint
 }
 
 main "$@"

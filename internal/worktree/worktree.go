@@ -13,6 +13,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -74,7 +75,12 @@ func Add(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if err := createWorktree(ctx, runner, inv, root, worktreePath, branch, opts); err != nil {
 		return err
 	}
-	return runWorktreeSetup(ctx, runner, inv, root, worktreePath, opts)
+	if err := runWorktreeSetup(ctx, runner, inv, root, worktreePath, opts); err != nil {
+		return err
+	}
+	// The path reaches the shell function only once setup succeeds, so a
+	// failed add leaves the shell where it was.
+	return shellinit.RecordCD(worktreePath)
 }
 
 func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, worktreePath, branch string, opts AddOptions) error {
