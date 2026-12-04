@@ -201,11 +201,12 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	return scratchErr
 }
 
-// ensureScratch creates the scratch worktree for a fresh clone. On failure it
+// ensureScratch creates the scratch worktree for a fresh clone, from the fetch
+// clone has just made rather than a second one of its own. On failure it
 // warns, naming `gt scratch` as the retry, and returns the error so the clone
 // can still exit non-zero after finishing everything else.
 func ensureScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, folder, defaultBranch string) error {
-	if _, err := scratch.Ensure(ctx, runner, inv, folder, defaultBranch); err != nil {
+	if _, err := scratch.EnsureFetched(ctx, runner, inv, folder, defaultBranch); err != nil {
 		inv.Warning("Could not create the scratch worktree: %v", err)
 		return fmt.Errorf("create scratch worktree: %w; run 'gt scratch' inside %s to retry", err, folder)
 	}

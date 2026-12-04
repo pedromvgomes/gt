@@ -9,6 +9,7 @@ package shellinit
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -76,12 +77,19 @@ func Script(shell string) (string, error) {
 // RecordCD writes dir to the file named by GT_CD_FILE, so the shell function
 // changes into it once gt exits. With GT_CD_FILE unset or empty gt was not
 // started through the function, and RecordCD does nothing.
+//
+// The shell function always names a mktemp file, which is an absolute path.
+// A relative one is refused rather than resolved against whatever directory
+// gt happens to run in, where it would write into the user's tree.
 func RecordCD(dir string) error {
 	file := os.Getenv(CDFileEnv)
 	if file == "" {
 		return nil
 	}
-	if err := os.WriteFile(file, []byte(dir), 0o600); err != nil {
+	if !filepath.IsAbs(file) {
+		return fmt.Errorf("record directory for the shell function: %s %q is not an absolute path", CDFileEnv, file)
+	}
+	if err := os.WriteFile(filepath.Clean(file), []byte(dir), 0o600); err != nil {
 		return fmt.Errorf("record directory for the shell function: %w", err)
 	}
 	return nil

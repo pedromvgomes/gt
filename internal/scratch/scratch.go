@@ -63,13 +63,25 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, opts Opti
 }
 
 // Ensure creates the scratch worktree at <root>/scratch, detached at
-// origin/<defaultBranch>, and reports whether it created it. An existing
+// origin/<defaultBranch>, and reports whether it created it. It fetches origin
+// first, so the worktree starts at the remote's current tip. An existing
 // scratch worktree is left exactly as it is, never reset: it may hold the
 // user's uncommitted work. An empty defaultBranch is resolved from origin.
 //
 // Scratch is detached because the default branch is already checked out in
 // its own worktree, and a branch can be checked out in only one worktree.
 func Ensure(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, defaultBranch string) (bool, error) {
+	return ensure(ctx, runner, inv, root, defaultBranch, true)
+}
+
+// EnsureFetched is Ensure without the fetch, for a caller that fetched origin
+// itself moments earlier — clone, right after its own fetch — where a second
+// round-trip to the remote would find nothing new.
+func EnsureFetched(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, defaultBranch string) (bool, error) {
+	return ensure(ctx, runner, inv, root, defaultBranch, false)
+}
+
+func ensure(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, defaultBranch string, fetch bool) (bool, error) {
 	// Every git call passes an empty dir, so --git-dir has to be absolute.
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -81,9 +93,11 @@ func Ensure(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, 
 	} else if !os.IsNotExist(err) {
 		return false, fmt.Errorf("stat scratch worktree: %w", err)
 	}
-	inv.Info("Fetching latest from origin...")
-	if err := fetchOrigin(ctx, runner, root); err != nil {
-		return false, err
+	if fetch {
+		inv.Info("Fetching latest from origin...")
+		if err := fetchOrigin(ctx, runner, root); err != nil {
+			return false, err
+		}
 	}
 	if defaultBranch == "" {
 		if defaultBranch, err = resolveDefaultBranch(ctx, runner, root); err != nil {
@@ -139,7 +153,8 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if err != nil {
 		return err
 	}
-	if !onBranch(ctx, runner, path) {
+	branch, onBranch := currentBranch(ctx, runner, path)
+	if !onBranch {
 		if _, err := runner.Run(ctx, "", "-C", path, "switch", "--detach", "origin/"+defaultBranch); err != nil {
 			return err
 		}
@@ -159,7 +174,7 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if _, err := runner.Run(ctx, "", "-C", path, "fetch", "origin"); err != nil {
 		return err
 	}
-	if _, err := runner.Run(ctx, "", "-C", path, "checkout", "-B", "scratch", "origin/"+source); err != nil {
+	if _, err := runner.Run(ctx, "", "-C", path, "checkout", "-B", branch, "origin/"+source); err != nil {
 		return err
 	}
 	inv.Success("Scratch reset to origin/%s", source)
@@ -222,11 +237,17 @@ func resolveDefaultBranch(ctx context.Context, runner git.Runner, root string) (
 	return "main", nil
 }
 
-// onBranch reports whether the worktree at path has a branch checked out.
-// symbolic-ref fails on a detached HEAD, which is how scratch is created.
-func onBranch(ctx context.Context, runner git.Runner, path string) bool {
-	_, err := runner.Run(ctx, "", "-C", path, "symbolic-ref", "--quiet", "HEAD")
-	return err == nil
+// currentBranch returns the branch checked out in the worktree at path, and
+// whether there is one. symbolic-ref fails on a detached HEAD, which is how
+// scratch is created; `gt scratch --branch` puts it on a branch of the user's
+// choosing, which a reset has to keep rather than replace.
+func currentBranch(ctx context.Context, runner git.Runner, path string) (string, bool) {
+	result, err := runner.Run(ctx, "", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return "", false
+	}
+	branch := strings.TrimSpace(result.Stdout)
+	return branch, branch != ""
 }
 
 func localBranchExists(ctx context.Context, runner git.Runner, root, branch string) (bool, error) {

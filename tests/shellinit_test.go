@@ -59,6 +59,9 @@ func TestShellInitRejectsUnsupportedShell(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Script(%q) = %q, want an error", shell, got)
 			}
+			if got != "" {
+				t.Fatalf("Script(%q) = %q alongside its error, want no script", shell, got)
+			}
 			if !strings.Contains(err.Error(), "bash, zsh, fish") {
 				t.Fatalf("Script(%q) error = %v, want the supported shells named", shell, err)
 			}
@@ -243,6 +246,19 @@ func TestRecordCDWritesPathToCDFile(t *testing.T) {
 	}
 	if string(got) != "/some/worktree" {
 		t.Fatalf("cd file = %q, want %q", got, "/some/worktree")
+	}
+}
+
+func TestRecordCDRefusesARelativeCDFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv(shellinit.CDFileEnv, filepath.Join("sub", "..", "cd"))
+	err := shellinit.RecordCD("/some/worktree")
+	if err == nil || !strings.Contains(err.Error(), "not an absolute path") {
+		t.Fatalf("RecordCD() error = %v, want a relative GT_CD_FILE refused", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cd")); !os.IsNotExist(err) {
+		t.Fatalf("RecordCD() wrote into the working directory (stat error %v)", err)
 	}
 }
 

@@ -82,8 +82,6 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"--git-dir=.bare", "rev-parse", "refs/heads/trunk"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},
 		{"--git-dir=.bare", "worktree", "add", "trunk", "trunk"},
-		{gitDir(root), "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
-		{gitDir(root), "fetch", "origin", "--prune"},
 		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {
@@ -319,11 +317,11 @@ func TestRunReportsAScratchFailureAfterFinishingTheClone(t *testing.T) {
 			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
 		},
 		errs: map[string]error{
-			gitDirKey(root, "fetch", "origin", "--prune"): errors.New("boom"),
+			gitDirKey(root, "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/main"): errors.New("boom"),
 		},
 	}
-	var stdout strings.Builder
-	inv := testInvocation("", &stdout, ioDiscard{}, false)
+	var stdout, stderr strings.Builder
+	inv := testInvocation("", &stdout, &stderr, false)
 	cfg := config.Default()
 	cfg.Setup = config.Setup{Templates: []config.Template{
 		{Name: "marker", Match: []string{"*"}, Run: `touch "$GT_WORKDIR/setup-ran.txt"`},
@@ -345,6 +343,9 @@ func TestRunReportsAScratchFailureAfterFinishingTheClone(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "scratch") {
 		t.Fatalf("stdout = %q, want no scratch worktree listed or set up", stdout.String())
+	}
+	if want := "Could not create the scratch worktree: boom"; !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr = %q, missing %q", stderr.String(), want)
 	}
 }
 
@@ -865,6 +866,9 @@ type fakeGitRunner struct {
 func (f *fakeGitRunner) Run(_ context.Context, dir string, args ...string) (git.Result, error) {
 	f.calls = append(f.calls, append([]string(nil), args...))
 	key := strings.Join(args, " ")
+	if err := f.errs[key]; err != nil {
+		return git.Result{}, err
+	}
 	if len(args) == 4 && reflect.DeepEqual(args[:2], []string{"clone", "--bare"}) {
 		if err := os.MkdirAll(args[3], 0o755); err != nil {
 			return git.Result{}, err
@@ -874,9 +878,6 @@ func (f *fakeGitRunner) Run(_ context.Context, dir string, args ...string) (git.
 		if err := os.MkdirAll(target, 0o755); err != nil {
 			return git.Result{}, err
 		}
-	}
-	if err := f.errs[key]; err != nil {
-		return git.Result{}, err
 	}
 	if result, ok := f.responses[key]; ok {
 		return result, nil

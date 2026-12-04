@@ -76,6 +76,7 @@ func TestScratchResetOnABranchChecksOutScratchFromSelectedBranch(t *testing.T) {
 		gitDirKey(root, "remote", "show", "origin"): {
 			Stdout: "  HEAD branch: main\n",
 		},
+		"-C " + path + " symbolic-ref --quiet --short HEAD": {Stdout: "scratch\n"},
 	}}
 	var stderr bytes.Buffer
 	inv := testInvocation("develop\n", ioDiscard{}, &stderr, true)
@@ -98,6 +99,29 @@ func TestScratchResetOnABranchChecksOutScratchFromSelectedBranch(t *testing.T) {
 	gotSuffix := runner.calls[len(runner.calls)-3:]
 	if !reflect.DeepEqual(gotSuffix, wantSuffix) {
 		t.Fatalf("call suffix = %#v, want %#v", gotSuffix, wantSuffix)
+	}
+}
+
+func TestScratchResetKeepsTheBranchScratchIsOn(t *testing.T) {
+	root := makeManagedRoot(t)
+	path := filepath.Join(root, "scratch")
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
+	}}
+
+	create := testInvocation("scratch-exp\nmain\n", ioDiscard{}, ioDiscard{}, true)
+	if err := scratch.Run(context.Background(), runner, create, scratch.Options{CWD: root, Branch: true, NoSetup: true}); err != nil {
+		t.Fatalf("Run(--branch) error = %v", err)
+	}
+	runner.responses["-C "+path+" symbolic-ref --quiet --short HEAD"] = git.Result{Stdout: "scratch-exp\n"}
+
+	reset := testInvocation("develop\n", ioDiscard{}, ioDiscard{}, true)
+	if err := scratch.Run(context.Background(), runner, reset, scratch.Options{CWD: root, Reset: true}); err != nil {
+		t.Fatalf("Run(--reset) error = %v", err)
+	}
+	want := []string{"-C", path, "checkout", "-B", "scratch-exp", "origin/develop"}
+	if got := runner.calls[len(runner.calls)-1]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("last call = %#v, want %#v", got, want)
 	}
 }
 
@@ -175,6 +199,69 @@ func TestScratchEnsureCreatesDetachedAtOriginDefault(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runner.calls, want) {
 		t.Fatalf("git calls = %#v, want %#v", runner.calls, want)
+	}
+}
+
+func TestScratchEnsureReportsFetchingAndCreating(t *testing.T) {
+	root := makeManagedRoot(t)
+	var stderr bytes.Buffer
+	inv := testInvocation("", ioDiscard{}, &stderr, false)
+
+	if _, err := scratch.Ensure(context.Background(), &fakeGitRunner{}, inv, root, "main"); err != nil {
+		t.Fatalf("Ensure() error = %v", err)
+	}
+	got := stderr.String()
+	fetching := strings.Index(got, "Fetching latest from origin...")
+	creating := strings.Index(got, "Creating scratch worktree...")
+	if fetching < 0 || creating < 0 || fetching > creating {
+		t.Fatalf("stderr = %q, want the fetch reported and then the creation", got)
+	}
+}
+
+func TestScratchEnsureFailedFetchCreatesNothing(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeGitRunner{errs: map[string]error{
+		gitDirKey(root, "fetch", "origin", "--prune"): errors.New("offline"),
+	}}
+	var stderr bytes.Buffer
+	inv := testInvocation("", ioDiscard{}, &stderr, false)
+
+	created, err := scratch.Ensure(context.Background(), runner, inv, root, "main")
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("Ensure() error = %v, want the fetch failure", err)
+	}
+	if created {
+		t.Fatal("Ensure() created = true after the fetch failed, want false")
+	}
+	if hasCall(runner.calls, []string{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/main"}) {
+		t.Fatalf("git calls = %#v, want no worktree added after the fetch failed", runner.calls)
+	}
+	if strings.Contains(stderr.String(), "Creating scratch worktree...") {
+		t.Fatalf("stderr = %q, reports a creation that never happened", stderr.String())
+	}
+}
+
+func TestScratchEnsureFetchedGoesStraightToTheWorktree(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeGitRunner{}
+	var stderr bytes.Buffer
+	inv := testInvocation("", ioDiscard{}, &stderr, false)
+
+	created, err := scratch.EnsureFetched(context.Background(), runner, inv, root, "trunk")
+	if err != nil {
+		t.Fatalf("EnsureFetched() error = %v", err)
+	}
+	if !created {
+		t.Fatal("EnsureFetched() created = false, want true")
+	}
+	want := [][]string{
+		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
+	}
+	if !reflect.DeepEqual(runner.calls, want) {
+		t.Fatalf("git calls = %#v, want %#v", runner.calls, want)
+	}
+	if got := stderr.String(); strings.Contains(got, "Fetching") || !strings.Contains(got, "Creating scratch worktree...") {
+		t.Fatalf("stderr = %q, want the creation reported and no fetch", got)
 	}
 }
 
@@ -287,7 +374,7 @@ func TestScratchResetWhenDetachedSwitchesToOriginDefault(t *testing.T) {
 			gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
 		},
 		errs: map[string]error{
-			"-C " + path + " symbolic-ref --quiet HEAD": errors.New("detached"),
+			"-C " + path + " symbolic-ref --quiet --short HEAD": errors.New("detached"),
 		},
 	}
 	var stderr bytes.Buffer
@@ -297,7 +384,7 @@ func TestScratchResetWhenDetachedSwitchesToOriginDefault(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	wantSuffix := [][]string{
-		{"-C", path, "symbolic-ref", "--quiet", "HEAD"},
+		{"-C", path, "symbolic-ref", "--quiet", "--short", "HEAD"},
 		{"-C", path, "switch", "--detach", "origin/main"},
 	}
 	if got := runner.calls[len(runner.calls)-2:]; !reflect.DeepEqual(got, wantSuffix) {

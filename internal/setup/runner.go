@@ -55,13 +55,11 @@ func Execute(ctx context.Context, inv *spec.Invocation, plan Plan, opts RunOptio
 		return nil
 	}
 
-	ok, err := confirmPlan(inv, plan.Untrusted, templates, plan.Ctx.Vars(), opts.Yes)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	if err := confirmPlan(inv, plan.Untrusted, templates, plan.Ctx.Vars(), opts.Yes); errors.Is(err, errDeclined) {
 		inv.Info("Aborted before running setup")
 		return nil
+	} else if err != nil {
+		return err
 	}
 
 	for i, t := range templates {
@@ -91,24 +89,36 @@ func templatesFrom(templates []config.Template, from string) ([]config.Template,
 	return nil, fmt.Errorf("template %q is not in the resolved plan", from)
 }
 
+// errDeclined is confirmPlan's answer when the user says no: not a failure,
+// so every entry point reports it and returns nil.
+var errDeclined = errors.New("setup declined")
+
 // confirmPlan is the plan-wide gate every entry point applies once before
-// running anything. yes skips it entirely. An untrusted plan never runs without
-// a TTY otherwise, and the warning that its commands come from the repository
-// is written past --quiet, like the question it introduces: it is what tells
-// the user the commands they are confirming are not from their own config.
-func confirmPlan(inv *spec.Invocation, untrusted bool, templates []config.Template, vars map[string]string, yes bool) (bool, error) {
+// running anything; a nil error means run the plan. yes skips it entirely. An
+// untrusted plan never runs without a TTY otherwise, and the warning that its
+// commands come from the repository is written past --quiet, like the
+// question it introduces: it is what tells the user the commands they are
+// confirming are not from their own config.
+func confirmPlan(inv *spec.Invocation, untrusted bool, templates []config.Template, vars map[string]string, yes bool) error {
 	if yes {
-		return true, nil
+		return nil
 	}
 	if untrusted && !inv.Env.IsTerminal(spec.Stdin) {
-		return false, errors.New(
+		return errors.New(
 			"refusing to auto-run repo-declared setup templates without a TTY; re-run with --yes to confirm")
 	}
 	if untrusted {
 		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
 			"These setup templates are declared by the repository's .gt.yaml and will run shell commands."))
 	}
-	return promptConfirm(inv, templates, vars)
+	ok, err := promptConfirm(inv, templates, vars)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errDeclined
+	}
+	return nil
 }
 
 func printTerse(inv *spec.Invocation, templates []config.Template, root string) {

@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -634,7 +635,8 @@ func TestExecuteInWorktreesConfirmsOncePerPlan(t *testing.T) {
 
 func TestExecuteInWorktreesDeclinedRunsNowhere(t *testing.T) {
 	_, worktrees, c := bareLayout(t)
-	inv := testInvocation("n\n", ioDiscard{}, ioDiscard{}, true)
+	stderr := &bytes.Buffer{}
+	inv := testInvocation("n\n", ioDiscard{}, stderr, true)
 	plan := setup.Plan{
 		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
 		Ctx:       c,
@@ -647,6 +649,36 @@ func TestExecuteInWorktreesDeclinedRunsNowhere(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
 			t.Fatalf("template ran in %s after the plan was declined", dir)
 		}
+	}
+	if !strings.Contains(stderr.String(), "Aborted before running setup") {
+		t.Fatalf("stderr = %q, want the decline reported", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "Setup complete") {
+		t.Fatalf("stderr = %q, reports setup complete after the plan was declined", stderr.String())
+	}
+}
+
+func TestExecuteInWorktreesNumbersEachTemplateAndReportsCompletion(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	inv := testInvocation("", stdout, stderr, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "first", Run: "true"},
+			{Name: "second", Run: "true"},
+		},
+		Ctx: c,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	for _, want := range []string{"\n==> [1/2] first\n", "\n==> [2/2] second\n"} {
+		if n := strings.Count(stdout.String(), want); n != len(worktrees) {
+			t.Fatalf("stdout = %q, has %q %d times, want once per worktree", stdout.String(), want, n)
+		}
+	}
+	if !strings.Contains(stderr.String(), "Setup complete") {
+		t.Fatalf("stderr = %q, want setup reported complete", stderr.String())
 	}
 }
 
@@ -899,5 +931,120 @@ func TestBothEntryPointsRefuseAnUntrustedPlanWithoutATTYIdentically(t *testing.T
 		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
 			t.Fatalf("untrusted template ran in %s without a TTY", dir)
 		}
+	}
+}
+
+// newWorktreeVars runs RunInNewWorktree against a worktree whose .gt.yaml
+// records the default branch and repository URL its template was handed, and
+// returns them as "<branch>|<url>".
+func newWorktreeVars(t *testing.T, responses map[string]git.Result, errs map[string]error) (string, error) {
+	t.Helper()
+	root := makeManagedRoot(t)
+	wt := filepath.Join(root, "feature", "x")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gtYAML := "setup:\n  templates:\n    - name: vars\n      run: printf '%s|%s' \"$GT_DEFAULT_BRANCH\" \"$GT_REPO_URL\" > vars.txt\n"
+	if err := os.WriteFile(filepath.Join(wt, ".gt.yaml"), []byte(gtYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keyed := func(m map[string]git.Result) map[string]git.Result {
+		out := map[string]git.Result{}
+		for k, v := range m {
+			out[gitDir(root)+" "+k] = v
+		}
+		return out
+	}
+	keyedErrs := map[string]error{}
+	for k, v := range errs {
+		keyedErrs[gitDir(root)+" "+k] = v
+	}
+	runner := &fakeGitRunner{responses: keyed(responses), errs: keyedErrs}
+	if err := setup.RunInNewWorktree(context.Background(), runner, quietInvocation(), root, wt, setup.RunOptions{Yes: true}); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(wt, "vars.txt"))
+	if err != nil {
+		t.Fatalf("expected the worktree's template to run: %v", err)
+	}
+	return string(data), nil
+}
+
+func TestRunInNewWorktreeResolvesTheDefaultBranch(t *testing.T) {
+	const (
+		symref     = "symbolic-ref --short refs/remotes/origin/HEAD"
+		remoteShow = "remote show origin"
+	)
+	missing := errors.New("not set")
+	cases := map[string]struct {
+		responses map[string]git.Result
+		errs      map[string]error
+		want      string
+	}{
+		"local origin/HEAD wins over the network": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "origin/develop\n"},
+				remoteShow: {Stdout: "  HEAD branch: other\n"},
+			},
+			want: "develop",
+		},
+		"a leading slash is stripped": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "/trunk\n"},
+				remoteShow: {Stdout: "  HEAD branch: other\n"},
+			},
+			want: "trunk",
+		},
+		"an empty origin/HEAD asks origin": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "\n"},
+				remoteShow: {Stdout: "  HEAD branch: develop\n"},
+			},
+			want: "develop",
+		},
+		"a missing origin/HEAD asks origin": {
+			responses: map[string]git.Result{remoteShow: {Stdout: "  HEAD branch: develop\n"}},
+			errs:      map[string]error{symref: missing},
+			want:      "develop",
+		},
+		"origin naming no HEAD branch means main": {
+			responses: map[string]git.Result{remoteShow: {Stdout: "* remote origin\n"}},
+			errs:      map[string]error{symref: missing},
+			want:      "main",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := newWorktreeVars(t, tc.responses, tc.errs)
+			if err != nil {
+				t.Fatalf("RunInNewWorktree() error = %v", err)
+			}
+			if branch, _, _ := strings.Cut(got, "|"); branch != tc.want {
+				t.Fatalf("GT_DEFAULT_BRANCH = %q, want %q", branch, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunInNewWorktreeFailsWhenOriginCannotBeAsked(t *testing.T) {
+	_, err := newWorktreeVars(t, nil, map[string]error{
+		"symbolic-ref --short refs/remotes/origin/HEAD": errors.New("not set"),
+		"remote show origin":                            errors.New("offline"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("RunInNewWorktree() error = %v, want the remote lookup failure", err)
+	}
+}
+
+func TestRunInNewWorktreeHandsTheTemplateTheOriginURL(t *testing.T) {
+	got, err := newWorktreeVars(t, map[string]git.Result{
+		"symbolic-ref --short refs/remotes/origin/HEAD": {Stdout: "origin/main\n"},
+		"config --get remote.origin.url":                {Stdout: "git@github.com:pedromvgomes/gt.git\n"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunInNewWorktree() error = %v", err)
+	}
+	if want := "main|git@github.com:pedromvgomes/gt.git"; got != want {
+		t.Fatalf("template vars = %q, want %q", got, want)
 	}
 }

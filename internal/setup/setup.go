@@ -254,13 +254,11 @@ func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, wo
 		}
 	}
 
-	ok, err := confirmPlan(inv, plan.Untrusted, templates, first.Vars(), opts.Yes)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	if err := confirmPlan(inv, plan.Untrusted, templates, first.Vars(), opts.Yes); errors.Is(err, errDeclined) {
 		inv.Info("Aborted before running setup")
 		return nil
+	} else if err != nil {
+		return err
 	}
 
 	for n, dir := range worktrees {
