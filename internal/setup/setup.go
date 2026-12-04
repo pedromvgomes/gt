@@ -117,12 +117,83 @@ func FromWorktree(root, worktreePath, defaultBranch, repoURL string) (Context, e
 	}, nil
 }
 
+// ScratchDir is the scratch worktree's directory name under a bare root.
+const ScratchDir = "scratch"
+
 // WorktreeTargets returns the worktrees a bare layout's setup plan runs in, in
-// order. The bare root is never one of them: agent configuration rendered there
-// sits above every worktree, so each session started in a worktree loads it a
+// order: the default-branch worktree, then the scratch worktree when it
+// exists. A clone made without a scratch worktree has none, and listing a
+// missing directory would make ExecuteInWorktrees refuse the whole plan. The
+// bare root is never one of them: agent configuration rendered there sits
+// above every worktree, so each session started in a worktree loads it a
 // second time on top of the worktree's own.
 func WorktreeTargets(c Context) []string {
-	return []string{filepath.Join(c.Root, c.DefaultBranch)}
+	targets := []string{filepath.Join(c.Root, c.DefaultBranch)}
+	scratch := filepath.Join(c.Root, ScratchDir)
+	if info, err := os.Stat(scratch); err == nil && info.IsDir() {
+		targets = append(targets, scratch)
+	}
+	return targets
+}
+
+// RunInNewWorktree runs the setup templates a freshly created worktree
+// declares in its own committed .gt.yaml, inside that worktree. root must be
+// absolute: every git call passes an empty dir and an absolute --git-dir.
+func RunInNewWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, worktreePath string, opts RunOptions) error {
+	templates, err := LoadRepoTemplates(worktreePath)
+	if err != nil {
+		return err
+	}
+	if len(templates) == 0 {
+		return nil
+	}
+	defBranch, err := localDefaultBranch(ctx, runner, root)
+	if err != nil {
+		return err
+	}
+	rcontext, err := FromWorktree(root, worktreePath, defBranch, bareOriginURL(ctx, runner, root))
+	if err != nil {
+		return err
+	}
+	// Templates come from the repository's committed .gt.yaml, so they are
+	// untrusted: Execute refuses to auto-run them without a TTY unless --yes.
+	plan := Plan{Templates: templates, Ctx: rcontext, Untrusted: true}
+	return Execute(ctx, inv, plan, opts)
+}
+
+func bareOriginURL(ctx context.Context, runner git.Runner, root string) string {
+	if res, err := runner.Run(ctx, "", absGitDir(root), "config", "--get", "remote.origin.url"); err == nil {
+		return strings.TrimSpace(res.Stdout)
+	}
+	return ""
+}
+
+// localDefaultBranch resolves the default branch from the local origin/HEAD
+// symref that clone and fetch maintain, avoiding a 'git remote show origin'
+// network round-trip. It falls back to the networked lookup only when that
+// ref is absent.
+func localDefaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
+	if res, err := runner.Run(ctx, "", absGitDir(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		ref := strings.TrimSpace(res.Stdout)
+		if idx := strings.LastIndex(ref, "/"); idx >= 0 {
+			ref = ref[idx+1:]
+		}
+		if ref != "" {
+			return ref, nil
+		}
+	}
+	result, err := runner.Run(ctx, "", absGitDir(root), "remote", "show", "origin")
+	if err != nil {
+		return "", err
+	}
+	if branch := git.ParseDefaultBranch(result.Stdout); branch != "" {
+		return branch, nil
+	}
+	return "main", nil
+}
+
+func absGitDir(root string) string {
+	return "--git-dir=" + filepath.Join(root, ".bare")
 }
 
 // InWorktree returns c re-pointed at one worktree of a bare layout.

@@ -88,8 +88,11 @@ command gt scratch
   aliases: -
   summary: Create or manage the scratch worktree
   args: no arguments
+  flag --branch bool default=false "create scratch on a new branch chosen at a prompt instead of detached"
   flag -d, --delete bool default=false "remove the scratch worktree and scratch branch"
-  flag -r, --reset bool default=false "reset scratch to a different branch"
+  flag --no-setup bool default=false "skip the repo's .gt.yaml setup templates"
+  flag -r, --reset bool default=false "reset scratch to origin's default branch, or to a chosen branch when scratch is on one"
+  flag --yes bool default=false "skip the setup confirmation prompt"
 command gt set-auth
   aliases: -
   summary: Scope gh authentication and an environment profile to this repository with direnv

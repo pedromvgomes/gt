@@ -9,13 +9,19 @@ import (
 	"strings"
 
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/setup"
 	"go.vipengele.org/cli/spec"
 )
 
 type Options struct {
 	Reset  bool
 	Delete bool
-	CWD    string
+	// Branch creates scratch on a new branch chosen at a prompt instead of
+	// detached at origin/<default>.
+	Branch  bool
+	NoSetup bool
+	Yes     bool
+	CWD     string
 }
 
 func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, opts Options) error {
@@ -26,7 +32,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, opts Opti
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(root, "scratch")
+	path := filepath.Join(root, setup.ScratchDir)
 
 	switch {
 	case opts.Delete:
@@ -35,17 +41,68 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, opts Opti
 		return resetScratch(ctx, runner, inv, root, path)
 	case isDir(path):
 		return showExisting(ctx, runner, inv, path)
+	case opts.Branch:
+		if err := createBranchScratch(ctx, runner, inv, root, path); err != nil {
+			return err
+		}
 	default:
-		return createScratch(ctx, runner, inv, root, path)
+		created, err := Ensure(ctx, runner, inv, root, "")
+		if err != nil {
+			return err
+		}
+		if !created {
+			return fmt.Errorf("%s exists and is not a directory", path)
+		}
+		inv.Success("Scratch worktree created at %s", path)
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "\nNext steps:\n  cd %s\n", path)
 	}
+	if opts.NoSetup {
+		return nil
+	}
+	return setup.RunInNewWorktree(ctx, runner, inv, root, path, setup.RunOptions{Yes: opts.Yes})
 }
 
-func createScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path string) error {
+// Ensure creates the scratch worktree at <root>/scratch, detached at
+// origin/<defaultBranch>, and reports whether it created it. An existing
+// scratch worktree is left exactly as it is, never reset: it may hold the
+// user's uncommitted work. An empty defaultBranch is resolved from origin.
+//
+// Scratch is detached because the default branch is already checked out in
+// its own worktree, and a branch can be checked out in only one worktree.
+func Ensure(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, defaultBranch string) (bool, error) {
+	// Every git call passes an empty dir, so --git-dir has to be absolute.
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return false, fmt.Errorf("resolve root path: %w", err)
+	}
+	path := filepath.Join(root, setup.ScratchDir)
+	if _, err := os.Lstat(path); err == nil {
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("stat scratch worktree: %w", err)
+	}
+	inv.Info("Fetching latest from origin...")
+	if err := fetchOrigin(ctx, runner, root); err != nil {
+		return false, err
+	}
+	if defaultBranch == "" {
+		if defaultBranch, err = resolveDefaultBranch(ctx, runner, root); err != nil {
+			return false, err
+		}
+	}
+	inv.Info("Creating scratch worktree...")
+	if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", "--detach", path, "origin/"+defaultBranch); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func createBranchScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path string) error {
 	inv.Info("Fetching latest from origin...")
 	if err := fetchOrigin(ctx, runner, root); err != nil {
 		return err
 	}
-	defaultBranch, err := defaultBranch(ctx, runner, root)
+	defaultBranch, err := resolveDefaultBranch(ctx, runner, root)
 	if err != nil {
 		return err
 	}
@@ -78,9 +135,17 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if err := fetchOrigin(ctx, runner, root); err != nil {
 		return err
 	}
-	defaultBranch, err := defaultBranch(ctx, runner, root)
+	defaultBranch, err := resolveDefaultBranch(ctx, runner, root)
 	if err != nil {
 		return err
+	}
+	if !onBranch(ctx, runner, path) {
+		if _, err := runner.Run(ctx, "", "-C", path, "switch", "--detach", "origin/"+defaultBranch); err != nil {
+			return err
+		}
+		inv.Success("Scratch reset to origin/%s", defaultBranch)
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "\nLocation: %s\n", path)
+		return nil
 	}
 	source, err := inv.Prompt("Enter branch to reset scratch to", spec.PromptOptions{Default: defaultBranch})
 	if err != nil {
@@ -134,7 +199,7 @@ func showExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 		}
 	}
 	_, _ = fmt.Fprintln(inv.Env.Stdout)
-	_, _ = fmt.Fprintln(inv.Env.Stdout, "Use 'gt scratch --reset' to reset to a different branch")
+	_, _ = fmt.Fprintln(inv.Env.Stdout, "Use 'gt scratch --reset' to reset it")
 	return nil
 }
 
@@ -146,7 +211,7 @@ func fetchOrigin(ctx context.Context, runner git.Runner, root string) error {
 	return err
 }
 
-func defaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
+func resolveDefaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
 	result, err := runner.Run(ctx, "", gitDir(root), "remote", "show", "origin")
 	if err != nil {
 		return "", err
@@ -155,6 +220,13 @@ func defaultBranch(ctx context.Context, runner git.Runner, root string) (string,
 		return branch, nil
 	}
 	return "main", nil
+}
+
+// onBranch reports whether the worktree at path has a branch checked out.
+// symbolic-ref fails on a detached HEAD, which is how scratch is created.
+func onBranch(ctx context.Context, runner git.Runner, path string) bool {
+	_, err := runner.Run(ctx, "", "-C", path, "symbolic-ref", "--quiet", "HEAD")
+	return err == nil
 }
 
 func localBranchExists(ctx context.Context, runner git.Runner, root, branch string) (bool, error) {

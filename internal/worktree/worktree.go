@@ -122,53 +122,11 @@ func runWorktreeSetup(ctx context.Context, runner git.Runner, inv *spec.Invocati
 	if opts.NoSetup {
 		return nil
 	}
-	templates, err := setup.LoadRepoTemplates(worktreePath)
-	if err != nil {
-		return err
-	}
-	if len(templates) == 0 {
-		return nil
-	}
-	defBranch, err := localDefaultBranch(ctx, runner, root)
-	if err != nil {
-		return err
-	}
-	rcontext, err := setup.FromWorktree(root, worktreePath, defBranch, readOriginURL(ctx, runner, root))
-	if err != nil {
-		return err
-	}
-	// Templates come from the cloned repo's committed .gt.yaml, so they are
-	// untrusted: Execute refuses to auto-run them without a TTY unless --yes.
-	plan := setup.Plan{Templates: templates, Ctx: rcontext, Untrusted: true}
-	return setup.Execute(ctx, inv, plan, setup.RunOptions{
+	return setup.RunInNewWorktree(ctx, runner, inv, root, worktreePath, setup.RunOptions{
 		Yes:    opts.YesSetup,
 		Show:   opts.ShowSetup,
 		DryRun: opts.DryRunSetup,
 	})
-}
-
-func readOriginURL(ctx context.Context, runner git.Runner, root string) string {
-	if res, err := runner.Run(ctx, "", gitDir(root), "config", "--get", "remote.origin.url"); err == nil {
-		return strings.TrimSpace(res.Stdout)
-	}
-	return ""
-}
-
-// localDefaultBranch resolves the default branch from the local origin/HEAD
-// symref that clone and fetch maintain, avoiding a 'git remote show origin'
-// network round-trip. It falls back to the networked lookup only when that
-// ref is absent.
-func localDefaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
-	if res, err := runner.Run(ctx, "", gitDir(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		ref := strings.TrimSpace(res.Stdout)
-		if idx := strings.LastIndex(ref, "/"); idx >= 0 {
-			ref = ref[idx+1:]
-		}
-		if ref != "" {
-			return ref, nil
-		}
-	}
-	return defaultBranch(ctx, runner, root)
 }
 
 func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg config.Config, opts RemoveOptions) error {

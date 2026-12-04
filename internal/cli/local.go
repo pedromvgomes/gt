@@ -216,23 +216,29 @@ func newWorktreePruneBranchesCommand() *spec.Command {
 
 func newScratchCommand() *spec.Command {
 	var (
-		reset = spec.BoolFlag("reset", "reset scratch to a different branch", spec.Shorthand("r"))
-		del   = spec.BoolFlag("delete", "remove the scratch worktree and scratch branch", spec.Shorthand("d"))
+		reset   = spec.BoolFlag("reset", "reset scratch to origin's default branch, or to a chosen branch when scratch is on one", spec.Shorthand("r"))
+		del     = spec.BoolFlag("delete", "remove the scratch worktree and scratch branch", spec.Shorthand("d"))
+		branch  = spec.BoolFlag("branch", "create scratch on a new branch chosen at a prompt instead of detached")
+		noSetup = spec.BoolFlag("no-setup", "skip the repo's .gt.yaml setup templates")
+		yes     = spec.BoolFlag("yes", "skip the setup confirmation prompt")
 	)
 	return &spec.Command{
 		Name:    "scratch",
 		Summary: "Create or manage the scratch worktree",
 		Args:    spec.NoArgs(),
-		Flags:   []spec.Flag{reset, del},
+		Flags:   []spec.Flag{reset, del, branch, noSetup, yes},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			cwd, err := workDir(inv)
 			if err != nil {
 				return err
 			}
 			return scratch.Run(ctx, git.ExecRunner{}, inv, scratch.Options{
-				CWD:    cwd,
-				Reset:  reset.Get(inv),
-				Delete: del.Get(inv),
+				CWD:     cwd,
+				Reset:   reset.Get(inv),
+				Delete:  del.Get(inv),
+				Branch:  branch.Get(inv),
+				NoSetup: noSetup.Get(inv),
+				Yes:     yes.Get(inv),
 			})
 		},
 	}
