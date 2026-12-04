@@ -35,19 +35,9 @@ type RunOptions struct {
 // prompting the user to confirm. On the first non-zero exit it stops and
 // returns a directive to resume with `gt setup --from <name>`.
 func Execute(ctx context.Context, inv *spec.Invocation, plan Plan, opts RunOptions) error {
-	templates := plan.Templates
-	if opts.From != "" {
-		idx := -1
-		for i, t := range templates {
-			if t.Name == opts.From {
-				idx = i
-				break
-			}
-		}
-		if idx == -1 {
-			return fmt.Errorf("template %q is not in the resolved plan", opts.From)
-		}
-		templates = templates[idx:]
+	templates, err := templatesFrom(plan.Templates, opts.From)
+	if err != nil {
+		return err
 	}
 
 	if len(templates) == 0 {
@@ -65,26 +55,13 @@ func Execute(ctx context.Context, inv *spec.Invocation, plan Plan, opts RunOptio
 		return nil
 	}
 
-	if !opts.Yes {
-		if plan.Untrusted && !inv.Env.IsTerminal(spec.Stdin) {
-			return errors.New(
-				"refusing to auto-run repo-declared setup templates without a TTY; re-run with --yes to confirm")
-		}
-		if plan.Untrusted {
-			// Written past --quiet, like the question it introduces: it is what
-			// tells the user the commands they are confirming come from the
-			// repository rather than from their own config.
-			_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
-				"These setup templates are declared by the repository's .gt.yaml and will run shell commands."))
-		}
-		ok, err := promptConfirm(inv, templates, plan.Ctx.Vars())
-		if err != nil {
-			return err
-		}
-		if !ok {
-			inv.Info("Aborted before running setup")
-			return nil
-		}
+	ok, err := confirmPlan(inv, plan.Untrusted, templates, plan.Ctx.Vars(), opts.Yes)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		inv.Info("Aborted before running setup")
+		return nil
 	}
 
 	for i, t := range templates {
@@ -97,6 +74,41 @@ func Execute(ctx context.Context, inv *spec.Invocation, plan Plan, opts RunOptio
 	}
 	inv.Success("Setup complete")
 	return nil
+}
+
+// templatesFrom returns templates starting at the one named from, or all of
+// them when from is empty. A name absent from the plan is an error rather than
+// an empty run, so a mistyped --from never reports setup as complete.
+func templatesFrom(templates []config.Template, from string) ([]config.Template, error) {
+	if from == "" {
+		return templates, nil
+	}
+	for i, t := range templates {
+		if t.Name == from {
+			return templates[i:], nil
+		}
+	}
+	return nil, fmt.Errorf("template %q is not in the resolved plan", from)
+}
+
+// confirmPlan is the plan-wide gate every entry point applies once before
+// running anything. yes skips it entirely. An untrusted plan never runs without
+// a TTY otherwise, and the warning that its commands come from the repository
+// is written past --quiet, like the question it introduces: it is what tells
+// the user the commands they are confirming are not from their own config.
+func confirmPlan(inv *spec.Invocation, untrusted bool, templates []config.Template, vars map[string]string, yes bool) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if untrusted && !inv.Env.IsTerminal(spec.Stdin) {
+		return false, errors.New(
+			"refusing to auto-run repo-declared setup templates without a TTY; re-run with --yes to confirm")
+	}
+	if untrusted {
+		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
+			"These setup templates are declared by the repository's .gt.yaml and will run shell commands."))
+	}
+	return promptConfirm(inv, templates, vars)
 }
 
 func printTerse(inv *spec.Invocation, templates []config.Template, root string) {

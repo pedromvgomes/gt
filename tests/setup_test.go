@@ -821,3 +821,30 @@ func TestExecuteTrustedNonInteractiveStillRuns(t *testing.T) {
 		t.Fatalf("expected trusted template to run: %v", err)
 	}
 }
+
+func TestBothEntryPointsRefuseAnUntrustedPlanWithoutATTYIdentically(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c.InWorktree(worktrees[0]),
+		Untrusted: true,
+	}
+
+	execErr := setup.Execute(context.Background(), testInvocation("", ioDiscard{}, ioDiscard{}, false), plan, setup.RunOptions{})
+	wtErr := setup.ExecuteInWorktrees(context.Background(), testInvocation("", ioDiscard{}, ioDiscard{}, false), plan, worktrees, setup.RunOptions{})
+
+	if execErr == nil || wtErr == nil {
+		t.Fatalf("Execute() error = %v, ExecuteInWorktrees() error = %v, want both to refuse", execErr, wtErr)
+	}
+	if execErr.Error() != wtErr.Error() {
+		t.Fatalf("Execute() refused with %q, ExecuteInWorktrees() with %q, want the same refusal", execErr, wtErr)
+	}
+	if !strings.Contains(execErr.Error(), "without a TTY") || !strings.Contains(execErr.Error(), "--yes") {
+		t.Fatalf("refusal = %q, want the TTY refusal naming --yes", execErr)
+	}
+	for _, dir := range worktrees {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("untrusted template ran in %s without a TTY", dir)
+		}
+	}
+}

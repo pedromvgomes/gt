@@ -213,19 +213,9 @@ func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, wo
 	if len(worktrees) == 0 {
 		return errors.New("no worktree to run setup in")
 	}
-	templates := plan.Templates
-	if opts.From != "" {
-		idx := -1
-		for i, t := range templates {
-			if t.Name == opts.From {
-				idx = i
-				break
-			}
-		}
-		if idx == -1 {
-			return fmt.Errorf("template %q is not in the resolved plan", opts.From)
-		}
-		templates = templates[idx:]
+	templates, err := templatesFrom(plan.Templates, opts.From)
+	if err != nil {
+		return err
 	}
 
 	if len(templates) == 0 {
@@ -277,25 +267,6 @@ func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, wo
 	}
 	inv.Success("Setup complete")
 	return nil
-}
-
-// confirmPlan applies the plan-wide untrusted gate and the confirmation prompt.
-// An untrusted plan never runs without a TTY unless yes is set, and the
-// warning that its commands come from the repository is written past --quiet,
-// like the question it introduces.
-func confirmPlan(inv *spec.Invocation, untrusted bool, templates []config.Template, vars map[string]string, yes bool) (bool, error) {
-	if yes {
-		return true, nil
-	}
-	if untrusted && !inv.Env.IsTerminal(spec.Stdin) {
-		return false, errors.New(
-			"refusing to auto-run repo-declared setup templates without a TTY; re-run with --yes to confirm")
-	}
-	if untrusted {
-		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
-			"These setup templates are declared by the repository's .gt.yaml and will run shell commands."))
-	}
-	return promptConfirm(inv, templates, vars)
 }
 
 // DetectFromCWD walks up from cwd to find a gt-managed root or a plain git
