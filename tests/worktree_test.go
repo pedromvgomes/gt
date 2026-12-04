@@ -571,3 +571,87 @@ func gitDir(root string) string {
 func gitDirKey(root string, args ...string) string {
 	return strings.Join(append([]string{gitDir(root)}, args...), " ")
 }
+
+func TestWorktreeNukeReportsScratchKeptAndDoesNotRemoveIt(t *testing.T) {
+	root := makeManagedRoot(t)
+	scratch := filepath.Join(root, "scratch")
+	for _, p := range []string{scratch, filepath.Join(root, "feature", "one")} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeGitRunner{}
+	var out bytes.Buffer
+	inv := testInvocation("", &out, &out, false)
+
+	err := worktree.Nuke(context.Background(), runner, inv, testConfig(), worktree.NukeOptions{
+		Force:          true,
+		DeleteBranches: true,
+		CWD:            root,
+	})
+	if err != nil {
+		t.Fatalf("Nuke() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Kept scratch worktree") {
+		t.Fatalf("output = %q, want a scratch-kept notice", out.String())
+	}
+	for _, call := range runner.calls {
+		if strings.Contains(strings.Join(call, " "), "scratch") {
+			t.Fatalf("nuke touched scratch: %#v", call)
+		}
+	}
+}
+
+func TestPruneBranchesReportsScratchKeptAndDoesNotDeleteIt(t *testing.T) {
+	root := makeManagedRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
+		gitDirKey(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/"): {
+			Stdout: "main\nscratch\nfeature/orphan\n",
+		},
+		gitDirKey(root, "worktree", "list", "--porcelain"): {Stdout: "worktree /tmp/x\n"},
+	}}
+	var out bytes.Buffer
+	inv := testInvocation("", &out, &out, false)
+
+	err := worktree.PruneBranches(context.Background(), runner, inv, worktree.PruneBranchesOptions{CWD: root})
+	if err != nil {
+		t.Fatalf("PruneBranches() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Kept scratch worktree") {
+		t.Fatalf("output = %q, want a scratch-kept notice", out.String())
+	}
+	for _, call := range runner.calls {
+		if reflect.DeepEqual(call, []string{gitDir(root), "branch", "-D", "scratch"}) {
+			t.Fatal("prune-branches deleted the scratch branch")
+		}
+	}
+}
+
+func TestPruneBranchesIgnoresDetachedWorktrees(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
+		gitDirKey(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/"): {
+			Stdout: "main\nfeature/active\nfeature/orphan\n",
+		},
+		gitDirKey(root, "worktree", "list", "--porcelain"): {
+			Stdout: "worktree /r/scratch\nHEAD abc123\ndetached\n\n" +
+				"worktree /r/feature/active\nHEAD def456\nbranch refs/heads/feature/active\n",
+		},
+	}}
+	var out bytes.Buffer
+	inv := testInvocation("", ioDiscard{}, &out, false)
+
+	err := worktree.PruneBranches(context.Background(), runner, inv, worktree.PruneBranchesOptions{DryRun: true, CWD: root})
+	if err != nil {
+		t.Fatalf("PruneBranches() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Would delete branch: feature/orphan") ||
+		strings.Contains(out.String(), "feature/active") {
+		t.Fatalf("output = %q, want only feature/orphan flagged", out.String())
+	}
+}

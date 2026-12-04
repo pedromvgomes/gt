@@ -310,6 +310,7 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 		}
 	}
 	inv.Success("Removed %d worktree(s)", removed)
+	reportScratchKept(inv, root)
 	// Warnings are silenced by --quiet, so a partial failure has to reach the
 	// exit status or a quiet run reports success over leftover worktrees.
 	switch {
@@ -322,6 +323,15 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 		return fmt.Errorf("%d branch(es) could not be deleted", branchFailed)
 	}
 	return nil
+}
+
+// reportScratchKept tells the user the scratch worktree was left alone. Nuke
+// never collects it and prune-branches protects its branch name, so it
+// survives both.
+func reportScratchKept(inv *spec.Invocation, root string) {
+	if isDir(filepath.Join(root, "scratch")) {
+		inv.Info("Kept scratch worktree")
+	}
 }
 
 // nukeRemoveWorktree removes a single worktree during a nuke. Without force it
@@ -376,6 +386,7 @@ func PruneBranches(ctx context.Context, runner git.Runner, inv *spec.Invocation,
 			failed++
 		}
 	}
+	reportScratchKept(inv, root)
 	if count == 0 {
 		inv.Success("No orphan branches found")
 	} else if opts.DryRun {
