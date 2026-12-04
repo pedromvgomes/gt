@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/pedromvgomes/gt/internal/clone"
 	"github.com/pedromvgomes/gt/internal/git"
@@ -9,6 +10,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/setauth"
 	"github.com/pedromvgomes/gt/internal/setssh"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"github.com/pedromvgomes/gt/internal/worktree"
 	"go.vipengele.org/cli/spec"
 )
@@ -216,23 +218,29 @@ func newWorktreePruneBranchesCommand() *spec.Command {
 
 func newScratchCommand() *spec.Command {
 	var (
-		reset = spec.BoolFlag("reset", "reset scratch to a different branch", spec.Shorthand("r"))
-		del   = spec.BoolFlag("delete", "remove the scratch worktree and scratch branch", spec.Shorthand("d"))
+		reset   = spec.BoolFlag("reset", "reset scratch to origin's default branch, or to a chosen branch when scratch is on one", spec.Shorthand("r"))
+		del     = spec.BoolFlag("delete", "remove the scratch worktree and scratch branch", spec.Shorthand("d"))
+		branch  = spec.BoolFlag("branch", "create scratch on a new branch chosen at a prompt instead of detached")
+		noSetup = spec.BoolFlag("no-setup", "skip the repo's .gt.yaml setup templates")
+		yes     = spec.BoolFlag("yes", "skip the setup confirmation prompt")
 	)
 	return &spec.Command{
 		Name:    "scratch",
 		Summary: "Create or manage the scratch worktree",
 		Args:    spec.NoArgs(),
-		Flags:   []spec.Flag{reset, del},
+		Flags:   []spec.Flag{reset, del, branch, noSetup, yes},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {
 			cwd, err := workDir(inv)
 			if err != nil {
 				return err
 			}
 			return scratch.Run(ctx, git.ExecRunner{}, inv, scratch.Options{
-				CWD:    cwd,
-				Reset:  reset.Get(inv),
-				Delete: del.Get(inv),
+				CWD:     cwd,
+				Reset:   reset.Get(inv),
+				Delete:  del.Get(inv),
+				Branch:  branch.Get(inv),
+				NoSetup: noSetup.Get(inv),
+				Yes:     yes.Get(inv),
 			})
 		},
 	}
@@ -324,20 +332,45 @@ func newSetupCommand() *spec.Command {
 			if err != nil {
 				return err
 			}
-			templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, setup.SelectOptions{
+			selectOpts := setup.SelectOptions{
 				NoSetup: noSetup.Get(inv),
 				Names:   parseNames(names.Get(inv)),
-			})
-			if err != nil {
-				return err
 			}
-			plan := setup.Plan{Templates: templates, Ctx: rcontext}
-			return setup.Execute(ctx, inv, plan, setup.RunOptions{
+			runOpts := setup.RunOptions{
 				Yes:    yes.Get(inv),
 				Show:   show.Get(inv),
 				DryRun: dryRun.Get(inv),
 				From:   from.Get(inv),
-			})
+			}
+			if rcontext.Layout == setup.LayoutBare {
+				plan, err := setup.BarePlan(cfg.Setup, rcontext, selectOpts)
+				if err != nil {
+					return err
+				}
+				return setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), runOpts)
+			}
+			templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, selectOpts)
+			if err != nil {
+				return err
+			}
+			plan := setup.Plan{Templates: templates, Ctx: rcontext}
+			return setup.Execute(ctx, inv, plan, runOpts)
+		},
+	}
+}
+
+func newShellInitCommand() *spec.Command {
+	return &spec.Command{
+		Name:    "shell-init",
+		Summary: "Print the shell function that lets gt wt add cd into the new worktree (bash, zsh or fish)",
+		Args:    spec.ExactArgs(1),
+		Run: func(_ context.Context, inv *spec.Invocation) error {
+			script, err := shellinit.Script(inv.Args[0])
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(inv.Env.Stdout, script)
+			return err
 		},
 	}
 }

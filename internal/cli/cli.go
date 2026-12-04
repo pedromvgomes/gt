@@ -58,6 +58,7 @@ func Commands(d Deps) []*spec.Command {
 		newSetAuthCommand(),
 		newSetSSHRemoteCommand(),
 		newSetupCommand(),
+		newShellInitCommand(),
 		newRepoCommand(d),
 	}
 }

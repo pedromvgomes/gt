@@ -13,6 +13,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -74,7 +75,12 @@ func Add(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if err := createWorktree(ctx, runner, inv, root, worktreePath, branch, opts); err != nil {
 		return err
 	}
-	return runWorktreeSetup(ctx, runner, inv, root, worktreePath, opts)
+	if err := runWorktreeSetup(ctx, runner, inv, root, worktreePath, opts); err != nil {
+		return err
+	}
+	// The path reaches the shell function only once setup succeeds, so a
+	// failed add leaves the shell where it was.
+	return shellinit.RecordCD(worktreePath)
 }
 
 func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, worktreePath, branch string, opts AddOptions) error {
@@ -122,53 +128,11 @@ func runWorktreeSetup(ctx context.Context, runner git.Runner, inv *spec.Invocati
 	if opts.NoSetup {
 		return nil
 	}
-	templates, err := setup.LoadRepoTemplates(worktreePath)
-	if err != nil {
-		return err
-	}
-	if len(templates) == 0 {
-		return nil
-	}
-	defBranch, err := localDefaultBranch(ctx, runner, root)
-	if err != nil {
-		return err
-	}
-	rcontext, err := setup.FromWorktree(root, worktreePath, defBranch, readOriginURL(ctx, runner, root))
-	if err != nil {
-		return err
-	}
-	// Templates come from the cloned repo's committed .gt.yaml, so they are
-	// untrusted: Execute refuses to auto-run them without a TTY unless --yes.
-	plan := setup.Plan{Templates: templates, Ctx: rcontext, Untrusted: true}
-	return setup.Execute(ctx, inv, plan, setup.RunOptions{
+	return setup.RunInNewWorktree(ctx, runner, inv, root, worktreePath, setup.RunOptions{
 		Yes:    opts.YesSetup,
 		Show:   opts.ShowSetup,
 		DryRun: opts.DryRunSetup,
 	})
-}
-
-func readOriginURL(ctx context.Context, runner git.Runner, root string) string {
-	if res, err := runner.Run(ctx, "", gitDir(root), "config", "--get", "remote.origin.url"); err == nil {
-		return strings.TrimSpace(res.Stdout)
-	}
-	return ""
-}
-
-// localDefaultBranch resolves the default branch from the local origin/HEAD
-// symref that clone and fetch maintain, avoiding a 'git remote show origin'
-// network round-trip. It falls back to the networked lookup only when that
-// ref is absent.
-func localDefaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
-	if res, err := runner.Run(ctx, "", gitDir(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		ref := strings.TrimSpace(res.Stdout)
-		if idx := strings.LastIndex(ref, "/"); idx >= 0 {
-			ref = ref[idx+1:]
-		}
-		if ref != "" {
-			return ref, nil
-		}
-	}
-	return defaultBranch(ctx, runner, root)
 }
 
 func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg config.Config, opts RemoveOptions) error {
@@ -352,6 +316,7 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 		}
 	}
 	inv.Success("Removed %d worktree(s)", removed)
+	reportScratchKept(inv, root)
 	// Warnings are silenced by --quiet, so a partial failure has to reach the
 	// exit status or a quiet run reports success over leftover worktrees.
 	switch {
@@ -364,6 +329,15 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 		return fmt.Errorf("%d branch(es) could not be deleted", branchFailed)
 	}
 	return nil
+}
+
+// reportScratchKept tells the user the scratch worktree was left alone. Nuke
+// never collects it and prune-branches protects its branch name, so it
+// survives both.
+func reportScratchKept(inv *spec.Invocation, root string) {
+	if isDir(filepath.Join(root, "scratch")) {
+		inv.Info("Kept scratch worktree")
+	}
 }
 
 // nukeRemoveWorktree removes a single worktree during a nuke. Without force it
@@ -418,6 +392,7 @@ func PruneBranches(ctx context.Context, runner git.Runner, inv *spec.Invocation,
 			failed++
 		}
 	}
+	reportScratchKept(inv, root)
 	if count == 0 {
 		inv.Success("No orphan branches found")
 	} else if opts.DryRun {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"github.com/pedromvgomes/gt/internal/worktree"
 )
 
@@ -570,4 +571,199 @@ func gitDir(root string) string {
 
 func gitDirKey(root string, args ...string) string {
 	return strings.Join(append([]string{gitDir(root)}, args...), " ")
+}
+
+func TestWorktreeNukeReportsScratchKeptAndDoesNotRemoveIt(t *testing.T) {
+	root := makeManagedRoot(t)
+	scratch := filepath.Join(root, "scratch")
+	for _, p := range []string{scratch, filepath.Join(root, "feature", "one")} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeGitRunner{}
+	var out bytes.Buffer
+	inv := testInvocation("", &out, &out, false)
+
+	err := worktree.Nuke(context.Background(), runner, inv, testConfig(), worktree.NukeOptions{
+		Force:          true,
+		DeleteBranches: true,
+		CWD:            root,
+	})
+	if err != nil {
+		t.Fatalf("Nuke() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Kept scratch worktree") {
+		t.Fatalf("output = %q, want a scratch-kept notice", out.String())
+	}
+	for _, call := range runner.calls {
+		if strings.Contains(strings.Join(call, " "), "scratch") {
+			t.Fatalf("nuke touched scratch: %#v", call)
+		}
+	}
+}
+
+func TestPruneBranchesReportsScratchKeptAndDoesNotDeleteIt(t *testing.T) {
+	root := makeManagedRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "scratch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
+		gitDirKey(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/"): {
+			Stdout: "main\nscratch\nfeature/orphan\n",
+		},
+		gitDirKey(root, "worktree", "list", "--porcelain"): {Stdout: "worktree /tmp/x\n"},
+	}}
+	var out bytes.Buffer
+	inv := testInvocation("", &out, &out, false)
+
+	err := worktree.PruneBranches(context.Background(), runner, inv, worktree.PruneBranchesOptions{CWD: root})
+	if err != nil {
+		t.Fatalf("PruneBranches() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Kept scratch worktree") {
+		t.Fatalf("output = %q, want a scratch-kept notice", out.String())
+	}
+	for _, call := range runner.calls {
+		if reflect.DeepEqual(call, []string{gitDir(root), "branch", "-D", "scratch"}) {
+			t.Fatal("prune-branches deleted the scratch branch")
+		}
+	}
+}
+
+func TestPruneBranchesIgnoresDetachedWorktrees(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
+		gitDirKey(root, "for-each-ref", "--format=%(refname:short)", "refs/heads/"): {
+			Stdout: "main\nfeature/active\nfeature/orphan\n",
+		},
+		gitDirKey(root, "worktree", "list", "--porcelain"): {
+			Stdout: "worktree /r/scratch\nHEAD abc123\ndetached\n\n" +
+				"worktree /r/feature/active\nHEAD def456\nbranch refs/heads/feature/active\n",
+		},
+	}}
+	var out bytes.Buffer
+	inv := testInvocation("", ioDiscard{}, &out, false)
+
+	err := worktree.PruneBranches(context.Background(), runner, inv, worktree.PruneBranchesOptions{DryRun: true, CWD: root})
+	if err != nil {
+		t.Fatalf("PruneBranches() error = %v", err)
+	}
+	if !strings.Contains(out.String(), "Would delete branch: feature/orphan") ||
+		strings.Contains(out.String(), "feature/active") {
+		t.Fatalf("output = %q, want only feature/orphan flagged", out.String())
+	}
+}
+
+// worktreeAddCDCase runs `wt add feature/new-thing --from main` against a fake
+// git and returns the worktree path and the error Add returned.
+func worktreeAddCDCase(t *testing.T, runner git.Runner, root string, opts worktree.AddOptions) (string, error) {
+	t.Helper()
+	opts.Spec = "feature/new-thing"
+	opts.From = "main"
+	opts.CWD = root
+	err := worktree.Add(context.Background(), runner, quietInvocation(), testConfig(), opts)
+	return filepath.Join(root, "feature", "new-thing"), err
+}
+
+func newWorktreeAddRunner(root string) *fakeGitRunner {
+	return &fakeGitRunner{
+		errs: map[string]error{
+			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/heads/feature/new-thing"): errors.New("missing"),
+		},
+	}
+}
+
+// emptyCDFile stands in for the temp file the shell function creates and
+// points GT_CD_FILE at it.
+func emptyCDFile(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "gt-cd")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(shellinit.CDFileEnv, file)
+	return file
+}
+
+func readCDFile(t *testing.T, file string) string {
+	t.Helper()
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
+}
+
+func TestWorktreeAddRecordsNewWorktreePathForShellFunction(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+
+	path, err := worktreeAddCDCase(t, newWorktreeAddRunner(root), root, worktree.AddOptions{})
+	if err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	if got := readCDFile(t, file); got != path {
+		t.Fatalf("cd file = %q, want %q", got, path)
+	}
+}
+
+func TestWorktreeAddRecordsNothingWithoutCDFile(t *testing.T) {
+	root := makeManagedRoot(t)
+	t.Setenv(shellinit.CDFileEnv, "")
+
+	if _, err := worktreeAddCDCase(t, newWorktreeAddRunner(root), root, worktree.AddOptions{}); err != nil {
+		t.Fatalf("Add() error = %v, want no hand-off attempted", err)
+	}
+}
+
+func TestWorktreeAddRecordsNoPathWhenWorktreeCreationFails(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+	runner := newWorktreeAddRunner(root)
+	path := filepath.Join(root, "feature", "new-thing")
+	runner.errs[gitDirKey(root, "worktree", "add", "--no-track", "-b", "feature/new-thing", path, "origin/main")] = errors.New("worktree add failed")
+
+	if _, err := worktreeAddCDCase(t, runner, root, worktree.AddOptions{}); err == nil {
+		t.Fatal("Add() succeeded, want the worktree add failure")
+	}
+	if got := readCDFile(t, file); got != "" {
+		t.Fatalf("cd file = %q, want it left empty", got)
+	}
+}
+
+// setupFailingRunner checks out a worktree whose committed .gt.yaml declares a
+// setup template that exits non-zero.
+type setupFailingRunner struct {
+	*fakeGitRunner
+}
+
+func (r setupFailingRunner) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	res, err := r.fakeGitRunner.Run(ctx, dir, args...)
+	if target, ok := worktreeAddTarget(dir, args); ok && err == nil {
+		body := "setup:\n  templates:\n    - name: broken\n      run: exit 7\n"
+		if werr := os.WriteFile(filepath.Join(target, ".gt.yaml"), []byte(body), 0o644); werr != nil {
+			return git.Result{}, werr
+		}
+	}
+	return res, err
+}
+
+func TestWorktreeAddRecordsNoPathWhenSetupFails(t *testing.T) {
+	root := makeManagedRoot(t)
+	file := emptyCDFile(t)
+	runner := setupFailingRunner{newWorktreeAddRunner(root)}
+
+	path, err := worktreeAddCDCase(t, runner, root, worktree.AddOptions{YesSetup: true})
+	if err == nil || !strings.Contains(err.Error(), `setup template "broken" failed`) {
+		t.Fatalf("Add() error = %v, want the setup failure", err)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("worktree %s was not created: %v", path, statErr)
+	}
+	if got := readCDFile(t, file); got != "" {
+		t.Fatalf("cd file = %q, want it left empty", got)
+	}
 }

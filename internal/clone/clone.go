@@ -13,6 +13,7 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/scratch"
 	"github.com/pedromvgomes/gt/internal/setauth"
 	"github.com/pedromvgomes/gt/internal/setup"
 	"go.vipengele.org/cli/spec"
@@ -137,12 +138,24 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 		}
 	}
 
+	// A clone without a scratch worktree is still a working clone, and the
+	// folder now exists, so a retried `gt clone` would only stop on "folder
+	// already exists". The failure is reported and the clone carries on; it
+	// still reaches the exit status once auth and setup have run.
+	scratchErr := ensureScratch(ctx, runner, inv, folder, defaultBranch)
+
 	inv.Success("Repository cloned successfully")
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "\nStructure:\n  %s/\n  |-- .bare/\n  |-- .git\n  |-- %s/\n", folder, defaultBranch)
+	if scratchErr == nil {
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "  |-- %s/\n", setup.ScratchDir)
+	}
 	for _, typ := range cfg.WorktreeTypes {
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "  |-- %s/\n", typ)
 	}
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "\nNext steps:\n  cd %s/%s\n", folder, defaultBranch)
+	if scratchErr == nil {
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "  cd %s/%s  # detached at origin/%s, for work on no branch\n", folder, setup.ScratchDir, defaultBranch)
+	}
 	if !opts.NoSetupAuth {
 		authRunner := opts.AuthRunner
 		if authRunner == nil {
@@ -161,40 +174,41 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	}
 
 	if !opts.NoSetup {
-		rcontext, err := setup.FromBareClone(folder, defaultBranch, repoURL)
+		rcontext, err := setup.FromBareRoot(folder, defaultBranch, repoURL)
 		if err != nil {
 			return err
 		}
-		templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, setup.SelectOptions{
-			Names:   opts.SetupNames,
-			NoSetup: opts.NoSetup,
-		})
+		// The repository's own committed .gt.yaml, now checked out in the
+		// default-branch worktree, joins the plan and makes it untrusted; an
+		// explicit --setup subset selects from the global config only.
+		plan, err := setup.BarePlan(cfg.Setup, rcontext, setup.SelectOptions{Names: opts.SetupNames})
 		if err != nil {
 			return err
 		}
-		// Templates committed in the repo's own .gt.yaml (now checked out on the
-		// default branch) run unconditionally. Skip them when --setup names an
-		// explicit subset, which selects from the global config only.
-		untrusted := false
-		if len(opts.SetupNames) == 0 {
-			repoTemplates, err := setup.LoadRepoTemplates(rcontext.WorkDir)
-			if err != nil {
-				return err
-			}
-			untrusted = len(repoTemplates) > 0
-			templates = setup.MergeTemplates(templates, repoTemplates)
+		if len(plan.Templates) == 0 {
+			return scratchErr
 		}
-		if len(templates) == 0 {
-			return nil
-		}
-		plan := setup.Plan{Templates: templates, Ctx: rcontext, Untrusted: untrusted}
-		if err := setup.Execute(ctx, inv, plan, setup.RunOptions{
+		// The worktrees already exist, so a failing template leaves them in
+		// place for `gt setup --from <name>` to resume against.
+		if err := setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), setup.RunOptions{
 			Yes:    opts.YesSetup,
 			Show:   opts.ShowSetup,
 			DryRun: opts.DryRunSetup,
 		}); err != nil {
 			return err
 		}
+	}
+	return scratchErr
+}
+
+// ensureScratch creates the scratch worktree for a fresh clone, from the fetch
+// clone has just made rather than a second one of its own. On failure it
+// warns, naming `gt scratch` as the retry, and returns the error so the clone
+// can still exit non-zero after finishing everything else.
+func ensureScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, folder, defaultBranch string) error {
+	if _, err := scratch.EnsureFetched(ctx, runner, inv, folder, defaultBranch); err != nil {
+		inv.Warning("Could not create the scratch worktree: %v", err)
+		return fmt.Errorf("create scratch worktree: %w; run 'gt scratch' inside %s to retry", err, folder)
 	}
 	return nil
 }

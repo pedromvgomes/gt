@@ -6,7 +6,7 @@ description: One worktree per agent session in gt's bare-repo layout — use gt 
 
 This repository uses a **bare-repo + typed-worktree** layout managed by the
 `gt` CLI: `<root>/.bare/` plus typed worktree directories (`main/`,
-`feature/`, `fix/`, `chore/`, …).
+`feature/`, `fix/`, `chore/`, …) and a persistent `scratch/` worktree.
 
 ## Working in it
 
@@ -18,8 +18,13 @@ This repository uses a **bare-repo + typed-worktree** layout managed by the
   then `cd` into it. One session, one worktree, one branch — so parallel runs
   cannot step on each other and every change is attributable.
 - **The root is a hub.** Do not edit or commit there, do not touch `.bare/`,
-  and do not delete the default-branch worktree.
-- **Leave `gt scratch` alone.** It is the user's, not yours.
+  and do not delete the default-branch worktree. Agent configuration is
+  rendered inside each worktree and never at the root.
+- **Use the scratch worktree for work on no branch.** `<root>/scratch` is
+  detached at the default branch and is created with the clone; `gt scratch`
+  creates it when it is missing and `gt scratch --reset` moves it to the
+  current `origin/<default>`. Explore there, but do not commit there: a
+  detached commit belongs to no branch.
 
 ## Before reporting anything as project state
 

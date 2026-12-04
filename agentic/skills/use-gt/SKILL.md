@@ -81,8 +81,9 @@ Other flags to be aware of:
   direnv auth. `--profile <name>` picks the environment profile explicitly when
   the user's config has more than one; `--no-profile` exports none.
 - After clone, gt may run user-configured setup templates (e.g. dropping in
-  CLAUDE.md, cloning agentic-toolkit). It prints the plan and prompts before
-  running. In agent contexts pass `--yes` to accept the plan non-interactively,
+  CLAUDE.md, cloning agentic-toolkit). They run inside the worktrees (the
+  default-branch worktree and the scratch worktree), never at the gt-managed
+  root. gt prints the plan and prompts once before running. In agent contexts pass `--yes` to accept the plan non-interactively,
   `--no-setup` to skip, or `--setup <a,b,c>` to pick specific templates.
 
 Example:
@@ -99,11 +100,20 @@ repo/
   .bare/                 # bare git repo
   .git                   # pointer file
   main/                  # default-branch worktree (or master/<default>)
+  scratch/               # persistent scratch worktree, detached at origin/<default>
   feature/  fix/  chore/ # empty typed worktree dirs
 ```
 
 Treat `repo/main/` (or whatever the default branch is) as the working copy for
 default-branch edits. Do NOT `cd` into `.bare/`.
+
+`scratch/` is for work that belongs on no branch, such as exploring the
+codebase before a branch name exists. It is detached, so it cannot commit to a
+branch by accident. It is created with the clone; on a clone that lacks one,
+`gt scratch` creates it. `gt scratch --reset` moves it to the current
+`origin/<default>`; `--branch` creates it on a new branch instead, and
+`--no-setup` / `--yes` control its setup templates. `gt wt nuke` and
+`gt wt prune-branches` keep it.
 
 ## Step 4 — Creating a worktree
 
@@ -120,7 +130,9 @@ gt wt add chore/cleanup
 overrides). The new worktree lives at `<gt-root>/<type>/<name>/` and is checked
 out on a branch named `<type>/<name>`.
 
-`cd` into the new worktree directory to do the work.
+`cd` into the new worktree directory to do the work. When the user's shell has
+`eval "$(gt shell-init zsh)"` (bash likewise; fish `gt shell-init fish | source`)
+in its rc file, `gt wt add` changes the shell into the new worktree itself.
 
 ## Step 5 — Listing worktrees
 
@@ -162,6 +174,7 @@ they already cloned (or to a plain non-gt git repo), use `gt setup`:
 
 ```sh
 gt setup                          # match by origin URL, prompt, run
+                                  # (in a gt-managed root: in each worktree)
 gt setup --setup agentic-toolkit  # run a specific template
 gt setup --from agentic-toolkit   # resume after a previous failure
 gt setup --dry-run                # print plan, do nothing
@@ -225,7 +238,8 @@ gt-managed root.
   and the configured worktree-types validation.
 - Do NOT edit files inside `.bare/`.
 - Do NOT delete the default-branch worktree (`main/` or equivalent).
-- Do NOT use `gt scratch` — the scratch worktree is reserved for the user's
-  manual exploration, not for agent work.
+- Do NOT commit in the scratch worktree: it is detached, so a commit there is
+  on no branch. Use `gt wt add` when the work needs one.
 - Do NOT do session work at the gt-managed root or directly on the default
-  branch — always `gt wt add` your own worktree first.
+  branch. Use `gt wt add` for your own worktree, or the scratch worktree when
+  the work belongs on no branch.

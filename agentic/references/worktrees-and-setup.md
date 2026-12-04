@@ -1,7 +1,7 @@
 # Worktrees, auth and setup
 
 The half of gt that runs on a developer's machine: `clone`, `wt`, `scratch`,
-`set-auth`, `set-ssh-remote`, `setup`, `config`.
+`shell-init`, `set-auth`, `set-ssh-remote`, `setup`, `config`.
 
 ## The layout
 
@@ -13,7 +13,7 @@ The half of gt that runs on a developer's machine: `clone`, `wt`, `scratch`,
   .git                   # a file pointing at .bare
   <default-branch>/      # the default-branch worktree
   feature/ fix/ chore/   # typed worktree directories, from config.worktree_types
-  scratch/               # the single scratch worktree, the user's own
+  scratch/               # the persistent scratch worktree, detached at origin/<default>
   .envrc                 # written by set-auth; direnv exports GH_TOKEN and the profile
   .gt.yaml               # optional per-repo config, NOT committed inside the repo
 ```
@@ -38,6 +38,38 @@ tells agents, and what the `use-gt` skill exists to make automatic.
 The default-branch worktree is never touched by `wt list`/`wt nuke` **only
 because it lives outside `cfg.WorktreeTypes`** — no code protects it by name.
 Adding the default branch to the type list would make `nuke` delete it.
+
+## The scratch worktree
+
+`<root>/scratch` is the one worktree for work that belongs on no branch.
+`scratch.Ensure` creates it detached at `origin/<default>` (the default branch
+is already checked out in its own worktree, and a branch can be checked out in
+only one), and `clone.Run` calls it right after the default-branch worktree.
+`Ensure` leaves an existing scratch worktree exactly as it is, because it may
+hold uncommitted work. A failure to create it is warned about and returned as
+the clone's exit status after auth and setup have still run, with `gt scratch`
+named as the retry.
+
+`gt scratch` creates the worktree when it is missing and otherwise prints its
+state. `--reset` switches a detached scratch to `origin/<default>`, and a
+scratch that is on a branch is reset from a branch chosen at a prompt.
+`--branch` creates it on a new branch chosen at a prompt instead of detached.
+`--delete` removes it and a `scratch` branch. `--no-setup` and `--yes` apply to
+the setup templates run in the new worktree (`setup.RunInNewWorktree`).
+
+`nuke` never collects it, since `scratch` is outside `cfg.WorktreeTypes`;
+`prune-branches` protects the branch name `scratch`. Both report `Kept scratch
+worktree`.
+
+## Shell integration
+
+A process cannot change its parent's directory, so `gt shell-init <bash|zsh|fish>`
+prints a `gt` shell function. It gives each call a temp file, exports it to gt
+as `GT_CD_FILE`, and `cd`s into the path gt wrote there once gt exits.
+`shellinit.RecordCD` is the writer; `worktree.Add` calls it only after setup
+succeeds, and it does nothing when `GT_CD_FILE` is unset. gt edits no rc file:
+the user adds `eval "$(gt shell-init zsh)"` (bash likewise, fish
+`gt shell-init fish | source`).
 
 ## Configuration
 
@@ -101,12 +133,25 @@ which is what makes a bare `gt set-auth` the way to retrofit an existing clone.
 Templates run after `gt clone` and on demand via `gt setup`. They are plain
 shell; gt does not introspect them.
 
+**A bare layout runs setup only inside worktrees, never at the bare root.**
+Agent configuration rendered at the root sits above every worktree, so each
+session loads it twice (see `docs/adr/0004-agent-config-renders-in-worktrees-only.md`).
+`setup.WorktreeTargets` lists the default-branch worktree and, when it exists,
+the scratch worktree. `setup.ExecuteInWorktrees` runs the plan in each target
+in order behind one confirmation, after checking every target exists, and stops
+at the first failure naming the worktree and the `gt setup --from` resume
+point. `setup.BarePlan` builds the plan for a bare root (the repository's own
+committed `.gt.yaml` joins it, untrusted, unless `--setup` names a subset), and
+`setup.RunInNewWorktree` is the one-worktree path shared by `gt wt add` and
+`gt scratch`. All of them go through one untrusted-template gate.
+
 - `name` plus exactly one of `run` (inline) or `script` (an executable path).
 - `match` is glob-as-substring against the clone URL. An empty `match` makes
   the template runnable only via `--setup <name>`.
 - Environment: `GT_ROOT`, `GT_WORKDIR`, `GT_LAYOUT` (`bare` or `plain`),
   `GT_DEFAULT_BRANCH`, `GT_REPO_OWNER`, `GT_REPO_NAME`, `GT_REPO_URL`, and
-  `GT_SETUP_PHASE` (`clone`, `worktree` or `manual`).
+  `GT_SETUP_PHASE` (`worktree` for every bare-layout run, `manual` for a plain
+  checkout). `GT_WORKDIR` is the worktree the template is running in.
 - gt prints the plan and prompts `y/n/d [y]`, skipped with `--yes` or no TTY.
 - On the first non-zero exit gt stops and tells you to resume with
   `gt setup --from <template>`.

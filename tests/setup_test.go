@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
 	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/internal/shellinit"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -42,11 +44,11 @@ func TestParseRepoURL(t *testing.T) {
 	}
 }
 
-func TestFromBareCloneFillsContext(t *testing.T) {
+func TestFromBareRootFillsContext(t *testing.T) {
 	root := t.TempDir()
-	c, err := setup.FromBareClone(root, "main", "git@github.com:pedromvgomes/gt.git")
+	c, err := setup.FromBareRoot(root, "main", "git@github.com:pedromvgomes/gt.git")
 	if err != nil {
-		t.Fatalf("FromBareClone error = %v", err)
+		t.Fatalf("FromBareRoot error = %v", err)
 	}
 	if c.Layout != setup.LayoutBare {
 		t.Fatalf("Layout = %q", c.Layout)
@@ -386,6 +388,28 @@ func TestExecuteExportsGTVarsToRunSteps(t *testing.T) {
 	}
 }
 
+func TestExecuteHidesTheShellInitHandOffFromTemplates(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(shellinit.CDFileEnv, filepath.Join(dir, "outer-cd"))
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "env", Run: `printf '%s' "${GT_CD_FILE-unset}" > "$GT_WORKDIR/cd.txt"`},
+		},
+		Ctx: setup.Context{Root: dir, WorkDir: dir, Layout: setup.LayoutPlain},
+	}
+	if err := setup.Execute(context.Background(), inv, plan, setup.RunOptions{Yes: true}); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "cd.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "unset" {
+		t.Fatalf("template saw %s = %q, want it unset", shellinit.CDFileEnv, got)
+	}
+}
+
 func TestExecutePromptDeclines(t *testing.T) {
 	out := &bytes.Buffer{}
 	inv := testInvocation("n\n", out, out, true)
@@ -493,14 +517,14 @@ func TestFromWorktreeUsesWorktreeAsWorkDir(t *testing.T) {
 	}
 }
 
-func TestSetupPhaseInContext(t *testing.T) {
+func TestBareLayoutContextsRunInWorktreePhase(t *testing.T) {
 	root := t.TempDir()
-	clone, err := setup.FromBareClone(root, "main", "git@github.com:pedromvgomes/gt.git")
+	bare, err := setup.FromBareRoot(root, "main", "git@github.com:pedromvgomes/gt.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if clone.Vars()["GT_SETUP_PHASE"] != setup.PhaseClone {
-		t.Fatalf("clone phase = %q, want %q", clone.Vars()["GT_SETUP_PHASE"], setup.PhaseClone)
+	if bare.Vars()["GT_SETUP_PHASE"] != setup.PhaseWorktree {
+		t.Fatalf("bare root phase = %q, want %q", bare.Vars()["GT_SETUP_PHASE"], setup.PhaseWorktree)
 	}
 	wt, err := setup.FromWorktree(root, filepath.Join(root, "feature", "x"), "main", "git@github.com:pedromvgomes/gt.git")
 	if err != nil {
@@ -508,6 +532,308 @@ func TestSetupPhaseInContext(t *testing.T) {
 	}
 	if wt.Vars()["GT_SETUP_PHASE"] != setup.PhaseWorktree {
 		t.Fatalf("worktree phase = %q, want %q", wt.Vars()["GT_SETUP_PHASE"], setup.PhaseWorktree)
+	}
+}
+
+func TestWorktreeTargetsNeverIncludeTheBareRoot(t *testing.T) {
+	root := t.TempDir()
+	c, err := setup.FromBareRoot(root, "trunk", "git@github.com:pedromvgomes/gt.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := setup.WorktreeTargets(c)
+	if len(targets) == 0 || targets[0] != filepath.Join(root, "trunk") {
+		t.Fatalf("WorktreeTargets() = %#v, want the default-branch worktree first", targets)
+	}
+	for _, target := range targets {
+		if filepath.Clean(target) == filepath.Clean(root) {
+			t.Fatalf("WorktreeTargets() = %#v, includes the bare root", targets)
+		}
+	}
+}
+
+// bareLayout creates a bare root with two worktree directories and returns the
+// root, the worktree paths, and a context for the root.
+func bareLayout(t *testing.T) (string, []string, setup.Context) {
+	t.Helper()
+	root := t.TempDir()
+	worktrees := []string{filepath.Join(root, "main"), filepath.Join(root, "scratch")}
+	for _, dir := range append([]string{filepath.Join(root, ".bare")}, worktrees...) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := setup.FromBareRoot(root, "main", "git@github.com:pedromvgomes/gt.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, worktrees, c
+}
+
+func TestExecuteInWorktreesRunsThePlanInEachWorktree(t *testing.T) {
+	root, worktrees, c := bareLayout(t)
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "where", Run: `printf '%s %s %s' "$PWD" "$GT_WORKDIR" "$GT_SETUP_PHASE" > ran.txt`},
+		},
+		Ctx: c,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	for _, dir := range worktrees {
+		data, err := os.ReadFile(filepath.Join(dir, "ran.txt"))
+		if err != nil {
+			t.Fatalf("expected the template to run in %s: %v", dir, err)
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) != 3 {
+			t.Fatalf("%s: ran.txt = %q", dir, data)
+		}
+		pwd, err := filepath.EvalSymlinks(fields[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pwd != want || fields[1] != dir || fields[2] != setup.PhaseWorktree {
+			t.Fatalf("%s: ran with PWD/GT_WORKDIR/GT_SETUP_PHASE = %q, want %q %q %q", dir, data, want, dir, setup.PhaseWorktree)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "ran.txt")); err == nil {
+		t.Fatal("setup ran at the bare root")
+	}
+}
+
+func TestExecuteInWorktreesConfirmsOncePerPlan(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	stderr := &bytes.Buffer{}
+	inv := testInvocation("y\n", ioDiscard{}, stderr, true)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c,
+		Untrusted: true,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	if n := strings.Count(stderr.String(), "Run these?"); n != 1 {
+		t.Fatalf("prompted %d times, want 1; stderr = %q", n, stderr.String())
+	}
+	if n := strings.Count(stderr.String(), "declared by the repository's .gt.yaml"); n != 1 {
+		t.Fatalf("warned %d times, want 1; stderr = %q", n, stderr.String())
+	}
+	for _, dir := range worktrees {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err != nil {
+			t.Fatalf("expected the template to run in %s: %v", dir, err)
+		}
+	}
+}
+
+func TestExecuteInWorktreesDeclinedRunsNowhere(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	stderr := &bytes.Buffer{}
+	inv := testInvocation("n\n", ioDiscard{}, stderr, true)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c,
+		Untrusted: true,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	for _, dir := range worktrees {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("template ran in %s after the plan was declined", dir)
+		}
+	}
+	if !strings.Contains(stderr.String(), "Aborted before running setup") {
+		t.Fatalf("stderr = %q, want the decline reported", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "Setup complete") {
+		t.Fatalf("stderr = %q, reports setup complete after the plan was declined", stderr.String())
+	}
+}
+
+func TestExecuteInWorktreesNumbersEachTemplateAndReportsCompletion(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	inv := testInvocation("", stdout, stderr, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "first", Run: "true"},
+			{Name: "second", Run: "true"},
+		},
+		Ctx: c,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	for _, want := range []string{"\n==> [1/2] first\n", "\n==> [2/2] second\n"} {
+		if n := strings.Count(stdout.String(), want); n != len(worktrees) {
+			t.Fatalf("stdout = %q, has %q %d times, want once per worktree", stdout.String(), want, n)
+		}
+	}
+	if !strings.Contains(stderr.String(), "Setup complete") {
+		t.Fatalf("stderr = %q, want setup reported complete", stderr.String())
+	}
+}
+
+func TestExecuteInWorktreesUntrustedNonInteractiveRefuses(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c,
+		Untrusted: true,
+	}
+	err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{})
+	if err == nil || !strings.Contains(err.Error(), "without a TTY") {
+		t.Fatalf("ExecuteInWorktrees() error = %v, want TTY refusal", err)
+	}
+	for _, dir := range worktrees {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("untrusted template ran in %s without a TTY", dir)
+		}
+	}
+}
+
+func TestExecuteInWorktreesRefusesMissingWorktreeBeforeRunning(t *testing.T) {
+	root, worktrees, c := bareLayout(t)
+	missing := filepath.Join(root, "gone")
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c,
+	}
+	err := setup.ExecuteInWorktrees(context.Background(), inv, plan, append(worktrees, missing), setup.RunOptions{Yes: true})
+	if err == nil {
+		t.Fatal("ExecuteInWorktrees() succeeded with a missing worktree, want error")
+	}
+	for _, dir := range append(worktrees, root) {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("template ran in %s although a worktree was missing", dir)
+		}
+	}
+}
+
+func TestExecuteInWorktreesFailureNamesWorktreeAndResumePoint(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "boom", Run: "exit 3"}},
+		Ctx:       c,
+	}
+	err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true})
+	if err == nil {
+		t.Fatal("ExecuteInWorktrees() succeeded, want error")
+	}
+	for _, want := range []string{worktrees[0], "gt setup --from boom"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, missing %q", err, want)
+		}
+	}
+}
+
+func TestExecuteInWorktreesLaterFailureNamesCompletedWorktreesAndRerun(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	plan := setup.Plan{
+		Templates: []config.Template{
+			{Name: "boom", Run: `[ "$GT_WORKDIR" != "` + worktrees[1] + `" ]`},
+		},
+		Ctx: c,
+	}
+	err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{Yes: true})
+	if err == nil {
+		t.Fatal("ExecuteInWorktrees() succeeded, want error")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		"failed in " + worktrees[1],
+		"already completed the plan: " + worktrees[0],
+		"gt setup --from boom",
+		"every worktree again",
+		"tolerate a rerun",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("error = %v, missing %q", err, want)
+		}
+	}
+	if strings.Contains(msg, "resume with:") {
+		t.Fatalf("error = %v, offers a plain resume although %s already completed the plan", err, worktrees[0])
+	}
+}
+
+func TestExecuteInWorktreesDryRunRunsNothing(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	out := &bytes.Buffer{}
+	inv := testInvocation("", out, out, false)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c,
+	}
+	if err := setup.ExecuteInWorktrees(context.Background(), inv, plan, worktrees, setup.RunOptions{DryRun: true}); err != nil {
+		t.Fatalf("ExecuteInWorktrees() error = %v", err)
+	}
+	for _, dir := range worktrees {
+		if !strings.Contains(out.String(), dir) {
+			t.Fatalf("plan output = %q, missing worktree %s", out.String(), dir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("dry run ran the template in %s", dir)
+		}
+	}
+}
+
+func TestBarePlanMergesRepoTemplatesAndMarksUntrusted(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	repoYAML := "setup:\n  templates:\n    - name: repo\n      run: echo repo\n"
+	if err := os.WriteFile(filepath.Join(worktrees[0], setup.RepoConfigName), []byte(repoYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := config.Setup{Templates: []config.Template{{Name: "global", Match: []string{"*"}, Run: "echo global"}}}
+
+	plan, err := setup.BarePlan(global, c, setup.SelectOptions{})
+	if err != nil {
+		t.Fatalf("BarePlan() error = %v", err)
+	}
+	if !plan.Untrusted {
+		t.Fatal("plan with a repository template is not Untrusted")
+	}
+	if len(plan.Templates) != 2 || plan.Templates[0].Name != "global" || plan.Templates[1].Name != "repo" {
+		t.Fatalf("templates = %#v, want global then repo", plan.Templates)
+	}
+
+	named, err := setup.BarePlan(global, c, setup.SelectOptions{Names: []string{"global"}})
+	if err != nil {
+		t.Fatalf("BarePlan(names) error = %v", err)
+	}
+	if named.Untrusted || len(named.Templates) != 1 || named.Templates[0].Name != "global" {
+		t.Fatalf("explicit --setup plan = %#v, want only the trusted global template", named)
+	}
+
+	skipped, err := setup.BarePlan(global, c, setup.SelectOptions{NoSetup: true})
+	if err != nil {
+		t.Fatalf("BarePlan(no-setup) error = %v", err)
+	}
+	if len(skipped.Templates) != 0 {
+		t.Fatalf("--no-setup plan = %#v, want no templates", skipped.Templates)
+	}
+}
+
+func TestBarePlanWithoutRepoTemplatesStaysTrusted(t *testing.T) {
+	_, _, c := bareLayout(t)
+	global := config.Setup{Templates: []config.Template{{Name: "global", Match: []string{"*"}, Run: "echo global"}}}
+	plan, err := setup.BarePlan(global, c, setup.SelectOptions{})
+	if err != nil {
+		t.Fatalf("BarePlan() error = %v", err)
+	}
+	if plan.Untrusted {
+		t.Fatal("plan of global templates only is Untrusted")
 	}
 }
 
@@ -578,5 +904,147 @@ func TestExecuteTrustedNonInteractiveStillRuns(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("expected trusted template to run: %v", err)
+	}
+}
+
+func TestBothEntryPointsRefuseAnUntrustedPlanWithoutATTYIdentically(t *testing.T) {
+	_, worktrees, c := bareLayout(t)
+	plan := setup.Plan{
+		Templates: []config.Template{{Name: "marker", Run: "touch ran.txt"}},
+		Ctx:       c.InWorktree(worktrees[0]),
+		Untrusted: true,
+	}
+
+	execErr := setup.Execute(context.Background(), testInvocation("", ioDiscard{}, ioDiscard{}, false), plan, setup.RunOptions{})
+	wtErr := setup.ExecuteInWorktrees(context.Background(), testInvocation("", ioDiscard{}, ioDiscard{}, false), plan, worktrees, setup.RunOptions{})
+
+	if execErr == nil || wtErr == nil {
+		t.Fatalf("Execute() error = %v, ExecuteInWorktrees() error = %v, want both to refuse", execErr, wtErr)
+	}
+	if execErr.Error() != wtErr.Error() {
+		t.Fatalf("Execute() refused with %q, ExecuteInWorktrees() with %q, want the same refusal", execErr, wtErr)
+	}
+	if !strings.Contains(execErr.Error(), "without a TTY") || !strings.Contains(execErr.Error(), "--yes") {
+		t.Fatalf("refusal = %q, want the TTY refusal naming --yes", execErr)
+	}
+	for _, dir := range worktrees {
+		if _, err := os.Stat(filepath.Join(dir, "ran.txt")); err == nil {
+			t.Fatalf("untrusted template ran in %s without a TTY", dir)
+		}
+	}
+}
+
+// newWorktreeVars runs RunInNewWorktree against a worktree whose .gt.yaml
+// records the default branch and repository URL its template was handed, and
+// returns them as "<branch>|<url>".
+func newWorktreeVars(t *testing.T, responses map[string]git.Result, errs map[string]error) (string, error) {
+	t.Helper()
+	root := makeManagedRoot(t)
+	wt := filepath.Join(root, "feature", "x")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gtYAML := "setup:\n  templates:\n    - name: vars\n      run: printf '%s|%s' \"$GT_DEFAULT_BRANCH\" \"$GT_REPO_URL\" > vars.txt\n"
+	if err := os.WriteFile(filepath.Join(wt, ".gt.yaml"), []byte(gtYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keyed := func(m map[string]git.Result) map[string]git.Result {
+		out := map[string]git.Result{}
+		for k, v := range m {
+			out[gitDir(root)+" "+k] = v
+		}
+		return out
+	}
+	keyedErrs := map[string]error{}
+	for k, v := range errs {
+		keyedErrs[gitDir(root)+" "+k] = v
+	}
+	runner := &fakeGitRunner{responses: keyed(responses), errs: keyedErrs}
+	if err := setup.RunInNewWorktree(context.Background(), runner, quietInvocation(), root, wt, setup.RunOptions{Yes: true}); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(wt, "vars.txt"))
+	if err != nil {
+		t.Fatalf("expected the worktree's template to run: %v", err)
+	}
+	return string(data), nil
+}
+
+func TestRunInNewWorktreeResolvesTheDefaultBranch(t *testing.T) {
+	const (
+		symref     = "symbolic-ref --short refs/remotes/origin/HEAD"
+		remoteShow = "remote show origin"
+	)
+	missing := errors.New("not set")
+	cases := map[string]struct {
+		responses map[string]git.Result
+		errs      map[string]error
+		want      string
+	}{
+		"local origin/HEAD wins over the network": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "origin/develop\n"},
+				remoteShow: {Stdout: "  HEAD branch: other\n"},
+			},
+			want: "develop",
+		},
+		"a leading slash is stripped": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "/trunk\n"},
+				remoteShow: {Stdout: "  HEAD branch: other\n"},
+			},
+			want: "trunk",
+		},
+		"an empty origin/HEAD asks origin": {
+			responses: map[string]git.Result{
+				symref:     {Stdout: "\n"},
+				remoteShow: {Stdout: "  HEAD branch: develop\n"},
+			},
+			want: "develop",
+		},
+		"a missing origin/HEAD asks origin": {
+			responses: map[string]git.Result{remoteShow: {Stdout: "  HEAD branch: develop\n"}},
+			errs:      map[string]error{symref: missing},
+			want:      "develop",
+		},
+		"origin naming no HEAD branch means main": {
+			responses: map[string]git.Result{remoteShow: {Stdout: "* remote origin\n"}},
+			errs:      map[string]error{symref: missing},
+			want:      "main",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, err := newWorktreeVars(t, tc.responses, tc.errs)
+			if err != nil {
+				t.Fatalf("RunInNewWorktree() error = %v", err)
+			}
+			if branch, _, _ := strings.Cut(got, "|"); branch != tc.want {
+				t.Fatalf("GT_DEFAULT_BRANCH = %q, want %q", branch, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunInNewWorktreeFailsWhenOriginCannotBeAsked(t *testing.T) {
+	_, err := newWorktreeVars(t, nil, map[string]error{
+		"symbolic-ref --short refs/remotes/origin/HEAD": errors.New("not set"),
+		"remote show origin":                            errors.New("offline"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("RunInNewWorktree() error = %v, want the remote lookup failure", err)
+	}
+}
+
+func TestRunInNewWorktreeHandsTheTemplateTheOriginURL(t *testing.T) {
+	got, err := newWorktreeVars(t, map[string]git.Result{
+		"symbolic-ref --short refs/remotes/origin/HEAD": {Stdout: "origin/main\n"},
+		"config --get remote.origin.url":                {Stdout: "git@github.com:pedromvgomes/gt.git\n"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunInNewWorktree() error = %v", err)
+	}
+	if want := "main|git@github.com:pedromvgomes/gt.git"; got != want {
+		t.Fatalf("template vars = %q, want %q", got, want)
 	}
 }

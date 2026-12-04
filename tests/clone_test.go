@@ -61,8 +61,8 @@ func TestRunMinimalClonePath(t *testing.T) {
 			},
 		},
 	}
-	var stderr strings.Builder
-	inv := testInvocation("", ioDiscard{}, &stderr, false)
+	var stdout, stderr strings.Builder
+	inv := testInvocation("", &stdout, &stderr, false)
 
 	err := clone.Run(context.Background(), runner, inv, config.Config{
 		WorktreeTypes: []string{"feature", "fix", "chore"},
@@ -72,6 +72,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 
+	root := filepath.Join(mustGetwd(t), "gt")
 	wantCalls := [][]string{
 		{"clone", "--bare", "git@github.com:pedromvgomes/gt.git", filepath.Join("gt", ".bare")},
 		{"--git-dir=.bare", "config", "core.bare", "false"},
@@ -81,6 +82,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"--git-dir=.bare", "rev-parse", "refs/heads/trunk"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},
 		{"--git-dir=.bare", "worktree", "add", "trunk", "trunk"},
+		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {
 		t.Fatalf("git calls = %#v, want %#v", runner.calls, wantCalls)
@@ -91,9 +93,15 @@ func TestRunMinimalClonePath(t *testing.T) {
 		filepath.Join("gt", "feature"),
 		filepath.Join("gt", "fix"),
 		filepath.Join("gt", "chore"),
+		filepath.Join("gt", "scratch"),
 	} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("expected %s to exist: %v", path, err)
+		}
+	}
+	for _, want := range []string{"|-- scratch/", "cd gt/scratch  # detached at origin/trunk"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stdout = %q, missing %q", stdout.String(), want)
 		}
 	}
 
@@ -147,10 +155,14 @@ func TestRunFallsBackToMainWhenRemoteShowFails(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 
-	last := runner.calls[len(runner.calls)-1]
-	want := []string{"--git-dir=.bare", "worktree", "add", "main", "main"}
-	if !reflect.DeepEqual(last, want) {
-		t.Fatalf("last call = %#v, want %#v", last, want)
+	root := filepath.Join(mustGetwd(t), "repo")
+	for _, want := range [][]string{
+		{"--git-dir=.bare", "worktree", "add", "main", "main"},
+		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/main"},
+	} {
+		if !hasCall(runner.calls, want) {
+			t.Fatalf("git calls = %#v, missing %#v", runner.calls, want)
+		}
 	}
 	if !strings.Contains(stderr.String(), "Could not detect default branch, using 'main'") {
 		t.Fatalf("stderr = %q, want the fallback warning", stderr.String())
@@ -211,6 +223,223 @@ func TestRunInvokesSetupTemplates(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("gt", "main", "setup-ran.txt")); err != nil {
 		t.Fatalf("expected setup template to run: %v", err)
+	}
+}
+
+func TestRunExecutesSetupInsideWorktreesNeverAtTheRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "marker", Match: []string{"*"}, Run: `printf '%s' "$GT_SETUP_PHASE" > ran.txt`},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("gt", "ran.txt")); err == nil {
+		t.Fatal("setup ran at the bare root")
+	}
+	data, err := os.ReadFile(filepath.Join("gt", "main", "ran.txt"))
+	if err != nil {
+		t.Fatalf("expected setup to run in the default-branch worktree: %v", err)
+	}
+	if string(data) != "worktree" {
+		t.Fatalf("GT_SETUP_PHASE = %q, want worktree", data)
+	}
+}
+
+func TestRunSetupFailureLeavesWorktreesInPlace(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "boom", Match: []string{"*"}, Run: "exit 1"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "gt setup --from boom") {
+		t.Fatalf("Run() error = %v, want the failing template's resume point", err)
+	}
+	for _, path := range []string{filepath.Join("gt", ".bare"), filepath.Join("gt", "main")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected %s to survive the setup failure: %v", path, err)
+		}
+	}
+}
+
+func TestRunExecutesSetupInDefaultAndScratchWorktrees(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+	}}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "marker", Match: []string{"*"}, Run: `touch "$GT_WORKDIR/setup-ran.txt"`},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	for _, dir := range []string{"main", "scratch"} {
+		if _, err := os.Stat(filepath.Join("gt", dir, "setup-ran.txt")); err != nil {
+			t.Fatalf("expected setup to run in the %s worktree: %v", dir, err)
+		}
+	}
+}
+
+func TestRunReportsAScratchFailureAfterFinishingTheClone(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := filepath.Join(mustGetwd(t), "gt")
+	runner := &fakeGitRunner{
+		responses: map[string]git.Result{
+			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+		},
+		errs: map[string]error{
+			gitDirKey(root, "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/main"): errors.New("boom"),
+		},
+	}
+	var stdout, stderr strings.Builder
+	inv := testInvocation("", &stdout, &stderr, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "marker", Match: []string{"*"}, Run: `touch "$GT_WORKDIR/setup-ran.txt"`},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+		YesSetup:    true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "gt scratch") {
+		t.Fatalf("Run() error = %v, want the scratch failure naming 'gt scratch'", err)
+	}
+	if _, err := os.Stat(filepath.Join("gt", "main", "setup-ran.txt")); err != nil {
+		t.Fatalf("expected setup to still run in the default-branch worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("gt", "scratch")); err == nil {
+		t.Fatal("scratch worktree exists although creating it failed")
+	}
+	if strings.Contains(stdout.String(), "scratch") {
+		t.Fatalf("stdout = %q, want no scratch worktree listed or set up", stdout.String())
+	}
+	if want := "Could not create the scratch worktree: boom"; !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr = %q, missing %q", stderr.String(), want)
+	}
+}
+
+func hasCall(calls [][]string, want []string) bool {
+	for _, call := range calls {
+		if reflect.DeepEqual(call, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// repoTemplateRunner checks out a committed .gt.yaml into every worktree it
+// adds, so clone sees a repository that declares its own setup templates.
+type repoTemplateRunner struct {
+	fakeGitRunner
+	gtYAML string
+}
+
+func (r *repoTemplateRunner) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	res, err := r.fakeGitRunner.Run(ctx, dir, args...)
+	if err != nil {
+		return res, err
+	}
+	if target, ok := worktreeAddTarget(dir, args); ok {
+		if err := os.WriteFile(filepath.Join(target, ".gt.yaml"), []byte(r.gtYAML), 0o644); err != nil {
+			return git.Result{}, err
+		}
+	}
+	return res, nil
+}
+
+func TestRunRefusesRepoTemplatesWithoutTTY(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &repoTemplateRunner{
+		fakeGitRunner: fakeGitRunner{responses: map[string]git.Result{
+			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+		}},
+		gtYAML: "setup:\n  templates:\n    - name: repo\n      run: touch repo-ran.txt\n",
+	}
+	inv := testInvocation("", ioDiscard{}, ioDiscard{}, false)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "global", Match: []string{"*"}, Run: "touch global-ran.txt"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "without a TTY") {
+		t.Fatalf("Run() error = %v, want the untrusted-template refusal", err)
+	}
+	for _, dir := range []string{"gt", filepath.Join("gt", "main")} {
+		for _, marker := range []string{"repo-ran.txt", "global-ran.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				t.Fatalf("%s ran in %s although the plan was refused", marker, dir)
+			}
+		}
+	}
+}
+
+func TestRunConfirmsRepoAndGlobalTemplatesOnce(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runner := &repoTemplateRunner{
+		fakeGitRunner: fakeGitRunner{responses: map[string]git.Result{
+			"--git-dir=.bare remote show origin": {Stdout: "  HEAD branch: main\n"},
+		}},
+		gtYAML: "setup:\n  templates:\n    - name: repo\n      run: touch repo-ran.txt\n",
+	}
+	var stderr strings.Builder
+	inv := testInvocation("y\n", ioDiscard{}, &stderr, true)
+	cfg := config.Default()
+	cfg.Setup = config.Setup{Templates: []config.Template{
+		{Name: "global", Match: []string{"*"}, Run: "touch global-ran.txt"},
+	}}
+
+	err := clone.Run(context.Background(), runner, inv, cfg, clone.Options{
+		RepoURL:     "git@github.com:pedromvgomes/gt.git",
+		NoSetupAuth: true,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if n := strings.Count(stderr.String(), "Run these?"); n != 1 {
+		t.Fatalf("prompted %d times, want 1; stderr = %q", n, stderr.String())
+	}
+	for _, marker := range []string{"repo-ran.txt", "global-ran.txt"} {
+		if _, err := os.Stat(filepath.Join("gt", "main", marker)); err != nil {
+			t.Fatalf("expected %s in the default-branch worktree: %v", marker, err)
+		}
+		if _, err := os.Stat(filepath.Join("gt", marker)); err == nil {
+			t.Fatalf("%s ran at the bare root", marker)
+		}
 	}
 }
 
@@ -637,30 +866,49 @@ type fakeGitRunner struct {
 func (f *fakeGitRunner) Run(_ context.Context, dir string, args ...string) (git.Result, error) {
 	f.calls = append(f.calls, append([]string(nil), args...))
 	key := strings.Join(args, " ")
+	if err := f.errs[key]; err != nil {
+		return git.Result{}, err
+	}
 	if len(args) == 4 && reflect.DeepEqual(args[:2], []string{"clone", "--bare"}) {
 		if err := os.MkdirAll(args[3], 0o755); err != nil {
 			return git.Result{}, err
 		}
 	}
-	for i := 0; i+2 < len(args); i++ {
-		if args[i] == "worktree" && args[i+1] == "add" {
-			target := args[i+2]
-			if !filepath.IsAbs(target) && dir != "" {
-				target = filepath.Join(dir, target)
-			}
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return git.Result{}, err
-			}
-			break
+	if target, ok := worktreeAddTarget(dir, args); ok {
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return git.Result{}, err
 		}
-	}
-	if err := f.errs[key]; err != nil {
-		return git.Result{}, err
 	}
 	if result, ok := f.responses[key]; ok {
 		return result, nil
 	}
 	return git.Result{}, nil
+}
+
+// worktreeAddTarget returns the directory a `git worktree add` call checks
+// out into: its first positional argument, skipping flags and the value of
+// -b/-B.
+func worktreeAddTarget(dir string, args []string) (string, bool) {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] != "worktree" || args[i+1] != "add" {
+			continue
+		}
+		for j := i + 2; j < len(args); j++ {
+			switch {
+			case args[j] == "-b" || args[j] == "-B":
+				j++
+			case strings.HasPrefix(args[j], "-"):
+			default:
+				target := args[j]
+				if !filepath.IsAbs(target) && dir != "" {
+					target = filepath.Join(dir, target)
+				}
+				return target, true
+			}
+		}
+		return "", false
+	}
+	return "", false
 }
 
 type ioDiscard struct{}

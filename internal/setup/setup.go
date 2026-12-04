@@ -12,6 +12,8 @@ import (
 
 	"github.com/pedromvgomes/gt/internal/config"
 	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/internal/shellinit"
+	"go.vipengele.org/cli/spec"
 )
 
 const (
@@ -20,11 +22,12 @@ const (
 )
 
 // Setup phases, exposed to templates as GT_SETUP_PHASE so a single template can
-// branch on what triggered it.
+// branch on what triggered it. A bare layout runs setup only inside its
+// worktrees, never at the bare root, so every bare-layout run is PhaseWorktree:
+// after 'gt clone', after 'gt wt add', and on demand via 'gt setup'.
 const (
-	PhaseClone    = "clone"    // run after 'gt clone' against the default branch
-	PhaseWorktree = "worktree" // run after 'gt wt add' against the new worktree
-	PhaseManual   = "manual"   // run on demand via 'gt setup'
+	PhaseWorktree = "worktree" // run inside a worktree of a bare layout
+	PhaseManual   = "manual"   // run on demand via 'gt setup' in a plain checkout
 )
 
 // Context captures the resolved repository state used to build environment
@@ -55,17 +58,27 @@ func (c Context) Vars() map[string]string {
 }
 
 // Env returns "KEY=VALUE" pairs suitable for exec.Cmd.Env, layered on top of
-// the parent environment.
+// the parent environment minus the shell-init hand-off variable. That file
+// belongs to the gt command the user typed: a template that runs `gt wt add`
+// with it inherited would write its own path there and move the user's shell.
 func (c Context) Env() []string {
-	env := os.Environ()
+	prefix := shellinit.CDFileEnv + "="
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, prefix) {
+			env = append(env, kv)
+		}
+	}
 	for k, v := range c.Vars() {
 		env = append(env, k+"="+v)
 	}
 	return env
 }
 
-// FromBareClone builds a Context for a freshly created gt-managed root.
-func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
+// FromBareRoot builds a Context for a gt-managed root. WorkDir is the
+// default-branch worktree: it is where the repository's committed .gt.yaml is
+// read from, and the first of the worktrees the plan runs in.
+func FromBareRoot(root, defaultBranch, repoURL string) (Context, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return Context{}, fmt.Errorf("resolve root path: %w", err)
@@ -78,7 +91,7 @@ func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
 		Root:          absRoot,
 		WorkDir:       filepath.Join(absRoot, defaultBranch),
 		Layout:        LayoutBare,
-		Phase:         PhaseClone,
+		Phase:         PhaseWorktree,
 		DefaultBranch: defaultBranch,
 		RepoOwner:     owner,
 		RepoName:      name,
@@ -86,9 +99,8 @@ func FromBareClone(root, defaultBranch, repoURL string) (Context, error) {
 	}, nil
 }
 
-// FromWorktree builds a Context for a freshly created worktree. Unlike
-// FromBareClone, WorkDir points at the new worktree itself, so repo-declared
-// setup templates run inside it.
+// FromWorktree builds a Context for a freshly created worktree. WorkDir points
+// at the new worktree itself, so repo-declared setup templates run inside it.
 func FromWorktree(root, worktreePath, defaultBranch, repoURL string) (Context, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -114,6 +126,174 @@ func FromWorktree(root, worktreePath, defaultBranch, repoURL string) (Context, e
 	}, nil
 }
 
+// ScratchDir is the scratch worktree's directory name under a bare root.
+const ScratchDir = "scratch"
+
+// WorktreeTargets returns the worktrees a bare layout's setup plan runs in, in
+// order: the default-branch worktree, then the scratch worktree when it
+// exists. A clone made without a scratch worktree has none, and listing a
+// missing directory would make ExecuteInWorktrees refuse the whole plan. The
+// bare root is never one of them: agent configuration rendered there sits
+// above every worktree, so each session started in a worktree loads it a
+// second time on top of the worktree's own.
+func WorktreeTargets(c Context) []string {
+	targets := []string{filepath.Join(c.Root, c.DefaultBranch)}
+	scratch := filepath.Join(c.Root, ScratchDir)
+	if info, err := os.Stat(scratch); err == nil && info.IsDir() {
+		targets = append(targets, scratch)
+	}
+	return targets
+}
+
+// RunInNewWorktree runs the setup templates a freshly created worktree
+// declares in its own committed .gt.yaml, inside that worktree. root must be
+// absolute: every git call passes an empty dir and an absolute --git-dir.
+func RunInNewWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, worktreePath string, opts RunOptions) error {
+	templates, err := LoadRepoTemplates(worktreePath)
+	if err != nil {
+		return err
+	}
+	if len(templates) == 0 {
+		return nil
+	}
+	defBranch, err := localDefaultBranch(ctx, runner, root)
+	if err != nil {
+		return err
+	}
+	rcontext, err := FromWorktree(root, worktreePath, defBranch, bareOriginURL(ctx, runner, root))
+	if err != nil {
+		return err
+	}
+	// Templates come from the repository's committed .gt.yaml, so they are
+	// untrusted: Execute refuses to auto-run them without a TTY unless --yes.
+	plan := Plan{Templates: templates, Ctx: rcontext, Untrusted: true}
+	return Execute(ctx, inv, plan, opts)
+}
+
+func bareOriginURL(ctx context.Context, runner git.Runner, root string) string {
+	if res, err := runner.Run(ctx, "", absGitDir(root), "config", "--get", "remote.origin.url"); err == nil {
+		return strings.TrimSpace(res.Stdout)
+	}
+	return ""
+}
+
+// localDefaultBranch resolves the default branch from the local origin/HEAD
+// symref that clone and fetch maintain, avoiding a 'git remote show origin'
+// network round-trip. It falls back to the networked lookup only when that
+// ref is absent.
+func localDefaultBranch(ctx context.Context, runner git.Runner, root string) (string, error) {
+	if res, err := runner.Run(ctx, "", absGitDir(root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		ref := strings.TrimSpace(res.Stdout)
+		if idx := strings.LastIndex(ref, "/"); idx >= 0 {
+			ref = ref[idx+1:]
+		}
+		if ref != "" {
+			return ref, nil
+		}
+	}
+	result, err := runner.Run(ctx, "", absGitDir(root), "remote", "show", "origin")
+	if err != nil {
+		return "", err // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
+	}
+	if branch := git.ParseDefaultBranch(result.Stdout); branch != "" {
+		return branch, nil
+	}
+	return "main", nil
+}
+
+func absGitDir(root string) string {
+	return "--git-dir=" + filepath.Join(root, ".bare")
+}
+
+// InWorktree returns c re-pointed at one worktree of a bare layout.
+func (c Context) InWorktree(dir string) Context {
+	c.WorkDir = dir
+	c.Phase = PhaseWorktree
+	return c
+}
+
+// ExecuteInWorktrees runs one plan in each of worktrees, in order, behind a
+// single confirmation: the plan is printed and gated once, and the user's
+// answer covers every worktree. Every worktree has to exist before anything
+// runs, because a template whose WorkDir is missing would otherwise run at the
+// bare root. On the first non-zero exit it stops, naming the worktree, the
+// worktrees that already completed the plan, and the `gt setup --from <name>`
+// resume point.
+func ExecuteInWorktrees(ctx context.Context, inv *spec.Invocation, plan Plan, worktrees []string, opts RunOptions) error {
+	if len(worktrees) == 0 {
+		return errors.New("no worktree to run setup in")
+	}
+	templates, err := templatesFrom(plan.Templates, opts.From)
+	if err != nil {
+		return err
+	}
+
+	if len(templates) == 0 {
+		inv.Info("No setup templates apply.")
+		return nil
+	}
+
+	first := plan.Ctx.InWorktree(worktrees[0])
+	if opts.Show {
+		printDetailed(inv, templates, first.Vars())
+	} else {
+		printTerse(inv, templates, strings.Join(worktrees, ", "))
+	}
+
+	if opts.DryRun {
+		return nil
+	}
+
+	for _, dir := range worktrees {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return fmt.Errorf("setup worktree: %w", err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("setup worktree %s is not a directory", dir)
+		}
+	}
+
+	if err := confirmPlan(inv, plan.Untrusted, templates, first.Vars(), opts.Yes); errors.Is(err, errDeclined) {
+		inv.Info("Aborted before running setup")
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	for n, dir := range worktrees {
+		c := plan.Ctx.InWorktree(dir)
+		_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> %s\n", dir)
+		for i, t := range templates {
+			_, _ = fmt.Fprintf(inv.Env.Stdout, "\n==> [%d/%d] %s\n", i+1, len(templates), t.Name)
+			if err := runTemplate(ctx, inv, t, c); err != nil {
+				return worktreeFailure(t.Name, dir, worktrees[:n], err)
+			}
+		}
+	}
+	inv.Success("Setup complete")
+	return nil
+}
+
+// worktreeFailure reports a template failing in dir. `gt setup --from <name>`
+// runs the remaining templates in every worktree, so once an earlier worktree
+// has completed the plan the error names it and says the resume reruns
+// templates there, rather than offering the resume line as if it picked up
+// only where the failure happened.
+func worktreeFailure(name, dir string, completed []string, err error) error {
+	if len(completed) == 0 {
+		return fmt.Errorf(
+			"setup template %q failed in %s: %v\n  resume with: gt setup --from %s",
+			name, dir, err, name)
+	}
+	return fmt.Errorf(
+		"setup template %q failed in %s: %v\n"+
+			"  already completed the plan: %s\n"+
+			"  gt setup --from %s runs %q and every template after it in every worktree again,\n"+
+			"  including those; the templates must tolerate a rerun there",
+		name, dir, err, strings.Join(completed, ", "), name, name)
+}
+
 // DetectFromCWD walks up from cwd to find a gt-managed root or a plain git
 // repository, then resolves the default branch and origin URL.
 func DetectFromCWD(ctx context.Context, runner git.Runner, cwd string) (Context, error) {
@@ -135,7 +315,7 @@ func detectBare(ctx context.Context, runner git.Runner, root string) (Context, e
 		Root:          root,
 		WorkDir:       filepath.Join(root, defaultBranch),
 		Layout:        LayoutBare,
-		Phase:         PhaseManual,
+		Phase:         PhaseWorktree,
 		DefaultBranch: defaultBranch,
 		RepoOwner:     owner,
 		RepoName:      name,

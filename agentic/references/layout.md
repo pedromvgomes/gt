@@ -9,7 +9,7 @@ cmd/gt/                 # the thin shell: main.go stamps version/commit/date and
 internal/               # all the logic; cmd/ is a thin shell over it
   app/                  # the go.vipengele.org/cli/core App: identity, build info, standard flags, config, paths layout; owns `config` and `version`
   cli/                  # the command tree: Commands(deps) []*spec.Command, one file per command group
-    cli.go              #   Deps and shared helpers; local.go: clone, wt, scratch, set-auth, set-ssh-remote, setup
+    cli.go              #   Deps and shared helpers; local.go: clone, wt, scratch, set-auth, set-ssh-remote, setup, shell-init
     repo.go             #   gt repo init|check|sync|config
     repo_settings.go    #   gt repo settings diff|apply
     repo_fleet.go       #   gt repo fleet check|sync|merge-pending
@@ -18,10 +18,11 @@ internal/               # all the logic; cmd/ is a thin shell over it
   config/               # global + per-repo YAML: Config, Profile, SSH, Setup, Template; the library's Default, overlay and Validate
   clone/                # gt clone: bare layout, URL resolution, HTTPS→SSH, ~/.ssh/config aliases
   worktree/             # gt wt add|rm|list|nuke|prune-branches; ParseSpec validates <type>/<name>
-  scratch/              # gt scratch: the single top-level scratch worktree
+  scratch/              # gt scratch, and Ensure, which clone calls to create the detached scratch worktree
+  shellinit/            # gt shell-init: the bash/zsh/fish function and RecordCD (the GT_CD_FILE hand-off)
   setauth/              # gt set-auth: the managed .envrc, GH_TOKEN, environment profiles
   setssh/               # gt set-ssh-remote: rewrite a clone's remote to an SSH alias
-  setup/                # setup templates: Context, Select, MatchURL, Plan, Execute
+  setup/                # setup templates: Context, Select, MatchURL, Plan, Execute, ExecuteInWorktrees, WorktreeTargets, RunInNewWorktree
   repospec/             # spec.go alone: .gt-repo.yaml's types, Default(), Parse, validation
   repogov/              # everything that acts on a spec — see governance.md
     detect.go           #   ecosystem detection for `repo init`
@@ -52,7 +53,7 @@ agentic/                # this directory — see the -repo instruction
 | `repogov/pipeline.go`, the orchestrator templates, `ci-gate`, attestation | [`pipeline.md`](pipeline.md) |
 | `repogov/settings.go`, branch protection, strict required checks | [`base-freshness.md`](base-freshness.md) |
 | `repogov/fleet.go`, `fleetsync.go`, `reusable-dependabot-auto-merge.yml` | [`dependabot.md`](dependabot.md) |
-| `internal/{clone,worktree,scratch,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
+| `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
 | `.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, `docs/releases/`, `release.yml`, `.github/scripts/release/` | [`release.md`](release.md) |
 
 ## Two structural rules

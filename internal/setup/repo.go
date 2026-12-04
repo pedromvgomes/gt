@@ -12,7 +12,8 @@ import (
 )
 
 // RepoConfigName is the in-tree, committed file a repository uses to declare
-// setup templates that gt runs after clone and after every new worktree.
+// setup templates that gt runs in its worktrees after clone and after every new
+// worktree.
 const RepoConfigName = ".gt.yaml"
 
 // LoadRepoTemplates reads <dir>/.gt.yaml and returns the setup templates it
@@ -47,4 +48,31 @@ func LoadRepoTemplates(dir string) ([]config.Template, error) {
 // preserved: global templates first, then repo templates not already present.
 func MergeTemplates(global, repo []config.Template) []config.Template {
 	return config.MergeTemplates(global, repo)
+}
+
+// BarePlan builds the one setup plan a bare layout runs in each of its
+// worktrees: the global templates selected for c.RepoURL, followed by the
+// templates the repository commits in its default-branch worktree's .gt.yaml.
+// An explicit Names list selects from the global config only, so it leaves the
+// repository's templates out.
+//
+// A plan carrying any repository template is Untrusted as a whole. A
+// repository template that reuses a global template's name replaces its body in
+// place, so trust decided per template would let a repository shadow a trusted
+// name and have its command auto-run.
+func BarePlan(s config.Setup, c Context, opts SelectOptions) (Plan, error) {
+	templates, err := Select(s, c.RepoURL, opts)
+	if err != nil {
+		return Plan{}, err
+	}
+	untrusted := false
+	if !opts.NoSetup && len(opts.Names) == 0 {
+		repoTemplates, err := LoadRepoTemplates(filepath.Join(c.Root, c.DefaultBranch))
+		if err != nil {
+			return Plan{}, err
+		}
+		untrusted = len(repoTemplates) > 0
+		templates = MergeTemplates(templates, repoTemplates)
+	}
+	return Plan{Templates: templates, Ctx: c, Untrusted: untrusted}, nil
 }

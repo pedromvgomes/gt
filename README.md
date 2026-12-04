@@ -30,10 +30,12 @@ xattr -d com.apple.quarantine "$(which gt)"
 gt clone git@github.com:pedromvgomes/foo.git
 cd foo
 gt wt add feature/new-thing
-cd feature/new-thing
+cd feature/new-thing   # not needed once shell integration is set up
 # ... do work ...
 gt wt rm new-thing --branch
 ```
+
+To have `gt wt add` change into the new worktree itself, add one line to your shell's rc file (see [`gt shell-init`](#gt-shell-init-bashzshfish)).
 
 `gt clone https://...` prompts to use SSH by default, then runs the direnv authentication setup unless `--no-setup-auth` is passed.
 
@@ -46,7 +48,12 @@ Clone a repository into a bare repo plus worktree layout:
 - bare repository at `<folder>/.bare`
 - `.git` pointer at `<folder>/.git`
 - default branch worktree at `<folder>/<default-branch>/`
+- a persistent [scratch worktree](#gt-scratch---reset--delete---branch---no-setup---yes) at `<folder>/scratch/`, detached at `origin/<default-branch>`
 - worktree type directories from config (`feature`, `fix`, `chore` by default)
+
+If the scratch worktree cannot be created, the clone still finishes auth and setup, then exits non-zero and names `gt scratch` as the retry.
+
+[Setup templates](#setup-templates) run inside the default-branch and scratch worktrees, with one confirmation covering both. Nothing runs at the clone root next to `.bare`, so rendered agent configuration never sits above the worktrees.
 
 Flags:
 
@@ -64,7 +71,7 @@ Flags:
 
 ### `gt wt add <type/name> [--from <branch>]`
 
-Create a typed worktree and branch, for example `gt wt add feature/new-thing --from main`.
+Create a typed worktree and branch, for example `gt wt add feature/new-thing --from main`. The repository's own committed setup templates run inside the new worktree (`GT_SETUP_PHASE=worktree`). With [shell integration](#gt-shell-init-bashzshfish) the shell changes into the worktree once setup succeeds; a failed add leaves it where it was.
 
 ### `gt wt rm [--branch] [--force] <name>`
 
@@ -84,15 +91,32 @@ List typed worktrees and the scratch worktree, including the latest commit summa
 
 ### `gt wt nuke [--branches] [--force]`
 
-Remove all typed worktrees. Worktrees with uncommitted changes are skipped with a warning unless `--force`/`-f` is given, which removes them and discards those changes. With `--branches`/`-b`, force-delete the corresponding local branches.
+Remove all typed worktrees. Worktrees with uncommitted changes are skipped with a warning unless `--force`/`-f` is given, which removes them and discards those changes. With `--branches`/`-b`, force-delete the corresponding local branches. The scratch worktree is never removed and gt says it was kept.
 
 ### `gt wt prune-branches [--dry-run]`
 
-Delete local branches that do not have an active worktree, while preserving `main`, `master`, the default branch, and `scratch`.
+Delete local branches that do not have an active worktree, while preserving `main`, `master`, the default branch, and `scratch`. The scratch worktree is kept and gt says so.
 
-### `gt scratch [--reset|--delete]`
+### `gt scratch [--reset|--delete] [--branch] [--no-setup] [--yes]`
 
-Create or manage the top-level scratch worktree. `gt scratch` creates it when missing or prints its current commit when it already exists, `--reset` checks it out from a new source branch, and `--delete` removes it plus the local `scratch` branch.
+Manage the top-level scratch worktree at `<root>/scratch`, the place for work that belongs on no feature branch. `gt clone` creates it detached at `origin/<default-branch>`, so nothing done there can land on a branch by accident; on a clone made without one, `gt scratch` creates it, and when it already exists prints its current commit. An existing scratch worktree is never reset implicitly, since it may hold uncommitted work. `gt wt nuke` and `gt wt prune-branches` keep it.
+
+- `--reset` switches a detached scratch to the current `origin/<default-branch>`. A scratch that is on a branch is reset from a branch chosen at a prompt.
+- `--branch` creates scratch on a new branch chosen at a prompt instead of detached.
+- `--delete` removes it plus the local `scratch` branch.
+- `--no-setup` skips the repository's own committed setup templates for the new worktree, and `--yes` skips their confirmation prompt.
+
+### `gt shell-init <bash|zsh|fish>`
+
+Print a `gt` shell function that lets `gt wt add` change your shell into the worktree it creates, which a child process cannot do on its own. gt edits no rc file; add the line for your shell:
+
+```sh
+eval "$(gt shell-init zsh)"        # ~/.zshrc
+eval "$(gt shell-init bash)"       # ~/.bashrc
+gt shell-init fish | source        # ~/.config/fish/config.fish
+```
+
+The function passes gt a temporary file in `GT_CD_FILE` and changes directory into the path gt writes there, then removes the file. It returns gt's own exit status.
 
 ### `gt set-auth [--user <name>] [--profile <name>] [--no-profile] [--yes]`
 
@@ -207,13 +231,16 @@ Per-repo overrides live at `<gt-managed-root>/.gt.yaml`, found by walking up fro
 
 Templates run after `gt clone` and on demand via `gt setup`. They are simple shell scripts; gt does not introspect them.
 
+In a gt-managed (bare) layout setup runs only inside worktrees: the default-branch worktree and the scratch worktree, one after the other behind a single confirmation. It never runs at the bare root. In a plain checkout it runs in the checkout.
+
 - Each template needs `name` and exactly one of `run` (inline shell) or `script` (path to an executable file). `${VAR}` references in `script` paths are expanded.
 - `match` is a list of glob patterns checked as substrings against the clone URL. `*` matches any sequence; `?` matches a single character. `match: ["*"]` runs the template for every repo. An empty/missing `match` makes the template only runnable via `--setup <name>`.
 - Templates execute in the order they appear in the file. Every template whose `match` matches the URL runs.
 - Available env vars (also substituted into `script:` paths):
   - `GT_ROOT` — gt-managed root, or git repo root when not gt-managed.
-  - `GT_WORKDIR` — `${GT_ROOT}/${GT_DEFAULT_BRANCH}` in bare layout, `${GT_ROOT}` in plain.
+  - `GT_WORKDIR` — the worktree the template is running in in bare layout (the default-branch worktree, then the scratch worktree), `${GT_ROOT}` in plain.
   - `GT_LAYOUT` — `bare` or `plain`.
+  - `GT_SETUP_PHASE` — `worktree` for every bare-layout run (after `gt clone`, `gt wt add`, `gt scratch` and `gt setup`), `manual` for `gt setup` in a plain checkout.
   - `GT_DEFAULT_BRANCH`, `GT_REPO_OWNER`, `GT_REPO_NAME`, `GT_REPO_URL`.
 - Before running, gt prints the list of templates that will execute and prompts `y/n/d [y]` (`d` shows the full bodies). The prompt is skipped when `--yes` is passed or stdin is not a TTY.
 - On the first non-zero exit gt stops and tells you to resume with `gt setup --from <template>`.
