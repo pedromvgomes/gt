@@ -6,11 +6,29 @@ A small Go CLI for bare-repo + worktree git workflows. Clone, manage worktrees, 
 
 ## Install
 
-Primary installer:
+Primary installer, for Linux and macOS on amd64 and arm64:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/pedromvgomes/gt/main/install.sh | sh
 ```
+
+The script downloads the archive for your platform, verifies `checksums.txt` against its
+minisign signature and the archive against the checksum list, and only then places `gt` in
+`~/.local/bin` and installs the shell completion for your shell. It needs
+[minisign](https://jedisct1.github.io/minisign/) to check the signature: without it, the script
+stops before installing anything, unless `GT_ALLOW_UNSIGNED=1` accepts the checksum alone (or you
+answer `y` at the prompt on a terminal). Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `GT_VERSION` | install a release such as `v3.1.1` instead of the latest |
+| `GT_INSTALL_DIR` | install into this directory instead of `~/.local/bin` |
+| `GT_NO_COMPLETION=1` | skip the shell completion |
+| `GT_ALLOW_UNSIGNED=1` | accept the checksum alone when minisign is not installed |
+
+The script is rendered from gt's own update configuration (`internal/selfupdate`), so it trusts
+the key `gt update` trusts. It does not edit your shell's rc files: to have `gt wt add` change
+into the new worktree, add the line for your shell (see [`gt shell-init`](#gt-shell-init-bashzshfish)).
 
 Fallback with Go:
 
@@ -513,7 +531,7 @@ Why bother:
 
 ## Shell completions
 
-The installer prompts to install completions for zsh, bash, or fish when run interactively. You can regenerate them manually:
+The installer installs the completion for your shell (zsh, bash or fish) unless `GT_NO_COMPLETION=1` is set. You can regenerate them manually:
 
 ```sh
 gt completion zsh > "$(brew --prefix)/share/zsh/site-functions/_gt"   # Homebrew zsh, already on $fpath

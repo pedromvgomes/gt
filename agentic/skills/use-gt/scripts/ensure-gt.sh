@@ -9,7 +9,14 @@ if command -v gt >/dev/null 2>&1; then
 fi
 
 echo "gt not found on PATH, installing..."
-curl -fsSL https://raw.githubusercontent.com/pedromvgomes/gt/main/install.sh | sh
+if ! curl -fsSL https://raw.githubusercontent.com/pedromvgomes/gt/main/install.sh | sh; then
+  cat >&2 <<'MSG'
+gt installation failed. The installer verifies the release signature with
+minisign: install minisign, or re-run with GT_ALLOW_UNSIGNED=1 to accept the
+SHA-256 checksum alone.
+MSG
+  exit 1
+fi
 
 if ! command -v gt >/dev/null 2>&1; then
   cat >&2 <<'EOF'

@@ -268,34 +268,3 @@ func TestRecordCDDoesNothingWithoutCDFile(t *testing.T) {
 		t.Fatalf("RecordCD() error = %v, want nothing attempted", err)
 	}
 }
-
-// TestInstallScriptPrintsShellInitHint runs install.sh's hint function, with
-// the trailing `main "$@"` dropped so nothing is downloaded, and checks the
-// line each shell's rc file needs is printed.
-func TestInstallScriptPrintsShellInitHint(t *testing.T) {
-	raw, err := os.ReadFile("../install.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(raw)
-	if !strings.Contains(src, "\n  shell_init_hint\n") {
-		t.Fatal("install.sh main does not call shell_init_hint")
-	}
-	body, ok := strings.CutSuffix(strings.TrimRight(src, "\n"), `main "$@"`)
-	if !ok {
-		t.Fatal(`install.sh does not end with main "$@"`)
-	}
-	out, err := exec.Command("sh", "-c", body+"\nshell_init_hint\n").CombinedOutput()
-	if err != nil {
-		t.Fatalf("shell_init_hint: %v\n%s", err, out)
-	}
-	for _, want := range []string{
-		`eval "$(gt shell-init bash)"`,
-		`eval "$(gt shell-init zsh)"`,
-		"gt shell-init fish | source",
-	} {
-		if !strings.Contains(string(out), want) {
-			t.Fatalf("shell_init_hint output = %q, missing %q", out, want)
-		}
-	}
-}
