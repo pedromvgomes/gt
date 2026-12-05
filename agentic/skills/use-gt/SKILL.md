@@ -110,8 +110,10 @@ default-branch edits. Do NOT `cd` into `.bare/`.
 `scratch/` is for work that belongs on no branch, such as exploring the
 codebase before a branch name exists. It is detached, so it cannot commit to a
 branch by accident. It is created with the clone; on a clone that lacks one,
-`gt scratch` creates it. `gt scratch --reset` moves it to the current
-`origin/<default>`, detached, even from a branch; `--branch` creates it on a new branch instead, and
+`gt scratch` creates it. `gt scratch --reset` moves a detached scratch to the
+current `origin/<default>`; a scratch on a branch prompts for a branch and ends
+detached at that branch's `origin` tip, leaving the local branch where it was.
+`--branch` creates it on a new branch instead, and
 `--no-setup` / `--yes` control its setup templates. `gt wt nuke` and
 `gt wt prune-branches` keep it.
 
