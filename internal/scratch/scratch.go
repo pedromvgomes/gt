@@ -153,7 +153,7 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if err != nil {
 		return err
 	}
-	branch, onBranch := currentBranch(ctx, runner, path)
+	_, onBranch := currentBranch(ctx, runner, path)
 	if !onBranch {
 		if _, err := runner.Run(ctx, "", "-C", path, "switch", "--detach", "origin/"+defaultBranch); err != nil {
 			return err
@@ -174,7 +174,9 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if _, err := runner.Run(ctx, "", "-C", path, "fetch", "origin"); err != nil {
 		return err
 	}
-	if _, err := runner.Run(ctx, "", "-C", path, "checkout", "-B", branch, "origin/"+source); err != nil {
+	// Scratch is detached by default, so a reset from a branch leaves it
+	// detached at the chosen commit. The branch ref it was on is not moved.
+	if _, err := runner.Run(ctx, "", "-C", path, "switch", "--detach", "origin/"+source); err != nil {
 		return err
 	}
 	inv.Success("Scratch reset to origin/%s", source)

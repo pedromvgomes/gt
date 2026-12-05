@@ -101,7 +101,7 @@ Delete local branches that do not have an active worktree, while preserving `mai
 
 Manage the top-level scratch worktree at `<root>/scratch`, the place for work that belongs on no feature branch. `gt clone` creates it detached at `origin/<default-branch>`, so nothing done there can land on a branch by accident; on a clone made without one, `gt scratch` creates it, and when it already exists prints its current commit. An existing scratch worktree is never reset implicitly, since it may hold uncommitted work. `gt wt nuke` and `gt wt prune-branches` keep it.
 
-- `--reset` switches a detached scratch to the current `origin/<default-branch>`. A scratch that is on a branch is reset from a branch chosen at a prompt.
+- `--reset` switches a detached scratch to the current `origin/<default-branch>`. A scratch that is on a branch is reset from a branch chosen at a prompt, and ends detached at that branch's `origin` tip; the local branch is left where it was.
 - `--branch` creates scratch on a new branch chosen at a prompt instead of detached.
 - `--delete` removes it plus the local `scratch` branch.
 - `--no-setup` skips the repository's own committed setup templates for the new worktree, and `--yes` skips their confirmation prompt.

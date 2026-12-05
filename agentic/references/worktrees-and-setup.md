@@ -52,7 +52,8 @@ named as the retry.
 
 `gt scratch` creates the worktree when it is missing and otherwise prints its
 state. `--reset` switches a detached scratch to `origin/<default>`, and a
-scratch that is on a branch is reset from a branch chosen at a prompt.
+scratch that is on a branch is reset from a branch chosen at a prompt and ends
+detached there, with the local branch left untouched.
 `--branch` creates it on a new branch chosen at a prompt instead of detached.
 `--delete` removes it and a `scratch` branch. `--no-setup` and `--yes` apply to
 the setup templates run in the new worktree (`setup.RunInNewWorktree`).
