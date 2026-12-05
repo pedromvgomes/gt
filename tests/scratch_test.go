@@ -66,7 +66,7 @@ func TestScratchExistingPrintsCommitAndHint(t *testing.T) {
 	}
 }
 
-func TestScratchResetOnABranchChecksOutScratchFromSelectedBranch(t *testing.T) {
+func TestScratchResetOnABranchDetachesAtTheSelectedBranch(t *testing.T) {
 	root := makeManagedRoot(t)
 	path := filepath.Join(root, "scratch")
 	if err := os.Mkdir(path, 0o755); err != nil {
@@ -94,7 +94,7 @@ func TestScratchResetOnABranchChecksOutScratchFromSelectedBranch(t *testing.T) {
 	wantSuffix := [][]string{
 		{gitDir(root), "show-ref", "--verify", "--quiet", "refs/remotes/origin/develop"},
 		{"-C", path, "fetch", "origin"},
-		{"-C", path, "checkout", "-B", "scratch", "origin/develop"},
+		{"-C", path, "switch", "--detach", "origin/develop"},
 	}
 	gotSuffix := runner.calls[len(runner.calls)-3:]
 	if !reflect.DeepEqual(gotSuffix, wantSuffix) {
@@ -102,7 +102,7 @@ func TestScratchResetOnABranchChecksOutScratchFromSelectedBranch(t *testing.T) {
 	}
 }
 
-func TestScratchResetKeepsTheBranchScratchIsOn(t *testing.T) {
+func TestScratchResetFromABranchDetachesWithoutMovingTheBranch(t *testing.T) {
 	root := makeManagedRoot(t)
 	path := filepath.Join(root, "scratch")
 	runner := &fakeGitRunner{responses: map[string]git.Result{
@@ -119,7 +119,7 @@ func TestScratchResetKeepsTheBranchScratchIsOn(t *testing.T) {
 	if err := scratch.Run(context.Background(), runner, reset, scratch.Options{CWD: root, Reset: true}); err != nil {
 		t.Fatalf("Run(--reset) error = %v", err)
 	}
-	want := []string{"-C", path, "checkout", "-B", "scratch-exp", "origin/develop"}
+	want := []string{"-C", path, "switch", "--detach", "origin/develop"}
 	if got := runner.calls[len(runner.calls)-1]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("last call = %#v, want %#v", got, want)
 	}

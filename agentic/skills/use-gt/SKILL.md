@@ -111,7 +111,7 @@ default-branch edits. Do NOT `cd` into `.bare/`.
 codebase before a branch name exists. It is detached, so it cannot commit to a
 branch by accident. It is created with the clone; on a clone that lacks one,
 `gt scratch` creates it. `gt scratch --reset` moves it to the current
-`origin/<default>`; `--branch` creates it on a new branch instead, and
+`origin/<default>`, detached, even from a branch; `--branch` creates it on a new branch instead, and
 `--no-setup` / `--yes` control its setup templates. `gt wt nuke` and
 `gt wt prune-branches` keep it.
 
