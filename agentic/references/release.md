@@ -71,7 +71,17 @@ new ones. Use `git fetch origin --tags --force`.
 ## Installing
 
 `install.sh` is the primary installer, served from `main` and piped to `sh`. It
-verifies the checksum of the binary it downloads.
+is rendered by `go.vipengele.org/update/installscript` from the `update.Config`
+`internal/selfupdate.Base` returns, so the installer and `gt update` trust the
+same minisign key and name the same assets. It verifies `checksums.txt` against
+`checksums.txt.minisig` when minisign is on `PATH`; without it, the script
+refuses unless `GT_ALLOW_UNSIGNED=1` or a terminal answers yes.
+
+`tests/installscript_test.go` fails when the committed file differs from the
+rendering. Regenerate it, after a change to the config or a bump of
+`go.vipengele.org/update`, with
+`go test ./tests -run TestInstallScript -update-install-script`. Never edit
+`install.sh` by hand.
 
 That verification is not enough for CI, and the reusable workflows deliberately
 do **not** use it: the script doing the verifying would itself have been
