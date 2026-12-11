@@ -28,12 +28,6 @@ The script is rendered from gt's own update configuration (`internal/selfupdate`
 the key `gt update` trusts. It does not edit your shell's rc files: to have `gt wt add` change
 into the new worktree, add the line for your shell (see [`gt shell-init`](#gt-shell-init-bashzshfish)).
 
-Fallback with Go:
-
-```sh
-go install github.com/pedromvgomes/gt/cmd/gt@latest
-```
-
 If macOS blocks the downloaded binary on first run, remove the quarantine attribute:
 
 ```sh
@@ -541,7 +535,6 @@ This repo ships an `.agentic-toolkit/` directory that lets coding agents (Claude
     instructions/gt-repo.md     # what gt is, and a map of where the detail is
     references/                 # the detail, one file per concern, read on demand
     rules/                      # prescriptive rules, one file per rule
-    skills/cut-a-release/       # how to cut a gt release
   catalog/skills/use-gt/        # skill for driving gt from an agent, with ensure-gt.sh
   memory/                       # durable findings about the code, managed by `agtk memory`
 ```
@@ -583,12 +576,13 @@ Restart your shell (or `exec zsh`) to pick up new completions. If oh-my-zsh has 
 
 ## Development
 
+The Go module lives in `source/gt`:
+
 ```sh
+cd source/gt
 go test ./tests/... -coverpkg=./internal/... -coverprofile=coverage.out
 go vet ./...
 golangci-lint run
 ```
 
-A release is the merge of its notes: a pull request that adds `docs/releases/vX.Y.Z.md` and merges to `main` is tagged and released by `.github/workflows/release.yml`. Nobody pushes a tag.
-
-The workflow runs GoReleaser and publishes four `tar.gz` archives plus `checksums.txt` and its minisign signature, `checksums.txt.minisig`.
+Releases publish four `tar.gz` archives plus `checksums.txt` and its minisign signature, `checksums.txt.minisig`.

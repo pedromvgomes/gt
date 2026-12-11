@@ -34,8 +34,8 @@ checksum:
 
 # gt update verifies checksums.txt.minisig against the key embedded from
 # internal/selfupdate/minisign.pub before it trusts any checksum. The key is
-# unencrypted (minisign -G -W), so signing never prompts; release.yml writes
-# it to MINISIGN_KEY_FILE from the MINISIGN_KEY secret.
+# unencrypted (minisign -G -W), so signing never prompts. The key is read from
+# the file MINISIGN_KEY_FILE names.
 signs:
   - artifacts: checksum
     cmd: minisign
