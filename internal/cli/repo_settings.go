@@ -33,12 +33,13 @@ func newRepoSettingsDiffCommand(d Deps) *spec.Command {
 			if err != nil {
 				return err
 			}
-			changes, err := repogov.SettingsDiff(ctx, repogov.ExecGH{},
+			gh := d.gh()
+			changes, err := repogov.SettingsDiff(ctx, gh,
 				declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {
 				return err
 			}
-			protected := warnIfRulesetsUnavailable(ctx, inv, repogov.ExecGH{}, govOpts)
+			protected := warnIfRulesetsUnavailable(ctx, inv, gh, govOpts)
 			printSettingChanges(inv, changes, govOpts, protected)
 			return nil
 		},
@@ -57,7 +58,7 @@ func newRepoSettingsApplyCommand(d Deps) *spec.Command {
 			if err != nil {
 				return err
 			}
-			gh := repogov.ExecGH{}
+			gh := d.gh()
 
 			changes, err := repogov.SettingsDiff(ctx, gh, declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {

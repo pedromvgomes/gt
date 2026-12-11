@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pedromvgomes/gt/internal/app"
+	gtcli "github.com/pedromvgomes/gt/internal/cli"
 	"github.com/pedromvgomes/gt/internal/git"
 	"github.com/pedromvgomes/gt/internal/repogov"
 	"github.com/pedromvgomes/gt/internal/repospec"
+	vcli "go.vipengele.org/cli/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -498,4 +502,59 @@ func TestSettingsSkipBranchProtectionWhereThePlanHasNoRulesets(t *testing.T) {
 	if err != nil || ok {
 		t.Errorf("RulesetsAvailable() = %v, %v, want false, nil", ok, err)
 	}
+}
+
+// runRepoSettings runs `gt repo settings <args>` inside a fresh repository
+// whose origin names o/demo, with gh answered by the fake.
+func runRepoSettings(t *testing.T, gh repogov.GH, args ...string) appRun {
+	t.Helper()
+	repo := t.TempDir()
+	for _, g := range [][]string{
+		{"init", "-q", "-b", "main", "."},
+		{"remote", "add", "origin", "git@github.com:o/demo.git"},
+	} {
+		cmd := exec.Command("git", g...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", g, err, out)
+		}
+	}
+	writeFile(t, repo, repospec.FileName, "{}\n")
+
+	env, _ := appEnv(t)
+	t.Chdir(repo)
+	env.WorkDir = repo
+	a := vcli.New(app.Identity())
+	for _, cmd := range gtcli.Commands(gtcli.Deps{GH: gh}) {
+		a.Add(cmd)
+	}
+	return runApp(t, a, env, append([]string{"repo", "settings"}, args...)...)
+}
+
+func TestRepoSettingsWarnsWhenThePlanHasNoRulesets(t *testing.T) {
+	for _, sub := range [][]string{{"diff"}, {"apply", "--yes"}} {
+		gh := &fakeGH{
+			responses: map[string]string{"repos/o/demo": compliantRepoJSON},
+			errors:    map[string]error{"rulesets": errPlanLimit{}, "protection": errPlanLimit{}},
+		}
+		got := runRepoSettings(t, gh, sub...)
+		if got.code != vcli.ExitOK {
+			t.Fatalf("%v exit = %d; stderr = %q", sub, got.code, got.stderr)
+		}
+		assertContains(t, "stderr", got.stderr, "plan without rulesets", "unprotected")
+		assertOmits(t, "stdout", got.stdout, "Branch protection will require")
+	}
+}
+
+func TestRepoSettingsDoesNotWarnWhereRulesetsExist(t *testing.T) {
+	gh := &fakeGH{responses: map[string]string{
+		"repos/o/demo":          compliantRepoJSON,
+		"repos/o/demo/rulesets": rulesetListJSON(),
+	}}
+	got := runRepoSettings(t, gh, "diff")
+	if got.code != vcli.ExitOK {
+		t.Fatalf("exit = %d; stderr = %q", got.code, got.stderr)
+	}
+	assertOmits(t, "stderr", got.stderr, "plan without rulesets")
+	assertContains(t, "stdout", got.stdout, "Branch protection will require")
 }
