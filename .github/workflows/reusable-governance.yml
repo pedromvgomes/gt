@@ -37,14 +37,15 @@ jobs:
         if: github.repository == 'pedromvgomes/gt'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: source/gt/go.mod
           cache: true
+          cache-dependency-path: source/gt/go.sum
 
       - name: Build gt from this checkout
         if: github.repository == 'pedromvgomes/gt'
         run: |
           set -euo pipefail
-          go build -o "${RUNNER_TEMP}/gt" ./cmd/gt
+          go -C source/gt build -o "${RUNNER_TEMP}/gt" ./cmd/gt
           echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
 
       # Deliberately not `curl .../install.sh | sh`. install.sh verifies the

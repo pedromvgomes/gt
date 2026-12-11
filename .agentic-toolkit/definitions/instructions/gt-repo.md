@@ -48,7 +48,10 @@ record invariants that are not visible in the code that depends on them.
 
 ## Commands
 
+The Go module lives in `source/gt`; run the Go commands from there.
+
 ```sh
+cd source/gt
 go build ./...
 go test ./tests/... -coverpkg=./internal/... -coverprofile=coverage.out
 go vet ./...
@@ -84,9 +87,9 @@ package and reports near zero.
   release archive layout, or renaming the binary.
 - **Never:** hand-edit `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, or anything under
   `.claude/`, `.agents/` or `.codex/` — all of them are rendered from
-  `agentic/` by `agtk sync`, and an edit there is gone on the next render.
-  Never commit secrets or `dist/`. Never weaken the untrusted-template gate in
-  `internal/setup` or the major-tag move in `release.yml`.
+  `.agentic-toolkit/` by `agtk render`, and an edit there is gone on the next
+  render. Never commit secrets or `dist/`. Never weaken the untrusted-template
+  gate in `internal/setup` or the moving major tag (see `release.md`).
 
 ## Worktrees
 

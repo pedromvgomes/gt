@@ -22,6 +22,10 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        # The Go module lives under source/gt.
+        working-directory: source/gt
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +36,7 @@ jobs:
           # From go.mod (its `toolchain` line when present, else the `go`
           # directive, an exact patch version either way), so there is one
           # place to bump.
-          go-version-file: go.mod
+          go-version-file: source/gt/go.mod
 
       # -coverpkg is load-bearing, for the reason in the header comment.
       - name: Test
@@ -45,5 +49,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gt-coverage
-          path: coverage.out
+          path: source/gt/coverage.out
           if-no-files-found: error

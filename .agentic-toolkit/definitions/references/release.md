@@ -1,55 +1,24 @@
 # Releasing
 
-## Cutting one
+## Release artifacts
 
-A release is the merge of its notes. A pull request that adds
-`docs/releases/vX.Y.Z.md` and merges to `main` releases that version; the
-`cut-a-release` skill walks the steps. Nobody pushes a tag, and a tag pushed by
-hand releases nothing, because `release.yml` has no tag trigger.
+GoReleaser (`source/gt/.goreleaser.yaml`) builds darwin/linux × amd64/arm64,
+produces four `tar.gz` archives plus `checksums.txt` and its signature
+`checksums.txt.minisig`, and stamps `main.version`, `main.commit` and
+`main.date` via `-ldflags`. **Keep those variable names and their package
+stable** — `repogov`'s `MajorTag` and `.gt-repo.yaml`'s recorded version read the
+stamp as `3.0.0`, without the `v`. `internal/app` adds the `v` only where it
+hands the version to the vipengele libraries, because `IsRelease` requires it.
+The reusable workflows and `ensure-gt.sh` only run `gt version` to show what was
+installed; none of them parses its output.
 
-`.github/workflows/release.yml` runs on every push to `main` and sweeps. Its
-`plan` job runs `.github/scripts/release/plan.sh` over the pushed commit, the
-remote's tags and its GitHub Releases, and picks a mode:
+Go's toolchain comes from `source/gt/go.mod` via `go-version-file`, never a
+literal `go-version`. A pinned `"1.26"` resolved to 1.26.0 and stayed there,
+silently keeping a toolchain with open stdlib advisories.
 
-- **`release`** — notes exist and the tag does not. The `release` job pushes an
-  unsigned annotated tag as `github-actions[bot]`, runs GoReleaser and moves the
-  major tag.
-- **`finish`** — the latest tag has no GitHub Release, which is a run that
-  failed after tagging. It builds that tag and completes the release.
-- **`none`** — nothing to do.
-
-`plan.sh` fails on more than one pending version, and on a pending version that
-is not newer than the latest tag, so notes added for an old version cannot
-publish an older release. Only the latest tag is ever finished, so an old tag
-that never had a release is not rebuilt with today's config.
-
-GitHub does not start a workflow for a tag pushed with `GITHUB_TOKEN`, which is
-why tagging, building and the major-tag move are one run rather than a tag
-trigger. A failure rolls nothing back: the next push, or `gh workflow run
-release.yml --ref main`, sweeps again. `-f dry_run=true` runs plan and verify
-alone.
-
-The jobs hold different tokens on purpose. `plan` and `verify` are read-only and
-check out without persisting credentials; `verify` builds, vets and tests the
-commit. Only `release` holds `contents: write`, and only `release` declares
-`environment: release`, so plan and verify never hold a secret.
-
-GoReleaser builds darwin/linux × amd64/arm64, publishes four `tar.gz` archives
-plus `checksums.txt` and its signature `checksums.txt.minisig`, and stamps
-`main.version`, `main.commit` and `main.date` via `-ldflags`. **Keep those
-variable names and their package stable** — `repogov`'s `MajorTag` and
-`.gt-repo.yaml`'s recorded version read the stamp as `3.0.0`, without the `v`.
-`internal/app` adds the `v` only where it hands the version to the
-vipengele libraries, because `IsRelease` requires it. The reusable workflows
-and `ensure-gt.sh` only run `gt version` to show what was installed; none of
-them parses its output.
-
-The release body is `docs/releases/<tag>.md`, so the file is required: a release
-cannot get its narrative back afterwards.
-
-Go's toolchain comes from `go.mod` via `go-version-file`, never a literal
-`go-version`. A pinned `"1.26"` resolved to 1.26.0 and stayed there, silently
-keeping a toolchain with 18 open stdlib advisories.
+The module path is `github.com/pedromvgomes/gt/v3`, the form Go's module rules
+give a v3 module. gt is distributed only as release assets, so nothing fetches
+it through the Go module proxy.
 
 ## The major tag move
 
@@ -58,11 +27,11 @@ Governed repositories pin gt's reusable workflows to a **moving major tag**
 editing any file — which matters because `GITHUB_TOKEN` cannot write
 `.github/workflows/**`.
 
-The "Move the major version tag" step is therefore load-bearing. **If it is
+Moving the major tag on every release is therefore load-bearing. **If it is
 ever skipped, every governed repository silently freezes on the old logic with
 no drift signal**: their caller files are still byte-identical, so `gt repo
-check` reports compliant. That is why the step verifies the move rather than
-assuming it worked. Do not weaken it.
+check` reports compliant. That is why the move is verified rather than
+assumed. Do not weaken it.
 
 The same property is why `v1` is the ref most likely to be stale in a local
 checkout: a plain `git fetch` will not update a tag that has *moved*, only add
@@ -90,30 +59,14 @@ repository, holding a token with write access. They use `gh release download`
 plus an explicit `sha256sum -c` instead. semgrep's `gha-curl-pipe-shell` rule
 was right; keep it that way.
 
-`go install github.com/pedromvgomes/gt/cmd/gt@latest` is the fallback, and
-produces a binary with `version = "dev"` — which `refuseDowngrade` treats as
-major 0, because that is what it would actually render.
-
 ## Signing
 
 GoReleaser signs `checksums.txt` with minisign, producing
 `checksums.txt.minisig`; the `signs:` block reads the key from
-`MINISIGN_KEY_FILE`, which the `release` job writes to `$RUNNER_TEMP` from the
-`MINISIGN_KEY` secret (an unencrypted key, from `minisign -G -W`). The secret
-belongs to the `release` GitHub environment, whose deployment rule allows only
-the `main` branch, so a workflow run on any other ref cannot read it.
-
-Before the tag is pushed, the `release` job signs a probe file and verifies it
-against the committed `internal/selfupdate/minisign.pub`, so a secret that does
-not match the embedded public key fails the run before anything is tagged or
-published. The key file is removed in an `if: always()` step.
-
-GoReleaser runs while that key is on disk, so the `release` job installs an
-exact GoReleaser release tarball checked against a pinned SHA-256, the same way
-it installs minisign, and runs it directly. `goreleaser-action` is not used:
-it resolves the version at run time and verifies the archive only against
-`checksums.txt` from the same release. Bumping GoReleaser means changing
-`GORELEASER_VERSION` and `GORELEASER_SHA256` together.
+`MINISIGN_KEY_FILE`. The key is the `MINISIGN_KEY` secret (an unencrypted key,
+from `minisign -G -W`) of the `release` GitHub environment, whose deployment
+rule allows only the `main` branch, so a workflow run on any other ref cannot
+read it.
 
 The public key is embedded in the binary and is the only thing `gt update`
 trusts. Rotating the key means a new `MINISIGN_KEY` secret and a new
