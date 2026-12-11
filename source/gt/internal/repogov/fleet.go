@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // PendingPR is a Dependabot PR the in-repo auto-merge cannot merge.

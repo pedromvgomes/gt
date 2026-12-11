@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/v3/internal/git"
 )
 
 func TestParseDefaultBranch(t *testing.T) {

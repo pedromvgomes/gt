@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // CoverageArtifact is the name ci-test uploads coverage under and the lydite

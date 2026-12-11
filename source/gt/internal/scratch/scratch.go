@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/git"
-	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/v3/internal/git"
+	"github.com/pedromvgomes/gt/v3/internal/setup"
 	"go.vipengele.org/cli/spec"
 )
 

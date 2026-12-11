@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // skipDirs are never descended into when detecting ecosystems. They hold

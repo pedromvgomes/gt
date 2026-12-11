@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/config"
-	"github.com/pedromvgomes/gt/internal/git"
-	"github.com/pedromvgomes/gt/internal/shellinit"
-	"github.com/pedromvgomes/gt/internal/worktree"
+	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v3/internal/git"
+	"github.com/pedromvgomes/gt/v3/internal/shellinit"
+	"github.com/pedromvgomes/gt/v3/internal/worktree"
 )
 
 func TestParseSpec(t *testing.T) {

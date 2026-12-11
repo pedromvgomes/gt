@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/config"
-	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v3/internal/setup"
 )
 
 // EnvVar is one resolved export line. Values are already expanded; escaping

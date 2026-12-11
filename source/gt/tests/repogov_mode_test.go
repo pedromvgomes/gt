@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/repogov"
+	"github.com/pedromvgomes/gt/v3/internal/repogov"
 )
 
 // scaffoldFile is a stand-in for a pipeline stage: gt writes the stub, the

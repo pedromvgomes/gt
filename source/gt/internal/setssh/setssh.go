@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/clone"
-	"github.com/pedromvgomes/gt/internal/config"
-	"github.com/pedromvgomes/gt/internal/git"
+	"github.com/pedromvgomes/gt/v3/internal/clone"
+	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v3/internal/git"
 	"go.vipengele.org/cli/spec"
 )
 

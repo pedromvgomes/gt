@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/shellinit"
+	"github.com/pedromvgomes/gt/v3/internal/shellinit"
 )
 
 func TestShellInitScriptDefinesGtFunctionPerShell(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // GH runs the GitHub CLI. It is an interface so settings logic is testable

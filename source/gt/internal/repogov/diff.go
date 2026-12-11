@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // Status is the state of one managed file relative to disk.

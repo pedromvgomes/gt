@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/repogov"
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repogov"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 func testOptions(workdir string) repogov.Options {

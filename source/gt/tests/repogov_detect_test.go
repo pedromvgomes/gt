@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pedromvgomes/gt/internal/repogov"
-	"github.com/pedromvgomes/gt/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/repogov"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
 )
 
 // writeFile creates a fixture file, making parent directories as needed.

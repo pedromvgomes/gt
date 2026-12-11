@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pedromvgomes/gt/internal/app"
-	"github.com/pedromvgomes/gt/internal/config"
-	"github.com/pedromvgomes/gt/internal/selfupdate"
+	"github.com/pedromvgomes/gt/v3/internal/app"
+	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v3/internal/selfupdate"
 	vcli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/update"

@@ -1,4 +1,4 @@
-module github.com/pedromvgomes/gt
+module github.com/pedromvgomes/gt/v3
 
 go 1.27.5
 

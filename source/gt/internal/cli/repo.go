@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/pedromvgomes/gt/internal/git"
-	"github.com/pedromvgomes/gt/internal/repogov"
-	"github.com/pedromvgomes/gt/internal/repospec"
-	"github.com/pedromvgomes/gt/internal/setup"
+	"github.com/pedromvgomes/gt/v3/internal/git"
+	"github.com/pedromvgomes/gt/v3/internal/repogov"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
+	"github.com/pedromvgomes/gt/v3/internal/setup"
 	"go.vipengele.org/cli/spec"
 )
 
