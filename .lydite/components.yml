@@ -1,5 +1,20 @@
+# What lydite builds, tests, scans and gates in pedromvgomes/gt.
+#
+# gt is one Go module, rooted at source/gt; nothing at the repository root
+# builds. The module is a single go-test component. The suite lives in ./tests
+# and exercises ./internal, so -coverpkg is what attributes coverage to the code
+# under test instead of to the test package.
 components:
   - name: gt
     dir: source/gt
     runner: go-test
     args: ["./tests/...", "-coverpkg=./internal/..."]
+
+# install.sh is generated: go.vipengele.org/update/installscript renders it from
+# the update configuration, and tests/installscript_test.go fails when the
+# committed file differs from that rendering. No component builds a script, so it
+# is excluded rather than edited by hand. ensure-gt.sh is a skill's helper
+# script, which no component builds or tests either.
+excludes:
+  - install.sh
+  - .agentic-toolkit/catalog/skills/use-gt/scripts/ensure-gt.sh
