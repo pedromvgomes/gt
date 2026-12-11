@@ -1,0 +1,9 @@
+version: 1
+releases:
+  - path: source/gt
+    module: github.com/pedromvgomes/gt/v3
+    previous: v3.1.2
+    version: v3.1.3
+    level: 0
+    tree: 7df3bc9001ac9c5f704517c3585214dc8c3961e5
+    reason: changed
