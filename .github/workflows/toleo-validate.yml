@@ -1,0 +1,47 @@
+# toleo-validate — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# toleo-scaffold-contract: 2
+#
+# The validate stage of the toleo pipeline: this repository's own checks of a release. toleo.yml
+# calls it once for each release pull request, after the pull request passed `toleo check
+# --release`, so it runs against the tree the release would tag.
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call`. toleo.yml calls it with no inputs and no secrets, and its token
+#   holds `contents: read`. This file declares no `permissions:` of its own.
+# - It runs with the pull request's head checked out, which carries .toleo/release.yaml, so
+#   `toleo exec --planned -- <command>` runs a command in the directory of each planned module, in
+#   dependency order.
+#
+# The steps of a validation, for a repository that builds and tests its modules with make:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       persist-credentials: false
+#   - uses: ./.github/actions/toleo
+#   - run: toleo exec --planned -- make test
+name: toleo-validate
+
+on:
+  workflow_call:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/gt/go.mod
+          cache-dependency-path: source/gt/go.sum
+      - uses: ./.github/actions/toleo
+      - name: Build the planned modules
+        run: toleo exec --planned -- go build ./...
+      - name: Vet the planned modules
+        run: toleo exec --planned -- go vet ./...
+      - name: Test the planned modules
+        run: toleo exec --planned -- go test ./tests/... -coverpkg=./internal/...

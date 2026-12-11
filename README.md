@@ -585,4 +585,4 @@ go vet ./...
 golangci-lint run
 ```
 
-Releases publish four `tar.gz` archives plus `checksums.txt` and its minisign signature, `checksums.txt.minisig`.
+[toleo](https://github.com/pedromvgomes/toleo) releases gt: `toleo release` opens a release pull request from the Conventional Commits since the last tag, and merging it builds the binaries, tags, signs and publishes the GitHub Release and moves the floating major tag. A release publishes four `tar.gz` archives plus `checksums.txt` and its minisign signature, `checksums.txt.minisig`. Nobody pushes a tag by hand.

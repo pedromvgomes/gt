@@ -39,9 +39,11 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
 
   tests/                  # every test lives here, one file per area, package `tests`
 docs/pipeline-design.md # why the pipeline is shaped the way it is
-docs/releases/          # release notes, one file per release
+docs/releases/          # release notes of the releases that predate toleo
+.toleo.yaml             # toleo's config: the one module, source/gt
+.toleo/release.yaml     # the release plan, written by `toleo release`
 .agentic-toolkit/       # agent configuration source — see the -repo instruction
-.github/workflows/      # gt's own CI, plus the reusable-*.yml other repos call
+.github/workflows/      # gt's own CI, toleo*.yml (release), plus the reusable-*.yml other repos call
 install.sh              # the installer, rendered from the update config; stays at the repository root
 ```
 
@@ -54,7 +56,7 @@ install.sh              # the installer, rendered from the update config; stays 
 | `repogov/settings.go`, branch protection, strict required checks | [`base-freshness.md`](base-freshness.md) |
 | `repogov/fleet.go`, `fleetsync.go`, `reusable-dependabot-auto-merge.yml` | [`dependabot.md`](dependabot.md) |
 | `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
-| `source/gt/.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the release artifacts and signing | [`release.md`](release.md) |
+| `.toleo.yaml`, `.github/workflows/toleo*.yml`, `source/gt/.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the release flow, artifacts and signing | [`release.md`](release.md) |
 
 ## Two structural rules
 

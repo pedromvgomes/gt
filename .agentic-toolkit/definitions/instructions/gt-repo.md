@@ -89,7 +89,9 @@ package and reports near zero.
   `.claude/`, `.agents/` or `.codex/` — all of them are rendered from
   `.agentic-toolkit/` by `agtk render`, and an edit there is gone on the next
   render. Never commit secrets or `dist/`. Never weaken the untrusted-template
-  gate in `internal/setup` or the moving major tag (see `release.md`).
+  gate in `internal/setup` or the moving major tag (see `release.md`). Never
+  hand-edit `.github/workflows/toleo.yml` or `.github/actions/toleo/action.yml`
+  (change `.toleo.yaml` and run `toleo repo sync`), and never push a release tag.
 
 ## Worktrees
 

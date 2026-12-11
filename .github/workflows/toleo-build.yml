@@ -1,0 +1,170 @@
+# toleo-build — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The build stage of the toleo pipeline. toleo.yml calls it once for each module the release plan
+# lists, after the build of every module that one requires and before any tag of the module
+# exists, so a build that fails leaves no tag behind. It builds the files a release ships, such as
+# binaries and archives; a module whose release is only the tag builds nothing.
+#
+# toleo-scaffold-contract: 2
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.
+#   toleo.yml calls it with all four, and fails when one is missing.
+# - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
+#   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
+#   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
+# - `module` is the path of the module to build. `pending` and `unfinished` are the JSON arrays of
+#   that module's versions to build, the ones with no tag yet and the ones whose tag exists but
+#   whose Release is still a draft or missing. Each entry has `tag`, `module`, `path`, `version`,
+#   `level` and `commit`, the release commit to build at.
+# - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
+#   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
+#   its draft Release.
+# - It reports the files it uploaded in the workflow output `assets`: a JSON array of their paths
+#   relative to the artifact root (`<tag>/<file>`), `[]` when it uploads nothing. The tag stage
+#   tags nothing unless exactly those files arrived, so a download that failed or came up short
+#   stops the release before any tag exists. A build that declares no output, or whose output is
+#   not a JSON array, is refused the same way. `upload-artifact` skips hidden files by default,
+#   so a dotfile listed here never arrives.
+# - It concludes `success` for every module the plan lists, a module it has nothing to build for
+#   included. The tag stage runs only after the module's build succeeded, so a build whose jobs
+#   all skip stops the module's release as a failed build would.
+#
+# The steps of a build, for one release commit:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       ref: <the entry's commit>
+#       persist-credentials: false
+#   - run: <build every entry into dist/<tag>/>
+#   - uses: actions/upload-artifact@<sha>
+#     with:
+#       name: ${{ inputs.artifact }}
+#       path: dist/
+#   - the job output `assets` set from the files copied into dist/, and the workflow output of
+#     the same name set to `${{ jobs.build.outputs.assets }}`.
+name: toleo-build
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The path of the module to build.
+        type: string
+        required: true
+      pending:
+        description: The versions of the module with no tag yet, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions of the module whose Release is a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+      artifact:
+        description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
+        type: string
+        required: true
+    outputs:
+      assets:
+        description: The files the build uploaded, as a JSON array of <tag>/<file> paths; [] for none.
+        value: ${{ jobs.build.outputs.assets }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.stage.outputs.assets }}
+    steps:
+      - id: entry
+        name: Read the release to build
+        env:
+          MODULE: ${{ inputs.module }}
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          entries="$(jq -c -n '(env.PENDING | fromjson) + (env.UNFINISHED | fromjson)')"
+          count="$(jq 'length' <<<"$entries")"
+          if [[ "$count" -ne 1 ]]; then
+            echo "::error::the plan lists ${count} releases to build; toleo releases one module, so want exactly one"
+            exit 1
+          fi
+          if [[ "$(jq -r '.[0].path' <<<"$entries")" != "$MODULE" ]]; then
+            echo "::error::the release to build is not of the module ${MODULE//[$'\r\n']/ }"
+            exit 1
+          fi
+          tag="$(jq -r '.[0].tag' <<<"$entries")"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the release tag is not vX.Y.Z"
+            exit 1
+          fi
+          commit="$(jq -r '.[0].commit' <<<"$entries")"
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::the release commit of ${tag} is not a full commit SHA"
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.entry.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: source/gt/go.mod
+          cache: false
+
+      # goreleaser builds a tagged checkout, and a pending release has no tag yet: a lightweight
+      # tag at the release commit, local to this job and never pushed, stands in for it. An
+      # unfinished release is already tagged, and its tag must be on the release commit.
+      - id: tag
+        name: Tag the release commit locally
+        env:
+          TAG: ${{ steps.entry.outputs.tag }}
+        run: |
+          if git rev-parse --quiet --verify "refs/tags/${TAG}" >/dev/null; then
+            if [[ "$(git rev-parse "${TAG}^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::${TAG} exists on another commit than the release commit"
+              exit 1
+            fi
+          else
+            git tag "$TAG"
+          fi
+
+      # --skip=publish: goreleaser builds the archives and checksums.txt into source/gt/dist
+      # and uploads nothing, so it needs no token. GORELEASER_CURRENT_TAG names the release among
+      # the tags of the commit, which can include the floating v3.
+      - id: goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.2
+          workdir: source/gt
+          args: release --clean --skip=publish --config .goreleaser.yaml
+        env:
+          GORELEASER_CURRENT_TAG: ${{ steps.entry.outputs.tag }}
+
+      # The artifact holds the contents of the staging directory, so its root is `<tag>/`.
+      - id: stage
+        name: Stage the release assets
+        env:
+          TAG: ${{ steps.entry.outputs.tag }}
+        run: |
+          root="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "${root}/${TAG}"
+          dist=source/gt/dist
+          cp "${dist}"/gt_*.tar.gz "${dist}/checksums.txt" "${root}/${TAG}/"
+          echo "dir=${root}" >> "$GITHUB_OUTPUT"
+          echo "assets=$(cd "$root" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+      - id: upload
+        name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ steps.stage.outputs.dir }}/
+          if-no-files-found: error

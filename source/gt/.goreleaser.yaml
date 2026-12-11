@@ -1,3 +1,20 @@
+# GoReleaser v2.6 or later: gt's release binaries, built in this directory by
+# .github/workflows/toleo-build.yml with
+# `goreleaser release --clean --skip=publish --config .goreleaser.yaml`, at the
+# release commit and before its tag is pushed.
+#
+# The archive, checksum and binary names are the ones `gt update`, install.sh
+# and the reusable workflows select and verify (internal/selfupdate Base).
+#
+# goreleaser signs nothing and uploads nothing. toleo-build.yml hands the
+# archives and checksums.txt to the tag stage, which attaches them to the
+# release's draft GitHub Release; toleo-ship.yml then signs checksums.txt with
+# minisign and uploads checksums.txt.minisig to that draft, and the Release is
+# made public only after it succeeds. gt update verifies the signature against
+# the key embedded from internal/selfupdate/minisign.pub before it trusts any
+# checksum. The changelog and release blocks keep any run that does publish from
+# rewriting that release: it appends to the release's assets and leaves its
+# notes alone.
 version: 2
 
 project_name: gt
@@ -32,28 +49,9 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
-# gt update verifies checksums.txt.minisig against the key embedded from
-# internal/selfupdate/minisign.pub before it trusts any checksum. The key is
-# unencrypted (minisign -G -W), so signing never prompts. The key is read from
-# the file MINISIGN_KEY_FILE names.
-signs:
-  - artifacts: checksum
-    cmd: minisign
-    args: ["-S", "-s", "{{ .Env.MINISIGN_KEY_FILE }}", "-m", "${artifact}", "-x", "${signature}"]
-    signature: "${artifact}.minisig"
-
 changelog:
-  use: git
-  groups:
-    - title: Features
-      regexp: "^.*feat(\\(.+\\))?:.*$"
-      order: 0
-    - title: Bug fixes
-      regexp: "^.*fix(\\(.+\\))?:.*$"
-      order: 1
-    - title: Other
-      order: 999
+  disable: true
 
 release:
-  footer: |
-    **Full Changelog**: https://github.com/pedromvgomes/gt/compare/{{ .PreviousTag }}...{{ .Tag }}
+  mode: append
+  replace_existing_artifacts: true

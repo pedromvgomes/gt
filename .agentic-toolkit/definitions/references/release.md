@@ -1,8 +1,44 @@
 # Releasing
 
+## Cutting one
+
+toleo releases gt. `.toleo.yaml` declares one module, `source/gt`, with bare
+`vX.Y.Z` tags, a floating major tag and `distribution: assets`; the `cut-a-release`
+skill walks the steps. Nobody pushes a tag by hand.
+
+`toleo release`, run on an up-to-date `main`, reads the Conventional Commits
+since the last tag, suggests the bump, and opens a release pull request that
+carries `source/gt/CHANGELOG.md` and `.toleo/release.yaml`. Merging it starts
+`.github/workflows/toleo.yml`, whose chain for the module is `build`, `tag`,
+`ship`, `announce`:
+
+- **build** (`toleo-build.yml`, no secrets) runs GoReleaser with `--skip=publish`
+  at the release commit, before any tag exists, so a failed build leaves nothing
+  tagged.
+- **tag** pushes the tag and creates a draft GitHub Release holding the archives,
+  `checksums.txt` and the changelog section as notes.
+- **ship** (`toleo-ship.yml`, `environment: release`) signs `checksums.txt` with
+  minisign, verifies the signature against `internal/selfupdate/minisign.pub`, and
+  uploads `checksums.txt.minisig` to the draft.
+- **announce** publishes the Release and moves the floating major tag.
+
+A run that stops partway is repeated, not retagged: re-run the workflow or
+dispatch it on `main`, and fix forward. `toleo.yml` and
+`.github/actions/toleo/action.yml` are managed by toleo (`toleo repo sync`
+rewrites them, `toleo repo check` reports an edit as drift); `toleo-build.yml`,
+`toleo-ship.yml` and `toleo-validate.yml` are gt's own. A Dependabot bump of a
+managed file makes `toleo repo check` fail, and the release's first job runs it:
+resolve such a pull request by bumping the pin in toleo's template and running
+`toleo repo sync`, or close it.
+
+The `release-pr` job runs only on release pull requests, so it is never a
+required check. Checkouts use `fetch-depth: 0`, and branches are required to be
+up to date before merging (see `base-freshness.md`), because a stale release
+branch fails toleo's tree-drift check.
+
 ## Release artifacts
 
-GoReleaser (`source/gt/.goreleaser.yaml`) builds darwin/linux × amd64/arm64,
+GoReleaser (`source/gt/.goreleaser.yaml`, run by `toleo-build.yml`) builds darwin/linux × amd64/arm64,
 produces four `tar.gz` archives plus `checksums.txt` and its signature
 `checksums.txt.minisig`, and stamps `main.version`, `main.commit` and
 `main.date` via `-ldflags`. **Keep those variable names and their package
@@ -27,7 +63,8 @@ Governed repositories pin gt's reusable workflows to a **moving major tag**
 editing any file — which matters because `GITHUB_TOKEN` cannot write
 `.github/workflows/**`.
 
-Moving the major tag on every release is therefore load-bearing. **If it is
+Moving the major tag on every release (toleo's `float_major`, in the announce
+stage) is therefore load-bearing. **If it is
 ever skipped, every governed repository silently freezes on the old logic with
 no drift signal**: their caller files are still byte-identical, so `gt repo
 check` reports compliant. That is why the move is verified rather than
@@ -61,12 +98,11 @@ was right; keep it that way.
 
 ## Signing
 
-GoReleaser signs `checksums.txt` with minisign, producing
-`checksums.txt.minisig`; the `signs:` block reads the key from
-`MINISIGN_KEY_FILE`. The key is the `MINISIGN_KEY` secret (an unencrypted key,
-from `minisign -G -W`) of the `release` GitHub environment, whose deployment
-rule allows only the `main` branch, so a workflow run on any other ref cannot
-read it.
+`toleo-ship.yml` signs `checksums.txt` with minisign, producing
+`checksums.txt.minisig`; GoReleaser signs nothing. The key is the `MINISIGN_KEY`
+secret (an unencrypted key, from `minisign -G -W`) of the `release` GitHub
+environment, whose deployment rule allows only the `main` branch, so a workflow
+run on any other ref cannot read it. The build stage holds no secret.
 
 The public key is embedded in the binary and is the only thing `gt update`
 trusts. Rotating the key means a new `MINISIGN_KEY` secret and a new

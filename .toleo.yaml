@@ -1,0 +1,12 @@
+version: 1
+pipeline:
+  stages:
+    ship:
+      permissions:
+        contents: write    # ship signs checksums.txt and uploads the signature to the draft Release
+modules:
+  - path: source/gt
+    language: go
+    tag_prefix: ""
+    float_major: true
+    distribution: assets
