@@ -1,0 +1,161 @@
+# Managed by toleo — edit .toleo.yaml, then run `toleo repo sync`.
+#
+# Installs toleo for the steps of the job that follow and puts it on PATH.
+#
+# The binary is trusted in two links, each checked before the next is relied on: checksums.txt is
+# accepted only once its minisign signature verifies with toleo's release key, and the archive is
+# installed only once its SHA-256 matches the one checksums.txt lists for it. The asset names are
+# the ones `toleo update` selects: "toleo_<os>_<arch>.tar.gz", "checksums.txt" and
+# "checksums.txt.minisig".
+#
+# Every value reaches a script through `env:`, never through an expression inside `run:`.
+name: toleo
+description: Install toleo and put it on PATH.
+
+runs:
+  using: composite
+  steps:
+    # minisign 0.12 from its upstream release, pinned by the SHA-256 of each archive.
+    - id: install-minisign
+      name: Install minisign
+      shell: bash
+      env:
+        MINISIGN_LINUX_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+        MINISIGN_LINUX_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+        MINISIGN_MACOS_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-macos.zip
+        MINISIGN_MACOS_SHA256: 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
+      run: |
+        sha256() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | cut -d' ' -f1
+          else
+            shasum -a 256 "$1" | cut -d' ' -f1
+          fi
+        }
+
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleo-minisign.XXXXXX")"
+        case "${RUNNER_OS}/${RUNNER_ARCH}" in
+          Linux/X64)   url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/x86_64/minisign" ;;
+          Linux/ARM64) url="$MINISIGN_LINUX_URL"; want="$MINISIGN_LINUX_SHA256"; member="minisign-linux/aarch64/minisign" ;;
+          macOS/ARM64) url="$MINISIGN_MACOS_URL"; want="$MINISIGN_MACOS_SHA256"; member="minisign" ;;
+          *)
+            echo "::error::toleo installs release binaries on Linux (X64, ARM64) and macOS (ARM64), not ${RUNNER_OS}/${RUNNER_ARCH}"
+            exit 1
+            ;;
+        esac
+
+        archive="${dir}/${url##*/}"
+        curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$archive" "$url"
+        got="$(sha256 "$archive")"
+        if [[ "$got" != "$want" ]]; then
+          echo "::error::${url##*/} has SHA-256 ${got}, not the pinned ${want}"
+          exit 1
+        fi
+
+        case "$archive" in
+          *.tar.gz) tar -xzf "$archive" -C "$dir" "$member" ;;
+          *.zip)    unzip -q "$archive" "$member" -d "$dir" ;;
+        esac
+        chmod +x "${dir}/${member}"
+        echo "path=${dir}/${member}" >> "$GITHUB_OUTPUT"
+
+    - id: download
+      name: Download the latest release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        case "$RUNNER_OS" in
+          Linux) goos=linux ;;
+          macOS) goos=darwin ;;
+          *) echo "::error::no toleo release asset for ${RUNNER_OS}"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64)   goarch=amd64 ;;
+          ARM64) goarch=arm64 ;;
+          *) echo "::error::no toleo release asset for ${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        asset="toleo_${goos}_${goarch}.tar.gz"
+
+        dir="$(mktemp -d "${RUNNER_TEMP}/toleo-release.XXXXXX")"
+        attempt=1
+        until gh release download --repo pedromvgomes/toleo --dir "$dir" --clobber \
+            --pattern "$asset" --pattern checksums.txt --pattern checksums.txt.minisig; do
+          if [[ "$attempt" -ge 3 ]]; then
+            echo "::error::downloading the latest toleo release failed ${attempt} times"
+            exit 1
+          fi
+          attempt=$((attempt + 1))
+          sleep $((attempt * 5))
+        done
+        {
+          echo "dir=${dir}"
+          echo "asset=${asset}"
+        } >> "$GITHUB_OUTPUT"
+
+    # The public key is the base64 key line of source/toleo/internal/app/minisign.pub, the key
+    # `toleo update` trusts.
+    - id: verify-signature
+      name: Verify the signature of checksums.txt
+      shell: bash
+      env:
+        MINISIGN: ${{ steps.install-minisign.outputs.path }}
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        TOLEO_PUBLIC_KEY: RWSuder7AXeLxaLFBGGYsDp3yk7CvbXLGB0LjYNMIbXHPHfMp1c0q/J9
+      run: |
+        "$MINISIGN" -V -P "$TOLEO_PUBLIC_KEY" \
+          -m "${RELEASE_DIR}/checksums.txt" -x "${RELEASE_DIR}/checksums.txt.minisig"
+
+    - id: verify-checksum
+      name: Verify the SHA-256 of the archive
+      shell: bash
+      env:
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        ASSET: ${{ steps.download.outputs.asset }}
+      run: |
+        sha256() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | cut -d' ' -f1
+          else
+            shasum -a 256 "$1" | cut -d' ' -f1
+          fi
+        }
+
+        # A checksums line is "<hex digest> <name>", the name optionally marked binary with "*".
+        count="$(awk -v name="$ASSET" \
+          '$2 == name || $2 == "*" name || $2 == "./" name { n++ } END { print n + 0 }' \
+          "${RELEASE_DIR}/checksums.txt")"
+        if [[ "$count" -ne 1 ]]; then
+          echo "::error::checksums.txt lists ${ASSET} ${count} times, not once"
+          exit 1
+        fi
+        want="$(awk -v name="$ASSET" \
+          '$2 == name || $2 == "*" name || $2 == "./" name { print tolower($1) }' \
+          "${RELEASE_DIR}/checksums.txt")"
+        got="$(sha256 "${RELEASE_DIR}/${ASSET}")"
+        if [[ "$got" != "$want" ]]; then
+          echo "::error::${ASSET} has SHA-256 ${got}, not the ${want} checksums.txt lists"
+          exit 1
+        fi
+        echo "${ASSET}: SHA-256 matches checksums.txt"
+
+    - id: install
+      name: Install toleo
+      shell: bash
+      env:
+        RELEASE_DIR: ${{ steps.download.outputs.dir }}
+        ASSET: ${{ steps.download.outputs.asset }}
+      run: |
+        extract="$(mktemp -d "${RUNNER_TEMP}/toleo-extract.XXXXXX")"
+        tar -xzf "${RELEASE_DIR}/${ASSET}" -C "$extract"
+        count="$(find "$extract" -type f -name toleo | wc -l | tr -d ' ')"
+        if [[ "$count" -ne 1 ]]; then
+          echo "::error::${ASSET} holds ${count} files named toleo, not one"
+          exit 1
+        fi
+        found="$(find "$extract" -type f -name toleo)"
+
+        bin="$(mktemp -d "${RUNNER_TEMP}/toleo-bin.XXXXXX")"
+        install -m 0755 "$found" "${bin}/toleo"
+        echo "$bin" >> "$GITHUB_PATH"
+        "${bin}/toleo" version

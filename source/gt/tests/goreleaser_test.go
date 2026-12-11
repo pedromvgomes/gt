@@ -11,6 +11,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// shipWorkflowPath is the workflow that signs checksums.txt, three levels
+// above this package: <root>/source/gt/tests.
+const shipWorkflowPath = "../../../.github/workflows/toleo-ship.yml"
+
 // goreleaserConfig is the part of .goreleaser.yaml that names the release
 // assets gt update looks for.
 type goreleaserConfig struct {
@@ -27,10 +31,6 @@ type goreleaserConfig struct {
 	Checksum struct {
 		NameTemplate string `yaml:"name_template"`
 	} `yaml:"checksum"`
-	Signs []struct {
-		Artifacts string `yaml:"artifacts"`
-		Signature string `yaml:"signature"`
-	} `yaml:"signs"`
 }
 
 // renderGoReleaser renders a GoReleaser name template for one platform. Both
@@ -49,9 +49,9 @@ func renderGoReleaser(t *testing.T, tmpl, project, goos, goarch string) string {
 	return b.String()
 }
 
-// Every archive, the checksums file and its signature that GoReleaser
-// publishes are the assets selfupdate.Base selects on each platform gt is
-// built for. A name that drifts on either side leaves every installed gt
+// Every archive and the checksums file GoReleaser builds, and the signature
+// toleo-ship.yml uploads beside them, are the assets selfupdate.Base selects on
+// each platform gt is built for. A name that drifts on either side leaves every installed gt
 // unable to find its update.
 func TestGoReleaserAssetsAreTheOnesBaseSelects(t *testing.T) {
 	raw, err := os.ReadFile("../.goreleaser.yaml")
@@ -62,19 +62,23 @@ func TestGoReleaserAssetsAreTheOnesBaseSelects(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &gr); err != nil {
 		t.Fatalf(".goreleaser.yaml: %v", err)
 	}
-	if len(gr.Builds) != 1 || len(gr.Archives) != 1 || len(gr.Signs) != 1 {
-		t.Fatalf("want one build, one archive and one signs entry; got %d, %d, %d", len(gr.Builds), len(gr.Archives), len(gr.Signs))
+	if len(gr.Builds) != 1 || len(gr.Archives) != 1 {
+		t.Fatalf("want one build and one archive; got %d and %d", len(gr.Builds), len(gr.Archives))
 	}
-	build, archive, sign := gr.Builds[0], gr.Archives[0], gr.Signs[0]
+	build, archive := gr.Builds[0], gr.Archives[0]
 	if len(archive.Formats) != 1 {
 		t.Fatalf("archive formats = %q, want exactly one", archive.Formats)
 	}
-	if sign.Artifacts != "checksum" {
-		t.Fatalf("signs artifacts = %q, want checksum", sign.Artifacts)
-	}
 
 	checksums := renderGoReleaser(t, gr.Checksum.NameTemplate, gr.ProjectName, "", "")
-	signature := strings.ReplaceAll(sign.Signature, "${artifact}", checksums)
+	signature := checksums + ".minisig"
+	ship, err := os.ReadFile(shipWorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ship), signature) {
+		t.Errorf("toleo-ship.yml does not produce %s, the signature gt update looks for", signature)
+	}
 
 	type platform struct{ goos, goarch string }
 	archives := map[platform]string{}

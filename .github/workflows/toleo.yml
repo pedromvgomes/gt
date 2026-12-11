@@ -1,0 +1,276 @@
+# Managed by toleo — edit .toleo.yaml, then run `toleo repo sync`.
+#
+# toleo's release pipeline. It starts only when .toleo/release.yaml changes: on a pull request
+# that carries it, which is the release pull request `toleo release` opens, and on a push of it to
+# the default branch, which is the merge of that pull request. A push publishes the release one
+# module at a time: plan reads the release plan and says which modules it lists, and each listed
+# module then runs its own chain: build builds its files, tag tags it and attaches them to a draft
+# Release, ship does this repository's own publishing, and announce makes the Release public. A
+# module's job waits for the same job of every module it requires, so a module is never tagged
+# before the modules it depends on, and a failure in one module stops its dependents and nothing
+# else.
+#
+# Never make release-pr a required check. This workflow does not start on a pull request that
+# leaves .toleo/release.yaml alone, and a required check that never starts stays pending, so every
+# ordinary pull request would wait on it forever.
+#
+# The optional repository secret TOLEO_TOKEN is the token plan, tag and announce use. Without it
+# they use the workflow's own token, which reads a draft Release as missing and whose tag pushes and
+# Releases start no other workflow.
+#
+# A release a failed run left unfinished is finished by running this workflow from the default
+# branch with workflow_dispatch: plan lists every planned version that has no tag and every tag
+# whose Release is a draft or missing, and the run rebuilds them at their release commit and
+# finishes the rest. A dispatch from any other branch fails in plan. Runs of a release share one
+# concurrency group and wait for one another, so a push never cancels a release in progress. A
+# pull request run has a group of its own, so it never replaces a release run that is waiting.
+#
+# Every job that installs toleo then runs `toleo repo check`, so a pipeline that no longer matches
+# .toleo.yaml fails there, naming `toleo repo sync`. validate calls toleo-validate.yml once per
+# release pull request, after release-pr, to run this repository's own checks of the planned
+# modules. The announce job of a module whose language has a toolchain sets it up, since that is
+# the one job that runs the language's own command.
+#
+# toleo-build.yml, toleo-ship.yml and toleo-validate.yml are this repository's own: toleo creates
+# each of them once and never changes or deletes them. Each carries a `toleo-scaffold-contract`
+# line, and `toleo repo check` fails on a scaffold whose line differs from the contract this
+# workflow calls it by. The action .github/actions/toleo installs toleo.
+name: toleo
+
+on:
+  pull_request:
+    paths: ['.toleo/release.yaml']
+  push:
+    branches:
+      - main
+    paths: ['.toleo/release.yaml']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('toleo-pr-{0}', github.event.pull_request.number) || format('toleo-release-{0}', github.repository) }}
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - name: Check the release branch
+        run: toleo check --release
+  validate:
+    needs: [release-pr]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/toleo-validate.yml
+    permissions:
+      contents: read
+  plan:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      modules: ${{ steps.plan.outputs.modules }}
+      pending-source-gt: ${{ steps.plan.outputs.pending-source-gt }}
+      unfinished-source-gt: ${{ steps.plan.outputs.unfinished-source-gt }}
+    steps:
+      - name: Require the default branch
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: main
+        run: |
+          if [[ "$EVENT" == workflow_dispatch && "$REF" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            printf '::error::a release is finished from %s; this run was dispatched from %s\n' \
+              "${DEFAULT_BRANCH//[$'\r\n']/ }" "${REF//[$'\r\n']/ }"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: publish
+        name: Read the release plan
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+        run: |
+          file="${RUNNER_TEMP}/toleo-plan.json"
+          toleo publish --plan --json --branch "$DEFAULT_BRANCH" > "$file"
+          echo "file=${file}" >> "$GITHUB_OUTPUT"
+      # One output per module, since each module's jobs gate on their own share of the plan. A
+      # planned module this workflow has no chain for fails here, naming it: the workflow is out of
+      # date with .toleo.yaml, and `toleo repo sync` renders it again.
+      - id: plan
+        name: Split the plan per module
+        env:
+          PLAN_FILE: ${{ steps.publish.outputs.file }}
+          CHAINS: '[{"id":"source-gt","path":"source/gt"}]'
+        run: |
+          # The $names inside the single quotes are jq variables.
+          # shellcheck disable=SC2016
+          modules="$(jq -c '[((.data.pending // []) + (.data.unfinished // []))[].path] | unique' "$PLAN_FILE")"
+          unknown="$(jq -r --argjson chains "$CHAINS" '
+            ($chains | map(.path)) as $known | .[] | select(. as $p | $known | index($p) | not)' <<<"$modules")"
+          if [[ -n "$unknown" ]]; then
+            printf '::error::the release plan lists %s, which this workflow has no chain for; run toleo repo sync\n' \
+              "${unknown//[$'\r\n']/, }"
+            exit 1
+          fi
+          {
+            echo "modules=${modules}"
+            jq -r --argjson chains "$CHAINS" '
+              (.data.pending // []) as $pending | (.data.unfinished // []) as $unfinished
+              | $chains[] | . as $c
+              | "pending-\($c.id)=\([$pending[] | select(.path == $c.path)] | tojson)",
+                "unfinished-\($c.id)=\([$unfinished[] | select(.path == $c.path)] | tojson)"' "$PLAN_FILE"
+          } >> "$GITHUB_OUTPUT"
+  build-source-gt:
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/gt') }}
+    uses: ./.github/workflows/toleo-build.yml
+    permissions:
+      contents: read
+    with:
+      module: source/gt
+      pending: ${{ needs.plan.outputs.pending-source-gt }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-gt }}
+      artifact: toleo-assets-source-gt
+  tag-source-gt:
+    needs: [plan, build-source-gt]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-source-gt.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/gt') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      - id: assets
+        name: Create the assets directory
+        run: |
+          dir="${RUNNER_TEMP}/toleo-assets"
+          mkdir -p "$dir"
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+      - name: Download the built files
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: toleo-assets-source-gt
+          path: ${{ steps.assets.outputs.dir }}
+      # The download tolerates a missing artifact, since a module whose build uploads nothing has
+      # none. This step is what tells that case from a failed or partial download: the build
+      # reports the files it built in its `assets` output, and nothing is tagged unless exactly
+      # those files arrived.
+      - name: Check the built files arrived
+        env:
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          BUILD_RESULT: ${{ needs.build-source-gt.result }}
+          BUILT_ASSETS: ${{ needs.build-source-gt.outputs.assets }}
+          MODULE: source/gt
+        run: |
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::the build of ${MODULE} did not succeed (result: ${BUILD_RESULT:-none}), so nothing is tagged."
+            exit 1
+          fi
+          if ! jq -e 'type == "array" and all(type == "string")' <<< "$BUILT_ASSETS" > /dev/null 2>&1; then
+            echo "::error::the build of ${MODULE} reports no valid assets output: toleo-build.yml must declare the output assets, a JSON array of the files it uploads, [] for none."
+            exit 1
+          fi
+          expected="$(jq -r '.[]' <<< "$BUILT_ASSETS" | LC_ALL=C sort)"
+          actual="$(cd "$ASSETS_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::the files that arrived for ${MODULE} differ from the files its build reported, so nothing is tagged."
+            echo "reported by the build:"
+            echo "${expected:-(none)}"
+            echo "downloaded:"
+            echo "${actual:-(none)}"
+            exit 1
+          fi
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      - name: Tag and attach the built files
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          ASSETS_DIR: ${{ steps.assets.outputs.dir }}
+          DEFAULT_BRANCH: main
+          MODULE: source/gt
+        run: toleo publish --assets "$ASSETS_DIR" --module "$MODULE" --branch "$DEFAULT_BRANCH"
+  ship-source-gt:
+    needs: [plan, tag-source-gt]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.tag-source-gt.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/gt') }}
+    uses: ./.github/workflows/toleo-ship.yml
+    permissions:
+      contents: write
+    with:
+      module: source/gt
+      pending: ${{ needs.plan.outputs.pending-source-gt }}
+      unfinished: ${{ needs.plan.outputs.unfinished-source-gt }}
+    # `inherit` rather than an enumerated `secrets:` block: toleo-ship.yml is the repository's own
+    # extension point, which publishes with whatever credentials the repository holds (a registry
+    # token, say), and toleo cannot know their names. The callee is this repository's own
+    # workflow, so no secret crosses a trust boundary that `inherit` does not already sit inside.
+    # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
+    secrets: inherit
+  announce-source-gt:
+    needs: [plan, ship-source-gt]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.ship-source-gt.result == 'success' && !contains(needs.*.result, 'failure') && contains(fromJSON(needs.plan.outputs.modules), 'source/gt') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/toleo
+      - name: Check the pipeline is up to date
+        run: toleo repo check
+      # publish moves floating major tags, which are annotated and need a tagger, and force-pushes
+      # them with git. The checkout keeps no credentials, so git asks gh for them, and gh answers
+      # with the GH_TOKEN of the step that publishes.
+      - name: Configure git for publishing
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local "credential.${GITHUB_SERVER_URL}.helper" '!gh auth git-credential'
+      # --verify runs the Go command, so the job sets up the toolchain the module asks for. The
+      # version is the one the module's manifest declares at this commit, read when the job runs.
+      - id: toolchain
+        name: Read the Go version of the module
+        env:
+          MODULE: source/gt
+        run: |
+          version="$(toleo graph --json | jq -r --arg path "$MODULE" '.data.modules[] | select(.path == $path) | .toolchain.version // empty')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.toolchain.outputs.version }}
+          cache: false
+      - name: Publish and verify the release
+        env:
+          GH_TOKEN: ${{ secrets.TOLEO_TOKEN || github.token }}
+          DEFAULT_BRANCH: main
+          MODULE: source/gt
+        run: toleo publish --finalize --verify --module "$MODULE" --branch "$DEFAULT_BRANCH"

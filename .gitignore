@@ -9,3 +9,8 @@
 /.agents/
 /AGENTS.md
 /.codex/
+
+# Go workspace files, written by toleo init
+/go.work
+/go.work.sum
+/source/gt/dist/
