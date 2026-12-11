@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
@@ -282,6 +283,25 @@ func (r *liveRule) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ErrRulesetsUnavailable means the repository's plan does not include rulesets
+// (a private repository on a free plan). It is a property of the plan, not a
+// transient failure, so settings skip branch protection instead of failing.
+var ErrRulesetsUnavailable = errors.New("rulesets are not available on this repository's plan")
+
+// planLimitMarker is the text GitHub puts in the 403 for a feature the plan
+// lacks. A 403 without it is a credential or permission failure and must
+// surface, because treating it as "no rulesets" would hide a broken token.
+const planLimitMarker = "Upgrade to GitHub"
+
+// RulesetsAvailable reports whether the repository's plan supports rulesets.
+func RulesetsAvailable(ctx context.Context, gh GH, owner, name string) (bool, error) {
+	_, _, err := findRuleset(ctx, gh, owner, name, "")
+	if errors.Is(err, ErrRulesetsUnavailable) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // findRuleset returns gt's ruleset, and every other active ruleset targeting
 // the same branch.
 //
@@ -291,6 +311,9 @@ func (r *liveRule) UnmarshalJSON(data []byte) error {
 func findRuleset(ctx context.Context, gh GH, owner, name, branch string) (*liveRuleset, []liveRuleset, error) {
 	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/rulesets", owner, name))
 	if err != nil {
+		if strings.Contains(err.Error(), planLimitMarker) {
+			return nil, nil, fmt.Errorf("list rulesets: %w", ErrRulesetsUnavailable)
+		}
 		return nil, nil, fmt.Errorf("list rulesets: %w", err)
 	}
 	var summaries []struct {
@@ -669,10 +692,13 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 
 	bp := spec.Settings.BranchProtection
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
-	if err != nil {
+	rulesets := !errors.Is(err, ErrRulesetsUnavailable)
+	if err != nil && rulesets {
 		return nil, err
 	}
-	changes = append(changes, rulesetChanges(spec, mine)...)
+	if rulesets {
+		changes = append(changes, rulesetChanges(spec, mine)...)
+	}
 
 	// Reported, never removed. A second ruleset on the same branch is somebody's
 	// deliberate decision, and gt deleting it would be exactly the kind of
@@ -698,8 +724,9 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 		changes = append(changes, SettingChange{Field: "ruleset " + o.Name, Want: want, Got: got})
 	}
 
-	// Same reasoning for classic protection, which gt no longer writes.
-	if _, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/branches/%s/protection", owner, name, bp.Branch)); err == nil {
+	// Same reasoning for classic protection, which gt no longer writes. A plan
+	// without rulesets has no classic protection either.
+	if _, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/branches/%s/protection", owner, name, bp.Branch)); rulesets && err == nil {
 		changes = append(changes, SettingChange{
 			Field: "classic branch protection", Want: "removed; gt uses a ruleset", Got: "present",
 		})
@@ -746,6 +773,9 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 
 	bp := spec.Settings.BranchProtection
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
+	if errors.Is(err, ErrRulesetsUnavailable) {
+		return applyLyditeRelay(ctx, gh, spec, owner, name)
+	}
 	if err != nil {
 		return err
 	}

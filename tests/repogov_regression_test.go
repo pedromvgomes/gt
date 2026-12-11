@@ -463,3 +463,39 @@ func TestOrchestratorListensForTitleEditsOnlyWhenTitleIsEnforced(t *testing.T) {
 		})
 	}
 }
+
+type errPlanLimit struct{}
+
+func (errPlanLimit) Error() string {
+	return "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"
+}
+
+// A private repository on a free plan has no rulesets to read or write. The
+// settings run skips branch protection rather than failing on it.
+func TestSettingsSkipBranchProtectionWhereThePlanHasNoRulesets(t *testing.T) {
+	gh := &fakeGH{
+		responses: map[string]string{"repos/pedromvgomes/demo": compliantRepoJSON},
+		errors:    map[string]error{"rulesets": errPlanLimit{}, "protection": errPlanLimit{}},
+	}
+	changes, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, c := range changes {
+		if c.Field != repogov.LyditeRelayVar {
+			t.Errorf("SettingsDiff() reported %v, want only the relay variable", c)
+		}
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for _, c := range gh.calls {
+		if strings.Contains(c, "/rulesets") && (strings.Contains(c, "--method POST") || strings.Contains(c, "--method PUT")) {
+			t.Errorf("wrote a ruleset on a plan without rulesets: %s", c)
+		}
+	}
+	ok, err := repogov.RulesetsAvailable(context.Background(), gh, "pedromvgomes", "demo")
+	if err != nil || ok {
+		t.Errorf("RulesetsAvailable() = %v, %v, want false, nil", ok, err)
+	}
+}
