@@ -1,0 +1,6 @@
+version: 2
+sources:
+- url: github.com/pedromvgomes/agentic-toolkit.git
+  ref: main
+  sha: 734ad0eac94cc272c9cc4c1054bf9668335ae213
+config_digest: sha256:1cf15eb1e2cd1335971c71db4d1f1bd2ce1e61b4a5dd27e292dea7511da874e3
