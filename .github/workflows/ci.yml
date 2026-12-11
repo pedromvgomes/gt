@@ -47,7 +47,7 @@ jobs:
       # actionlint parses them here instead, and catches exactly that class:
       # unknown contexts, bad expressions, and shellcheck over every `run:`.
       - name: Lint workflows
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
       - name: Test
         run: go test ./tests/... -coverpkg=./internal/... -coverprofile=coverage.out
       - name: Upload coverage
