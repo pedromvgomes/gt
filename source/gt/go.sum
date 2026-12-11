@@ -7,8 +7,8 @@ github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiT
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 github.com/spf13/pflag v1.1.0 h1:6W6MbVUrnMb8PEhjkqwsVLY7ryuzRfFHF4mQd7L94ag=
 github.com/spf13/pflag v1.1.0/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
-go.vipengele.org/cli/core v0.3.0 h1:6NblQMNImde4VwwtEWa08Qs0OygpSmR5QvYmjn8pNdI=
-go.vipengele.org/cli/core v0.3.0/go.mod h1:3yF1gAersRaeA+0FFHgVWoUv1WlX8al0QQz24/wJaVQ=
+go.vipengele.org/cli/core v0.4.0 h1:hHSfYetBEfOk3amf0HxRKi4oO+2ACZxEXMEBubHpiJg=
+go.vipengele.org/cli/core v0.4.0/go.mod h1:ESkTqGIYLkiQarMcKoaXOA8LLUKR47nBJiW/Uxphz6s=
 go.vipengele.org/cli/spec v0.3.1 h1:tF8rNb5QRl6jyNpl/erJO90wCZNrSmdJCp68+TA/H3o=
 go.vipengele.org/cli/spec v0.3.1/go.mod h1:klhkMt2H7su9BQ6PLGqrOGF8D5EnXjDe3gmMH42GaVM=
 go.vipengele.org/cli/state v0.1.0 h1:Wwu77MuYidMkgyCWjI02LKnJNIoXA0SeLvr0X3kUtKM=
