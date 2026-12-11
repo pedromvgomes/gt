@@ -536,7 +536,7 @@ This repo ships an `.agentic-toolkit/` directory that lets coding agents (Claude
 ```
 .agentic-toolkit/
   manifest.yaml                 # stacks and platforms (claude, codex); committed
-  lock.yaml                     # pinned stack revisions; committed
+  lock.yaml                     # pinned stack revisions; gitignored, locked afresh in each checkout
   definitions/
     instructions/gt-repo.md     # what gt is, and a map of where the detail is
     references/                 # the detail, one file per concern, read on demand
