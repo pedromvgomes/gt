@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const planScript = "../.github/scripts/release/plan.sh"
+const planScript = "../../../.github/scripts/release/plan.sh"
 
 func releaseRepo(t *testing.T, notes []string, tags []string) string {
 	t.Helper()

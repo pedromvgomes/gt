@@ -10,7 +10,8 @@ import (
 	"go.vipengele.org/update/installscript"
 )
 
-const installScriptPath = "../install.sh"
+// install.sh stays at the repository root, three levels above this package.
+const installScriptPath = "../../../install.sh"
 
 // updateInstallScript rewrites the committed install.sh with the rendering, as
 // `go test ./tests -run TestInstallScript -update-install-script`.

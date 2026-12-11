@@ -533,9 +533,9 @@ func TestAutoMergeCallerNamesTheAppSecrets(t *testing.T) {
 func TestAutoMergeFailsWhenOptedInWithoutTheSecret(t *testing.T) {
 	// The guard lives in the reusable workflow rather than the rendered caller,
 	// so this reads the workflow gt publishes.
-	body, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "reusable-dependabot-auto-merge.yml"))
+	body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "reusable-dependabot-auto-merge.yml"))
 	if err != nil {
-		t.Skipf("reusable workflow not readable from here: %v", err)
+		t.Fatalf("reusable workflow not readable: %v", err)
 	}
 	content := string(body)
 	if !strings.Contains(content, "APP_CLIENT_ID is not set") {

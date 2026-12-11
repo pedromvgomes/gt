@@ -606,11 +606,7 @@ func TestPipelineValidation(t *testing.T) {
 // just as hard to read from the run page. Renaming a reusable workflow without
 // updating the renderer must fail here instead.
 func TestEveryUpstreamReferenceExists(t *testing.T) {
-	// tests/ sits alongside .github/ in the repository root.
-	root, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	root := repositoryRoot(t)
 
 	spec := repospec.Default()
 	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "gomod", Directory: "/"}}
@@ -647,10 +643,7 @@ func TestEveryUpstreamReferenceExists(t *testing.T) {
 // workflow-level `permissions` on the thin callers, not the per-job grants the
 // orchestrator makes to gt's own reusable workflows.
 func TestOrchestratorJobsGrantWhatTheCalledWorkflowsDeclare(t *testing.T) {
-	root, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
-	}
+	root := repositoryRoot(t)
 
 	type jobPerms struct {
 		Uses        string            `yaml:"uses"`
@@ -1201,4 +1194,15 @@ func TestModelsIsAnAcceptedScope(t *testing.T) {
 	if err := repospec.Validate(spec); err != nil {
 		t.Fatalf("Validate() rejected the models scope: %v", err)
 	}
+}
+
+// repositoryRoot is the directory holding .github, three levels above this
+// package: <root>/source/gt/tests.
+func repositoryRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	return root
 }

@@ -1,5 +1,5 @@
 components:
   - name: gt
-    dir: .
+    dir: source/gt
     runner: go-test
     args: ["./tests/...", "-coverpkg=./internal/..."]

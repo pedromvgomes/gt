@@ -25,7 +25,7 @@ updates:
     open-pull-requests-limit: 25
 
   - package-ecosystem: "gomod"
-    directory: "/"
+    directory: "/source/gt"
     schedule:
       interval: "weekly"
     # Dependabot's commit message is also its PR title, and PRs are
