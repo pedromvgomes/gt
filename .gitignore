@@ -1,9 +1,8 @@
 # Agentic-toolkit generated outputs — rendered from .agentic-toolkit/manifest.yaml (and
-# the stacks it extends) on every toolkit sync. The manifest is committed; the
-# lockfile and these outputs regenerate, so they are never committed. Anchored
-# to the repo root so intentionally tracked CLAUDE.md files in subdirectories
-# are unaffected.
-/.agentic-toolkit/lock.yaml
+# the stacks it extends) on every toolkit sync. The manifest is committed; these
+# outputs regenerate, so they are never committed. Anchored to the repo root so
+# intentionally tracked CLAUDE.md files in subdirectories are unaffected. The
+# lockfile is ignored by .agentic-toolkit/.gitignore.
 /.claude/
 /CLAUDE.md
 /.mcp.json
