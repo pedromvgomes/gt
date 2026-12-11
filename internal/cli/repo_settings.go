@@ -33,12 +33,14 @@ func newRepoSettingsDiffCommand(d Deps) *spec.Command {
 			if err != nil {
 				return err
 			}
-			changes, err := repogov.SettingsDiff(ctx, repogov.ExecGH{},
+			gh := d.gh()
+			changes, err := repogov.SettingsDiff(ctx, gh,
 				declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {
 				return err
 			}
-			printSettingChanges(inv, changes, govOpts)
+			protected := warnIfRulesetsUnavailable(ctx, inv, gh, govOpts)
+			printSettingChanges(inv, changes, govOpts, protected)
 			return nil
 		},
 	}
@@ -56,13 +58,14 @@ func newRepoSettingsApplyCommand(d Deps) *spec.Command {
 			if err != nil {
 				return err
 			}
-			gh := repogov.ExecGH{}
+			gh := d.gh()
 
 			changes, err := repogov.SettingsDiff(ctx, gh, declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {
 				return err
 			}
-			printSettingChanges(inv, changes, govOpts)
+			protected := warnIfRulesetsUnavailable(ctx, inv, gh, govOpts)
+			printSettingChanges(inv, changes, govOpts, protected)
 			if len(changes) == 0 {
 				return nil
 			}
@@ -106,7 +109,22 @@ func loadSpecContext(ctx context.Context, inv *spec.Invocation, d Deps) (repogov
 	return govOpts, declared, nil
 }
 
-func printSettingChanges(inv *spec.Invocation, changes []repogov.SettingChange, opts repogov.Options) {
+// warnIfRulesetsUnavailable warns when the repository's plan has no rulesets
+// and returns whether branch protection is managed. A silent skip would read
+// as "protected" when the default branch has no protection at all.
+func warnIfRulesetsUnavailable(ctx context.Context, inv *spec.Invocation, gh repogov.GH, opts repogov.Options) bool {
+	ok, err := repogov.RulesetsAvailable(ctx, gh, opts.RepoOwner, opts.RepoName)
+	if err != nil || ok {
+		return true
+	}
+	inv.Warning("%s/%s is on a plan without rulesets (private repository on a free plan): "+
+		"branch protection is NOT applied and the default branch is unprotected. "+
+		"Make the repository public or upgrade the plan to enforce it.",
+		opts.RepoOwner, opts.RepoName)
+	return false
+}
+
+func printSettingChanges(inv *spec.Invocation, changes []repogov.SettingChange, opts repogov.Options, protected bool) {
 	target := fmt.Sprintf("%s/%s", opts.RepoOwner, opts.RepoName)
 	if len(changes) == 0 {
 		inv.Info("%s settings already match.", target)
@@ -115,6 +133,9 @@ func printSettingChanges(inv *spec.Invocation, changes []repogov.SettingChange, 
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "%s has %d setting(s) to change:\n", target, len(changes))
 	for _, c := range changes {
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "  %s\n", c)
+	}
+	if !protected {
+		return
 	}
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "\nBranch protection will require exactly one check: %q\n", repospec.GateCheckJob)
 }

@@ -33,7 +33,6 @@ internal/               # all the logic; cmd/ is a thin shell over it
     settings.go         #   the GitHub API side: ruleset, merge methods, strict checks
     fleet.go            #   fleet listing, Dependabot title parsing, merge-pending
     fleetsync.go        #   the cross-repo sweep that opens a PR per repo
-    agentlock.go        #   the agtk lockfile policy: gitignore entry and git rm --cached
     exemptions.go       #   the managed .lydite/exemptions.yml
     templates/          #   embedded text/template sources for every rendered file
 

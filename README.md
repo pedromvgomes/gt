@@ -1,8 +1,6 @@
 # gt
 
-A small Go CLI for bare-repo + worktree git workflows. Clone, manage worktrees, prune orphans, wire up direnv per-repo.
-
-> v0.1.0 is in progress. Release archives are published from tags via GoReleaser.
+A Go CLI for bare-repo + worktree git workflows, and for keeping a fleet of repositories structurally consistent. Clone into a typed worktree layout with a persistent scratch worktree, manage and prune worktrees, wire up direnv and environment profiles per repo, run setup templates after clone, govern CI pipelines, Dependabot and branch protection from one committed `.gt-repo.yaml` (`gt repo`), and update the binary in place (`gt update`).
 
 ## Install
 
@@ -78,7 +76,7 @@ Flags:
 - `--ssh` converts HTTPS URLs to SSH without prompting.
 - `--no-ssh` keeps HTTPS URLs without prompting.
 - `--no-setup-auth` skips post-clone direnv setup.
-- `--user <name>` chooses the GitHub user for post-clone direnv setup.
+- `--user <name>` chooses the GitHub user for post-clone direnv setup. It also selects the `ssh.user_aliases` entry for that user when rewriting the URL to SSH; a user with no entry falls back to `ssh.host_aliases` with a warning.
 - `--profile <name>` selects an environment profile explicitly, overriding `match` patterns.
 - `--no-profile` exports no profile even if a `match` pattern applies.
 - `--setup <a,b,c>` runs only the named setup templates (overrides match-based selection).
@@ -87,13 +85,17 @@ Flags:
 - `--show-setup` prints full template bodies before prompting.
 - `--dry-run-setup` prints the setup plan without executing it.
 
+### `gt wt <add|rm|list|nuke|prune-branches>`
+
+`gt wt` is also spelled `gt worktree`.
+
 ### `gt wt add <type/name> [--from <branch>]`
 
 Create a typed worktree and branch, for example `gt wt add feature/new-thing --from main`. The repository's own committed setup templates run inside the new worktree (`GT_SETUP_PHASE=worktree`). With [shell integration](#gt-shell-init-bashzshfish) the shell changes into the worktree once setup succeeds; a failed add leaves it where it was.
 
 ### `gt wt rm [--branch] [--force] <name>`
 
-Remove a worktree by its short name. With `--branch`/`-b`, also delete the matching local branch.
+Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the matching local branch.
 
 Before removing, gt checks whether the worktree has uncommitted changes (any `git status --porcelain` output — staged, unstaged, or untracked):
 
@@ -111,7 +113,7 @@ List typed worktrees and the scratch worktree, including the latest commit summa
 
 Remove all typed worktrees. Worktrees with uncommitted changes are skipped with a warning unless `--force`/`-f` is given, which removes them and discards those changes. With `--branches`/`-b`, force-delete the corresponding local branches. The scratch worktree is never removed and gt says it was kept.
 
-### `gt wt prune-branches [--dry-run]`
+### `gt wt prune-branches [--dry-run|-n]`
 
 Delete local branches that do not have an active worktree, while preserving `main`, `master`, the default branch, and `scratch`. The scratch worktree is kept and gt says so.
 
@@ -146,21 +148,25 @@ Without `--user`, gt reuses the user already recorded in a managed `.envrc` and 
 for repo in ~/work/repositories-*/*/; do (cd "$repo" && gt set-auth --yes); done
 ```
 
+### `gt set-ssh-remote --user <name>`
+
+Rewrite `origin` to the SSH form that uses the host alias configured for that user: the `ssh.user_aliases` entry for `<name>`, or `ssh.host_aliases` with a warning when the user has none.
+
 ### `gt setup [--setup a,b,c] [--no-setup] [--yes] [--from <name>] [--show] [--dry-run]`
 
 Run the configured setup templates against the current repository. Works inside any git repository (gt-managed or plain). Reads the `origin` remote URL and matches it against each template's `match` patterns; every matching template runs in config-file order. With `--setup`, runs exactly those templates in the given order. `--from <name>` resumes a previously-failed run from that template. `--show` jumps straight to the detailed plan; `--dry-run` prints the plan without running anything.
 
-### `gt repo <init|check|sync|settings|fleet>`
+### `gt repo <init|check|sync|config|settings|fleet>`
 
 Keep repositories structurally consistent: the CI/CD pipeline, Dependabot config, conventional commits, and Dependabot auto-merge, all declared in one committed `.gt-repo.yaml`.
 
-- `gt repo init` — detect Dependabot ecosystems from the files on disk and write `.gt-repo.yaml` with gt's defaults, for you to review. `--dry-run` prints without writing.
-- `gt repo check` — render the spec and diff it against the working tree. Non-zero exit on drift, so it works as a PR check. `--json` for machine-readable output.
+- `gt repo init` — detect Dependabot ecosystems from the files on disk and write `.gt-repo.yaml` for you to review. `--dry-run` prints without writing; `--force` overwrites an existing file.
+- `gt repo check` — render the spec and diff it against the working tree. Non-zero exit on drift, so it works as a PR check. `--json` for machine-readable output; `--skip-workflows` ignores `.github/workflows/**`, for CI where `GITHUB_TOKEN` cannot write them.
 - `gt repo sync` — write the files that have drifted. `--dry-run`, `--yes`, and `--skip-workflows`. A repository with no `.gt-repo.yaml` is not governed; sync says so and exits 0, which makes it safe to run from a post-clone setup template.
 - `gt repo config [--json]` — print the resolved spec with defaults applied. gt's own workflows consume this rather than re-parsing the YAML.
-- `gt repo settings diff|apply` — branch protection (including requiring branches to be up to date), merge methods, and the single required status check, through your existing `gh` credentials. For a `lydite.enabled` repo, `apply` also sets the repository-level `GT_LYDITE_RELAY` Actions variable ([ADR 0001](docs/adr/0001-lydite-relay-defaults-via-a-live-actions-variable.md)); like every other setting on this line, rollout is manual — it takes someone running `apply` against that repo, not something `gt repo fleet sync` triggers.
-- `gt repo fleet check|sync --owner <name>` — sweep every repository in an owner; `sync` opens a PR per repo. This is the escalation path for files `GITHUB_TOKEN` cannot write.
-- `gt repo fleet merge-pending --owner <name>` — list (or `--merge`) the Dependabot PRs the in-repo auto-merge cannot touch. Applies the same eligibility gates as the in-repo job.
+- `gt repo settings diff|apply` — branch protection (including requiring branches to be up to date), merge methods, and the single required status check, through your existing `gh` credentials. `apply` asks for confirmation unless `--yes` is given. On a repository whose plan has no rulesets (a private repository on a free plan), branch protection is skipped with a warning that the default branch stays unprotected; the merge settings and the relay variable are still applied. For a `lydite.enabled` repo, `apply` also sets the repository-level `GT_LYDITE_RELAY` Actions variable ([ADR 0001](docs/adr/0001-lydite-relay-defaults-via-a-live-actions-variable.md)); like every other setting on this line, rollout is manual — it takes someone running `apply` against that repo, not something `gt repo fleet sync` triggers.
+- `gt repo fleet check|sync --owner <name>` — sweep every repository in an owner; `sync` opens a PR per repo, on the branch named by `--branch` (default `gt/repo-sync`). `--limit` caps the repositories enumerated (default 200) and `--cache-dir` sets where working clones are kept. This is the escalation path for files `GITHUB_TOKEN` cannot write.
+- `gt repo fleet merge-pending --owner <name>` — list (or `--merge`) the Dependabot PRs the in-repo auto-merge cannot touch. `--max-bump patch|minor|major` (default `minor`) sets the highest bump considered eligible, and `--limit` caps the repositories enumerated. Applies the same eligibility gates as the in-repo job.
 
 See [Repository governance](#repository-governance) for the full model.
 
@@ -177,7 +183,7 @@ Print the version and build information, for example `v3.0.0 build <commit>`. `-
 
 ### `gt update [--check]`
 
-Update gt to the latest release. Every release is verified against its signed `checksums.txt.minisig` (minisign) with the public key embedded in the binary, and the downloaded binary is run before it replaces the installed one. `--check` only reports: it exits 10 when an update is available and 0 when gt is current. A binary installed by a package manager (Homebrew) is refused; upgrade it with the package manager. A development build (`version` is `dev`) is refused.
+Update gt to the latest release, or to `--to <version>`; `--yes` skips the confirmation, `--channel stable|beta|edge` follows a channel for one run, and `--allow-downgrade` permits a release below the highest version applied or running. Every release is verified against its signed `checksums.txt.minisig` (minisign) with the public key embedded in the binary, and the downloaded binary is run before it replaces the installed one. `--check` only reports: it exits 10 when an update is available and 0 when gt is current. A binary installed by a package manager (Homebrew) is refused; upgrade it with the package manager. A development build (`version` is `dev`) is refused.
 
 gt also checks in the background after a command, at most once per `auto_update.check_interval`, and prints a one-line notice on stderr when a newer release exists. The check runs only when stderr is a terminal, and never when `CI` or `GT_NO_UPDATE_CHECK` is set. It is unauthenticated: gt never sends `GH_TOKEN` to it. A check cut short by the command finishing is not recorded, so the next run checks again; a check that fails is recorded and not retried until the interval has passed. Turn it off with `auto_update.enabled: false`.
 
@@ -198,6 +204,9 @@ worktree_types:
 ssh:
   host_aliases:
     github.com: github-personal
+  user_aliases:            # selected by --user, over host_aliases
+    work-user:
+      github.com: github-work
 
 profiles:
   - name: personal
@@ -207,13 +216,11 @@ profiles:
 
 setup:
   templates:
-    - name: agentic-toolkit
+    - name: agent-config
       match:
         - "github.com:pedromvgomes/*"
         - "github.com/pedromvgomes/*"
-      run: |
-        git clone git@github.com:pedromvgomes/agentic-toolkit.git "${GT_WORKDIR}/.agentic"
-        ln -sfn "${GT_WORKDIR}/.agentic/CLAUDE.md" "${GT_WORKDIR}/CLAUDE.md"
+      run: agtk render
     - name: golang-extras
       match: ["*"]
       script: ${HOME}/.config/gt/setup-scripts/golang-extras.sh
@@ -239,7 +246,7 @@ profiles:
 
 - gt attaches no meaning to the names or the values. It exports what you list and nothing else, so a CLI it has never heard of needs no gt release — just another entry under `env`.
 - `match` uses the same glob syntax as setup templates, checked against the repo's `origin` URL. Selection is **first match wins** over the list, so order matters. A profile with no `match` never applies on its own; select it with `--profile <name>`.
-- **Nothing is opt-out by default.** With no configured profile matching, the `.envrc` is byte-identical to what gt wrote before profiles existed, so running `gt set-auth` across existing clones rewrites none of them. Use `match: ["*"]` for a catch-all, and `--no-profile` (or the reserved name `none`) to escape it for one repo.
+- **Nothing is opt-out by default.** With no configured profile matching, the `.envrc` is byte-identical to the profile-less output, so running `gt set-auth` across existing clones rewrites none of them. Use `match: ["*"]` for a catch-all, and `--no-profile` (or the reserved name `none`) to escape it for one repo.
 - Values get a leading `~/` or `$HOME` expanded and are then emitted literally into `export VAR="..."`, with `"`, `$`, `` ` `` and `\` escaped. gt does not check that a path exists — both agent CLIs create their profile directory on first use, so a fresh clone legitimately precedes it.
 - There is no prompt. `gt clone` and `gt set-auth` run from clone hooks and CI, where a question is a hang; the config already holds the answer.
 
@@ -251,6 +258,7 @@ Templates run after `gt clone` and on demand via `gt setup`. They are simple she
 
 In a gt-managed (bare) layout setup runs only inside worktrees: the default-branch worktree and the scratch worktree, one after the other behind a single confirmation. It never runs at the bare root. In a plain checkout it runs in the checkout.
 
+- Setup runs once per worktree, so `agtk render` in a template renders agent configuration into each worktree and never at the bare root ([ADR 0004](docs/adr/0004-agent-config-renders-in-worktrees-only.md)).
 - Each template needs `name` and exactly one of `run` (inline shell) or `script` (path to an executable file). `${VAR}` references in `script` paths are expanded.
 - `match` is a list of glob patterns checked as substrings against the clone URL. `*` matches any sequence; `?` matches a single character. `match: ["*"]` runs the template for every repo. An empty/missing `match` makes the template only runnable via `--setup <name>`.
 - Templates execute in the order they appear in the file. Every template whose `match` matches the URL runs.
@@ -260,6 +268,7 @@ In a gt-managed (bare) layout setup runs only inside worktrees: the default-bran
   - `GT_LAYOUT` — `bare` or `plain`.
   - `GT_SETUP_PHASE` — `worktree` for every bare-layout run (after `gt clone`, `gt wt add`, `gt scratch` and `gt setup`), `manual` for `gt setup` in a plain checkout.
   - `GT_DEFAULT_BRANCH`, `GT_REPO_OWNER`, `GT_REPO_NAME`, `GT_REPO_URL`.
+- Templates a repository commits in its own `.gt.yaml` ignore `match`: they apply to that repository, run after the global ones, and need confirmation (see the security model below).
 - Before running, gt prints the list of templates that will execute and prompts `y/n/d [y]` (`d` shows the full bodies). The prompt is skipped when `--yes` is passed or stdin is not a TTY.
 - On the first non-zero exit gt stops and tells you to resume with `gt setup --from <template>`.
 
@@ -290,9 +299,9 @@ dependabot:
 
 pipeline:
   ci:
-    stages: [preflight, build, test, end2end]
+    stages: [preflight, build, test]   # default adds end2end
   cd:
-    enabled: false
+    enabled: false                     # default true
 ```
 
 ### Only overrides are written
@@ -316,6 +325,25 @@ the resolved spec with every default applied.
 Shared policy — Dependabot cooldown, commit-message prefixes, the sync
 schedule — deliberately lives in gt's templates rather than this file, so
 changing it everywhere is one gt release.
+
+### The spec
+
+Every key is optional; the defaults below are what `gt repo config` resolves.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `gt_version` | — | The gt release that last ran `sync`; `check` warns when the running gt is newer. Written by gt, not by hand. |
+| `dependabot[]` | none | One entry per `ecosystem` (`github-actions`, `gomod`, `npm`, `pip`, `docker`, `terraform`, `cargo`) and `directory`. Optional `note` (emitted as a comment), `groups[]` (`name`, `patterns`, `note`, `applies_to: version-updates\|security-updates`) to move lockstep dependencies in one PR, and `allow[]` (`dependency_name`, `dependency_type`: `direct`, `indirect`, `all`, `production`, `development`) to include dependencies Dependabot skips by default. |
+| `dependabot_auto_merge` | `enabled: true`, `schedule: "0 1 * * *"`, `max_bump: minor`, `delete_branch: true`, `github_app: false` | Nightly auto-merge of eligible Dependabot PRs. `github_app` mints the merge token from a GitHub App (`APP_ID`, `APP_PRIVATE_KEY`) so PRs touching `.github/workflows/**` can merge. |
+| `lydite` | `enabled: true`, `coverage: true`, `exempt_dependency_bumps: true` | The lydite gate. `dir` scopes it to a subdirectory, `relay` overrides the comment relay identity, `exemptions[]` adds entries to `.lydite/exemptions.yml`. |
+| `pipeline.ci` | `enabled: true`, `stages: [preflight, build, test, end2end]` | Stages rendered into `ci-orchestration.yml`. `stage_permissions` widens one stage's token scopes; `independent_stages` names stages that need not wait for `build`. |
+| `pipeline.cd` | `enabled: true`, `stages: [preflight, publish, deploy, verify]`, `tags: ["v*.*.*"]` | Stages rendered into `cd-orchestration.yml`, run on a push of a matching tag. `stage_permissions` and `independent_stages` as for CI. |
+| `conventional_commits` | `enabled: true`, `scope: pr_title`, all eleven Conventional Commits 1.0.0 types | `scope` is `pr_title`, `commits` or `both`; `types` and `scopes` narrow what is accepted. |
+| `settings.merge` | `squash: true`, `merge_commit: false`, `rebase: false`, `delete_branch_on_merge: true`, `squash_title: pr_title`, `squash_message: blank` | Merge methods and the squash commit's subject and body. |
+| `settings.branch_protection` | `branch: main`, `bypass: admin`, `required_approvals: 0`, `dismiss_stale_reviews: true`, `require_thread_resolution: true`, `require_code_owner_review: false`, `require_last_push_approval: false` | The ruleset `settings apply` writes. `bypass` is `admin` or `none`. |
+| `files` | `[sync, dependabot-auto-merge]` | The optional files `sync` renders. Opt in to `codeowners` (`.github/CODEOWNERS`), `editorconfig` (`.editorconfig`) and `pr-template` (`.github/pull_request_template.md`). |
+
+`sync` renders `.github/dependabot.yml` (when `dependabot` is non-empty), `gt-sync.yml` and `dependabot-auto-merge.yml` (per `files`), `ci-orchestration.yml` (when `pipeline.ci` is enabled), `cd-orchestration.yml` (when `pipeline.cd` is enabled), `gt-lydite-clearance.yml` and `.lydite/exemptions.yml` (when lydite is enabled), the opt-in files, and a stub for each stage workflow. Delivery starts with a `verify-attestation` job that refuses a tag whose tree carries no passing attestation, then runs the CD stages, with a `cd-gate` aggregating them.
 
 ### The pipeline, and which files are yours
 
@@ -379,7 +407,7 @@ branch, never from the pull request it is deciding about.
 
 Rename a CI job and you edit `.gt-repo.yaml`, never the protection rule.
 
-gt's reusable lydite workflows read `relay` only from their own explicit input; setting `GT_LYDITE_RELAY` on a repo has no effect on PR comment or clearance-reply identity until those workflows also read the variable — see [ADR 0001](docs/adr/0001-lydite-relay-defaults-via-a-live-actions-variable.md) for the full mechanism.
+gt's reusable lydite workflows pass `relay` to lydite from their explicit input and fall back to the repository's `GT_LYDITE_RELAY` Actions variable when it is empty, so the variable `settings apply` sets decides the identity of PR comments and clearance replies unless `lydite.relay` is set — see [ADR 0001](docs/adr/0001-lydite-relay-defaults-via-a-live-actions-variable.md) for the full mechanism.
 
 ### Dependency bumps lydite does not refer
 
@@ -496,38 +524,41 @@ setup:
 ```
 
 See [docs/pipeline-design.md](docs/pipeline-design.md) for why it is shaped
-this way.
+this way. Setup runs in worktrees only, so the governance sync runs in the
+default-branch and scratch worktrees and never at the bare root
+([ADR 0004](docs/adr/0004-agent-config-renders-in-worktrees-only.md)).
 
 
 ## Coding-agent integration
 
-This repo ships an `agentic/` directory that lets coding agents (Claude Code, Codex, etc.) discover and follow the bare-repo + worktree workflow without you having to re-explain it every session.
+This repo ships an `.agentic-toolkit/` directory that lets coding agents (Claude Code, Codex) discover and follow the bare-repo + worktree workflow without you having to re-explain it every session.
 
 ```
-agentic/
-  skills/use-gt/
-    SKILL.md                    # how to drive gt from an agent
-    scripts/ensure-gt.sh        # idempotent installer the skill calls
-  rules/
-    worktree-per-session.md     # short "rules of the road" for agents
-  instructions/
-    gt-repo.md                  # what gt is, and a map of where the detail is
-  references/                   # the detail, one file per concern, read on demand
+.agentic-toolkit/
+  manifest.yaml                 # stacks and platforms (claude, codex); committed
+  lock.yaml                     # pinned stack revisions; gitignored, locked afresh in each checkout
+  definitions/
+    instructions/gt-repo.md     # what gt is, and a map of where the detail is
+    references/                 # the detail, one file per concern, read on demand
+    rules/                      # prescriptive rules, one file per rule
+    skills/cut-a-release/       # how to cut a gt release
+  catalog/skills/use-gt/        # skill for driving gt from an agent, with ensure-gt.sh
+  memory/                       # durable findings about the code, managed by `agtk memory`
 ```
 
-Everything under `agentic/` is the **source**; the files an agent actually reads — `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.codex/`, `.mcp.json` — are rendered from it by [agentic-toolkit](https://github.com/pedromvgomes/agentic-toolkit) (`agtk sync`) and are gitignored. `.agentic-toolkit.yaml` opts this repo into both the `claude` and `codex` targets, which is why `AGENTS.md` is generated here rather than written by hand. The lockfile `.agentic-toolkit.lock.yaml` is gitignored too, so every fresh checkout locks the toolkit's sources at their current heads with no manual bump. A repository that wants them pinned sets `agent_lock: tracked` in `.gt-repo.yaml`. Edit `agentic/`, never the rendered output.
+Everything under `.agentic-toolkit/` is the **source**; the files an agent actually reads — `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.codex/`, `.mcp.json` — are rendered from it by [agentic-toolkit](https://github.com/pedromvgomes/agentic-toolkit) (`agtk render`, or `agtk sync` to refresh the stacks) and are gitignored. The manifest opts this repo into both the `claude` and `codex` platforms, which is why `AGENTS.md` is generated here rather than written by hand. Edit the definitions, never the rendered output.
 
-- **`agentic/skills/use-gt/`** is a skill (with the standard `name` + `description` frontmatter). Point your agent at it once and it will reach for `gt clone` / `gt wt add` / `gt wt rm` instead of raw `git`, install `gt` on demand via the helper script, and ask the right pre-clone questions (which `gh` user to authenticate as, SSH vs HTTPS, etc.).
+- **`definitions/rules/`** holds the rules an agent follows strictly. `worktree-per-session.md` captures the non-negotiables: always use the bare-repo layout and give every session its own `gt wt add` worktree. The others guard invariants the code cannot enforce: the lydite referral context string, the relay fallback shared by the two reusable lydite workflows, listing rather than fetching a named GitHub resource, and never skipping the sole publisher of a required status.
+- **`definitions/instructions/gt-repo.md`** is the entry point for an agent working on gt *itself* rather than with it. It stays short on purpose: it maps each area of the codebase to the reference in `definitions/references/` that governs it, so an agent reads the one that covers what it is about to change instead of all of them.
+- **`catalog/skills/use-gt/`** is a skill (with the standard `name` + `description` frontmatter) that sends an agent to `gt clone` / `gt wt add` / `gt wt rm` instead of raw `git`, installs `gt` on demand through `scripts/ensure-gt.sh`, and asks the right pre-clone questions (which `gh` user to authenticate as, SSH vs HTTPS, etc.). This repository's manifest does not render it.
 - **[Environment profiles](#environment-profiles)** close the other half of the loop: they pin which credential store the agent CLIs themselves read (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), so a run launched from the checkout bills the account you chose rather than the one the launching shell happened to export.
-- **`agentic/rules/worktree-per-session.md`** captures the non-negotiables: always use the bare-repo layout, sessions start at the gt-managed root, and every session must `gt wt add` its own worktree before doing any work.
-- **`agentic/instructions/gt-repo.md`** is the entry point for an agent working on gt *itself* rather than with it. It stays short on purpose: it maps each area of the codebase to the reference in `agentic/references/` that governs it, so an agent reads the one that covers what it is about to change instead of all of them. Durable findings about the code live in `.memory/`, managed by `agtk memory`.
 
 Why bother:
 
 - **Consistency across repos.** Same auth wiring, same typed worktrees, same branch naming, regardless of which repo the agent is dropped into.
 - **Parallel-safe sessions.** One worktree per session means multiple agent runs can work side-by-side without stepping on each other or on your default-branch checkout.
 - **No bypassed validation.** Raw `git worktree add` skips the configured worktree-types check; routing through `gt` keeps everything inside the layout you've set up.
-- **Self-bootstrapping.** The skill's `ensure-gt.sh` installs `gt` from the official release script if it's missing, so a fresh agent environment becomes productive on the first command.
+- **Self-bootstrapping.** The `use-gt` skill's `ensure-gt.sh` installs `gt` from the official release script if it's missing, so a fresh agent environment becomes productive on the first command.
 
 ## Shell completions
 
