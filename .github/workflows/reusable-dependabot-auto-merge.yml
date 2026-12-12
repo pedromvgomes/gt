@@ -173,8 +173,10 @@ jobs:
             echo "  3. run 'gt repo settings apply' to create the environment, its default-branch policy"
             echo "     and the APP_CLIENT_ID variable;"
             echo "  4. store the key with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
-            echo "  5. delete any repository- or organisation-level APP_PRIVATE_KEY, since a key held there"
-            echo "     is readable from any branch."
+            echo "  5. delete the repository-level APP_PRIVATE_KEY, since a key held there is readable from"
+            echo "     any branch; for an organisation-level one, remove this repository from its selected"
+            echo "     repositories (switch its visibility to selected repositories first if it is visible"
+            echo "     to all), and delete that secret only once no repository still reads it."
           else
             echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
             echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}')."

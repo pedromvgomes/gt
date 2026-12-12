@@ -132,7 +132,9 @@ so a job on any other ref is refused before a step runs.
   carries gt's default-branch policy: a named environment with no secret, or no
   policy (a mistyped name GitHub creates on first reference), falls back to a
   forwarded repository-level key and mints on any ref. The key must not also
-  exist as a repository or organisation secret.
+  exist as a repository or organisation secret. An organisation secret shared
+  with other repositories is narrowed to exclude this repository, not deleted,
+  until none of them still reads it.
 - `gt repo settings apply` creates the environment (`environment.go`), restricts
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes
