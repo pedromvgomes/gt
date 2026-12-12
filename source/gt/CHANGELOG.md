@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.1.4 - 2026-12-12
+
+### Fixes
+
+- **dependabot:** keep app credentials in a branch-restricted environment (#120) (615505a)
+
 ## v3.1.3 - 2026-12-11
 
 ### Other changes
