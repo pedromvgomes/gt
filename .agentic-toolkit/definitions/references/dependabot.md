@@ -137,9 +137,14 @@ so a job on any other ref is refused before a step runs.
   every installation, so a copy readable from a branch anywhere reaches this
   repository too. Removing this repository from a shared organisation secret's
   selected repositories is only a transitional step and does not meet the
-  guarantee. The guarantee holds once the environment holds a newly generated
-  private key and the shared key is revoked (after the other repositories have
-  migrated), or once this repository uses an App of its own.
+  guarantee. The guarantee holds only while every live private key of the App
+  is held solely in an environment restricted to its repository's default
+  branch, in every repository the App is installed on, or while this repository
+  uses an App installed nowhere else. A repository on a plan without
+  deployment-branch policies has no such environment (see below), so an App
+  installed there never meets it. From a shared key, in order: generate a new
+  private key, store it in this environment, and revoke the shared key once no
+  other repository reads it.
 - `gt repo settings apply` creates the environment (`environment.go`), restricts
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes
