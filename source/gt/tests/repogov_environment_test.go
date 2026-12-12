@@ -306,6 +306,7 @@ func TestEnvironmentPolicyWithoutATypeCountsAsABranch(t *testing.T) {
 // reset by it.
 func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 	gh := environmentGH(t)
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[
@@ -330,6 +331,7 @@ func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 
 func TestEnvironmentApplyMatchesTheListedNameCaseInsensitively(t *testing.T) {
 	gh := environmentGH(t)
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"Dependabot-Merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[{"type":"wait_timer","wait_timer":5}]}]}`
@@ -469,6 +471,7 @@ func TestEnvironmentOnALaterPageIsFound(t *testing.T) {
 	})
 	t.Run("unrestricted", func(t *testing.T) {
 		gh := environmentGH(t)
+		gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
 		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
 		  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
@@ -598,6 +601,7 @@ func unrestrictedGH(t *testing.T) *customPoliciesGH {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":null}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	listing := envSelf + "/deployment-branch-policies?per_page"
 	gh.errors[listing] = errors.New("gh: HTTP 404")
 	return &customPoliciesGH{fakeGH: gh, listing: listing}
@@ -707,6 +711,7 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
@@ -728,6 +733,25 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 		if raw, ok := body["prevent_self_review"]; ok {
 			t.Errorf("PUT body carries prevent_self_review = %s, want the key omitted", raw)
 		}
+	}
+}
+
+// An unrestricted environment that already holds the private key is refused
+// before any write: the PUT would put a retained policy back in force over the
+// key, and a failure in the deletes that follow would leave it there.
+func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "APP_PRIVATE_KEY") {
+		t.Fatalf("SettingsApply() error = %v, want one naming APP_PRIVATE_KEY", err)
+	}
+	if w := writes(gh, envSelf); len(w) != 0 {
+		t.Errorf("environment writes = %v, want none", w)
+	}
+	if w := writes(gh, "/repos/"); len(w) != 0 {
+		t.Errorf("writes before the refusal = %v, want none", w)
 	}
 }
 

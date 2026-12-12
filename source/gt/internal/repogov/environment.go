@@ -335,6 +335,14 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	branch := spec.Settings.BranchProtection.Branch
 
 	if !env.exists || !env.restricted {
+		// Turning custom policies on puts back in force any policy kept from an
+		// earlier custom configuration until the calls below delete it, and a
+		// failure in between would leave it admitting its ref to the key.
+		if env.exists && env.hasSecret(AutoMergePrivateKeyName) {
+			return fmt.Errorf("environment %s is not restricted to custom branch policies and already holds %s: "+
+				"delete the %s secret from it, re-run settings apply, then set the key again",
+				repospec.AutoMergeEnvironment, AutoMergePrivateKeyName, AutoMergePrivateKeyName)
+		}
 		payload := map[string]any{
 			"wait_timer": env.waitTimer,
 			"deployment_branch_policy": map[string]any{

@@ -153,6 +153,10 @@ so a job on any other ref is refused before a step runs.
   through the PUT, which would otherwise reset them.
   `prevent_self_review` is sent only alongside reviewers: GitHub answers 422 to
   it, even `false`, on an environment with none.
+  An existing environment that is not yet restricted and already holds
+  `APP_PRIVATE_KEY` is refused: switching it to custom policies reinstates any
+  retained policy before apply can remove it. Delete the secret, re-run apply,
+  then set the key again.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports
