@@ -18,7 +18,7 @@ func TestSettingsSkipsTheAutoMergeEnvironmentWithoutRulesets(t *testing.T) {
 		responses: map[string]string{
 			"repos/pedromvgomes/demo":                   compliantRepoJSON,
 			"repos/pedromvgomes/demo/actions/variables": lyditeRelayVarJSON(repogov.LyditeRelayValue),
-			envBase + "?per_page=100":                   `{"total_count":0,"environments":[]}`,
+			envBase + "?per_page=100&page=1":            `{"total_count":0,"environments":[]}`,
 		},
 		errors: map[string]error{
 			"rulesets":   errPlanLimit{},

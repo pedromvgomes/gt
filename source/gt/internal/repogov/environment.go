@@ -73,120 +73,156 @@ func environmentPath(owner, name string, rest ...string) string {
 	return p + "/" + repospec.AutoMergeEnvironment + "/" + strings.Join(rest, "/")
 }
 
+// listPageSize is the most entries GitHub returns on one page of a listing.
+const listPageSize = 100
+
+// listPages requests path one page at a time and hands the entries under key on
+// each page to visit. It stops when a page comes back short, when total_count
+// entries have been seen, or when visit returns true. A failed call on any page
+// is returned as an error: an entry past the first page reads as absent only if
+// the listing is cut short, and an absent environment is one apply recreates
+// with its reviewers and wait timer reset.
+func listPages[T any](ctx context.Context, gh GH, path, key string, visit func([]T) bool) error {
+	seen := 0
+	for page := 1; ; page++ {
+		raw, err := gh.Run(ctx, "api", fmt.Sprintf("%s?per_page=%d&page=%d", path, listPageSize, page))
+		if err != nil {
+			return err
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return fmt.Errorf("parse page %d: %w", page, err)
+		}
+		var entries []T
+		if listed, ok := body[key]; ok {
+			if err := json.Unmarshal(listed, &entries); err != nil {
+				return fmt.Errorf("parse page %d: %w", page, err)
+			}
+		}
+		seen += len(entries)
+		if visit(entries) || len(entries) < listPageSize {
+			return nil
+		}
+		if total, ok := body["total_count"]; ok {
+			var n int
+			if err := json.Unmarshal(total, &n); err != nil {
+				return fmt.Errorf("parse page %d: %w", page, err)
+			}
+			if seen >= n {
+				return nil
+			}
+		}
+	}
+}
+
+type listedEnvironment struct {
+	Name                   string `json:"name"`
+	DeploymentBranchPolicy *struct {
+		Protected bool `json:"protected_branches"`
+		Custom    bool `json:"custom_branch_policies"`
+	} `json:"deployment_branch_policy"`
+	ProtectionRules []struct {
+		Type              string `json:"type"`
+		WaitTimer         int    `json:"wait_timer"`
+		PreventSelfReview bool   `json:"prevent_self_review"`
+		Reviewers         []struct {
+			Type     string `json:"type"`
+			Reviewer struct {
+				ID int `json:"id"`
+			} `json:"reviewer"`
+		} `json:"reviewers"`
+	} `json:"protection_rules"`
+}
+
+type listedPolicy struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+type listedVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type listedSecret struct {
+	Name string `json:"name"`
+}
+
 // readAutoMergeEnvironment lists and filters rather than fetching the
 // environment by name: a missing environment and a failed call must not look
 // the same, and GH collapses every non-zero gh exit into one error string.
 func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (liveEnvironment, error) {
 	var env liveEnvironment
-	raw, err := gh.Run(ctx, "api", environmentPath(owner, name)+"?per_page=100")
+	var found *listedEnvironment
+	err := listPages(ctx, gh, environmentPath(owner, name), "environments", func(page []listedEnvironment) bool {
+		for i := range page {
+			if page[i].Name == repospec.AutoMergeEnvironment {
+				found = &page[i]
+				return true
+			}
+		}
+		return false
+	})
 	if err != nil {
 		return env, fmt.Errorf("list environments: %w", err)
 	}
-	var listed struct {
-		Environments []struct {
-			Name                   string `json:"name"`
-			DeploymentBranchPolicy *struct {
-				Protected bool `json:"protected_branches"`
-				Custom    bool `json:"custom_branch_policies"`
-			} `json:"deployment_branch_policy"`
-			ProtectionRules []struct {
-				Type              string `json:"type"`
-				WaitTimer         int    `json:"wait_timer"`
-				PreventSelfReview bool   `json:"prevent_self_review"`
-				Reviewers         []struct {
-					Type     string `json:"type"`
-					Reviewer struct {
-						ID int `json:"id"`
-					} `json:"reviewer"`
-				} `json:"reviewers"`
-			} `json:"protection_rules"`
-		} `json:"environments"`
+	if found == nil {
+		return env, nil
 	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		return env, fmt.Errorf("parse environments: %w", err)
-	}
-	found := false
-	for _, e := range listed.Environments {
-		if e.Name != repospec.AutoMergeEnvironment {
-			continue
-		}
-		found = true
-		env.exists = true
-		env.restricted = e.DeploymentBranchPolicy != nil &&
-			e.DeploymentBranchPolicy.Custom && !e.DeploymentBranchPolicy.Protected
-		for _, r := range e.ProtectionRules {
-			switch r.Type {
-			case "wait_timer":
-				env.waitTimer = r.WaitTimer
-			case "required_reviewers":
-				env.preventSelf = r.PreventSelfReview
-				for _, rv := range r.Reviewers {
-					env.reviewers = append(env.reviewers, map[string]any{"type": rv.Type, "id": rv.Reviewer.ID})
-				}
+	env.exists = true
+	env.restricted = found.DeploymentBranchPolicy != nil &&
+		found.DeploymentBranchPolicy.Custom && !found.DeploymentBranchPolicy.Protected
+	for _, r := range found.ProtectionRules {
+		switch r.Type {
+		case "wait_timer":
+			env.waitTimer = r.WaitTimer
+		case "required_reviewers":
+			env.preventSelf = r.PreventSelfReview
+			for _, rv := range r.Reviewers {
+				env.reviewers = append(env.reviewers, map[string]any{"type": rv.Type, "id": rv.Reviewer.ID})
 			}
 		}
 	}
-	if !found {
-		return env, nil
-	}
 
-	raw, err = gh.Run(ctx, "api", environmentPath(owner, name, "deployment-branch-policies")+"?per_page=100")
+	err = listPages(ctx, gh, environmentPath(owner, name, "deployment-branch-policies"), "branch_policies",
+		func(page []listedPolicy) bool {
+			for _, p := range page {
+				// A policy listed without a type is a branch policy, the API's default.
+				typ := p.Type
+				if typ == "" {
+					typ = "branch"
+				}
+				env.policies = append(env.policies, deploymentPolicy{id: p.ID, name: p.Name, typ: typ})
+			}
+			return false
+		})
 	if err != nil {
 		return env, fmt.Errorf("list deployment branch policies: %w", err)
 	}
-	var policies struct {
-		BranchPolicies []struct {
-			ID   int    `json:"id"`
-			Name string `json:"name"`
-			Type string `json:"type"`
-		} `json:"branch_policies"`
-	}
-	if err := json.Unmarshal(raw, &policies); err != nil {
-		return env, fmt.Errorf("parse deployment branch policies: %w", err)
-	}
-	for _, p := range policies.BranchPolicies {
-		// A policy listed without a type is a branch policy, the API's default.
-		typ := p.Type
-		if typ == "" {
-			typ = "branch"
-		}
-		env.policies = append(env.policies, deploymentPolicy{id: p.ID, name: p.Name, typ: typ})
-	}
 
-	raw, err = gh.Run(ctx, "api", environmentPath(owner, name, "variables")+"?per_page=100")
+	err = listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
+		for _, v := range page {
+			if v.Name == AutoMergeClientIDVar {
+				env.clientID, env.clientIDExists = v.Value, true
+				return true
+			}
+		}
+		return false
+	})
 	if err != nil {
 		return env, fmt.Errorf("list environment variables: %w", err)
 	}
-	var vars struct {
-		Variables []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
-		} `json:"variables"`
-	}
-	if err := json.Unmarshal(raw, &vars); err != nil {
-		return env, fmt.Errorf("parse environment variables: %w", err)
-	}
-	for _, v := range vars.Variables {
-		if v.Name == AutoMergeClientIDVar {
-			env.clientID, env.clientIDExists = v.Value, true
-		}
-	}
 
 	// Names only: the API never returns a secret's value.
-	raw, err = gh.Run(ctx, "api", environmentPath(owner, name, "secrets")+"?per_page=100")
+	err = listPages(ctx, gh, environmentPath(owner, name, "secrets"), "secrets", func(page []listedSecret) bool {
+		for _, s := range page {
+			env.secrets = append(env.secrets, s.Name)
+		}
+		return false
+	})
 	if err != nil {
 		return env, fmt.Errorf("list environment secrets: %w", err)
-	}
-	var secrets struct {
-		Secrets []struct {
-			Name string `json:"name"`
-		} `json:"secrets"`
-	}
-	if err := json.Unmarshal(raw, &secrets); err != nil {
-		return env, fmt.Errorf("parse environment secrets: %w", err)
-	}
-	for _, s := range secrets.Secrets {
-		env.secrets = append(env.secrets, s.Name)
 	}
 	return env, nil
 }

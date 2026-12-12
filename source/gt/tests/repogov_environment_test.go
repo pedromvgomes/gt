@@ -3,6 +3,8 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -28,7 +30,7 @@ func appSpec() repospec.Spec {
 func environmentGH(t *testing.T) *fakeGH {
 	t.Helper()
 	gh := alignedGH(t)
-	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
 	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"main","type":"branch"}]}`
 	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}]}`
@@ -86,7 +88,7 @@ func TestEnvironmentDiffCleanWhenAligned(t *testing.T) {
 
 func TestEnvironmentDiffReportsAnAbsentEnvironment(t *testing.T) {
 	gh := alignedGH(t)
-	gh.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
 		t.Fatalf("SettingsDiff() error = %v", err)
@@ -128,7 +130,7 @@ func TestEnvironmentReportsAMissingPrivateKeyAndNeverWritesIt(t *testing.T) {
 // write, so only a custom policy counts as restricted.
 func TestEnvironmentDiffRejectsProtectedBranchesOnly(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
@@ -141,7 +143,7 @@ func TestEnvironmentDiffRejectsProtectedBranchesOnly(t *testing.T) {
 
 func TestEnvironmentApplyCreatesEverythingExceptTheKey(t *testing.T) {
 	gh := alignedGH(t)
-	gh.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
@@ -301,7 +303,7 @@ func TestEnvironmentPolicyWithoutATypeCountsAsABranch(t *testing.T) {
 // reset by it.
 func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[
 	    {"type":"wait_timer","wait_timer":5},
@@ -355,7 +357,7 @@ func TestEnvironmentDiffNamesTheMissingClientIDSetting(t *testing.T) {
 	spec := appSpec()
 	spec.DependabotAutoMerge.GitHubAppClientID = ""
 	absent := alignedGH(t)
-	absent.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	absent.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	unset := environmentGH(t)
 	unset.responses[envSelf+"/variables"] = `{"variables":[]}`
 	for name, gh := range map[string]*fakeGH{
@@ -385,7 +387,7 @@ func TestEnvironmentApplyNeverWritesAnEmptyClientID(t *testing.T) {
 	spec := appSpec()
 	spec.DependabotAutoMerge.GitHubAppClientID = ""
 	absent := alignedGH(t)
-	absent.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	absent.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	for name, gh := range map[string]*fakeGH{
 		"absent environment": absent,
 		"existing variable":  environmentGH(t),
@@ -404,5 +406,145 @@ func TestEnvironmentApplyNeverWritesAnEmptyClientID(t *testing.T) {
 	}
 	if w := writes(absent, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 1 {
 		t.Errorf("branch policy POSTs = %v, want one", w)
+	}
+}
+
+// fullPage is a listing page holding 100 entries under key, the most GitHub
+// returns on one page, so the reader has to ask for the next one.
+func fullPage(key string, total int, entry func(i int) string) string {
+	entries := make([]string, 100)
+	for i := range entries {
+		entries[i] = entry(i)
+	}
+	return fmt.Sprintf(`{"total_count":%d,%q:[%s]}`, total, key, strings.Join(entries, ","))
+}
+
+func otherEnvironments(i int) string {
+	return fmt.Sprintf(`{"name":"env-%d"}`, i)
+}
+
+// The auto-merge environment listed after the first page is found, so apply
+// neither recreates it nor resets the protection a human set on it.
+func TestEnvironmentOnALaterPageIsFound(t *testing.T) {
+	t.Run("aligned", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
+		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+		  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
+			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if len(changes) != 0 {
+			t.Errorf("SettingsDiff() = %v, want none", changes)
+		}
+		if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsApply() error = %v", err)
+		}
+		if w := writes(gh, envSelf); len(w) != 0 {
+			t.Errorf("environment writes = %v, want none", w)
+		}
+	})
+	t.Run("unrestricted", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
+		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+		  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
+		  "protection_rules":[
+		    {"type":"wait_timer","wait_timer":5},
+		    {"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"User","reviewer":{"id":42}}]}]}]}`
+		if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsApply() error = %v", err)
+		}
+		put := writes(gh, "--method PUT "+envSelf)
+		if len(put) != 1 {
+			t.Fatalf("environment PUTs = %v, want one", put)
+		}
+		for i, c := range gh.calls {
+			if c != put[0] {
+				continue
+			}
+			got := string(gh.inputs[i])
+			for _, want := range []string{`"wait_timer":5`, `"prevent_self_review":true`, `"id":42`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("PUT body = %s, want it to carry %s", got, want)
+				}
+			}
+		}
+		if w := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 0 {
+			t.Errorf("branch policy POSTs = %v, want none", w)
+		}
+	})
+}
+
+// A policy admitting another branch is removed wherever the listing puts it.
+func TestEnvironmentApplyRemovesAPolicyListedOnALaterPage(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=1"] = fullPage("branch_policies", 101, func(i int) string {
+		if i == 0 {
+			return `{"id":7,"name":"main","type":"branch"}`
+		}
+		return fmt.Sprintf(`{"id":%d,"name":"v%d","type":"tag"}`, 100+i, i)
+	})
+	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=2"] =
+		`{"total_count":101,"branch_policies":[{"id":9001,"name":"feature/*","type":"branch"}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9001"); len(w) != 1 {
+		t.Errorf("deletes of the policy on page 2 = %v, want one", w)
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/7"); len(w) != 0 {
+		t.Errorf("the main policy was deleted: %v", w)
+	}
+}
+
+// A variable or secret listed after the first page reads as set.
+func TestEnvironmentReadsAVariableAndSecretOnALaterPage(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+		return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+	})
+	gh.responses[envSelf+"/variables?per_page=100&page=2"] =
+		`{"total_count":101,"variables":[{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}]}`
+	gh.responses[envSelf+"/secrets?per_page=100&page=1"] = fullPage("secrets", 101, func(i int) string {
+		return fmt.Sprintf(`{"name":"SECRET_%d"}`, i)
+	})
+	gh.responses[envSelf+"/secrets?per_page=100&page=2"] = `{"total_count":101,"secrets":[{"name":"APP_PRIVATE_KEY"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+}
+
+// A failed call on a later page is an error, never the end of the listing: read
+// as absent, it would recreate the environment and reset its protection.
+func TestEnvironmentFailureOnALaterPageIsAnError(t *testing.T) {
+	for name, page := range map[string]string{
+		"environments": envBase + "?per_page=100&page=2",
+		"policies":     envSelf + "/deployment-branch-policies?per_page=100&page=2",
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
+			gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
+			gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=1"] = fullPage("branch_policies", 101, func(i int) string {
+				return fmt.Sprintf(`{"id":%d,"name":"main","type":"branch"}`, 7+i)
+			})
+			gh.errors[page] = errors.New("gh: HTTP 502")
+			if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err == nil {
+				t.Error("SettingsDiff() error = nil, want the failed page reported")
+			}
+			if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err == nil {
+				t.Error("SettingsApply() error = nil, want the failed page reported")
+			}
+			if w := writes(gh, envSelf); len(w) != 0 {
+				t.Errorf("environment writes after a failed listing = %v, want none", w)
+			}
+		})
 	}
 }
