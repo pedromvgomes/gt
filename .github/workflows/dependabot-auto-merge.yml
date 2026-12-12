@@ -26,3 +26,10 @@ permissions:
 jobs:
   auto-merge:
     uses: ./.github/workflows/reusable-dependabot-auto-merge.yml
+    # The App credentials are secrets of the `dependabot-merge` environment, whose
+    # deployment branches are limited to the default branch. A caller job cannot
+    # join an environment, so the reusable workflow's job does, and this passes
+    # its name. No secret crosses this boundary: the called job reads them
+    # from the environment itself.
+    with:
+      environment: dependabot-merge

@@ -681,8 +681,9 @@ func TestEnvironmentRestrictedWithoutPoliciesReportsNone(t *testing.T) {
 	}
 }
 
-// An environment with no required reviewers is written without a reviewers key:
-// a null there would be read as a request to clear them.
+// An environment with no required reviewers is written without a reviewers key
+// (a null there would be read as a request to clear them) and without
+// prevent_self_review, which GitHub rejects with a 422 unless a reviewer exists.
 func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
@@ -704,6 +705,9 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 		}
 		if raw, ok := body["reviewers"]; ok {
 			t.Errorf("PUT body carries reviewers = %s, want the key omitted", raw)
+		}
+		if raw, ok := body["prevent_self_review"]; ok {
+			t.Errorf("PUT body carries prevent_self_review = %s, want the key omitted", raw)
 		}
 	}
 }

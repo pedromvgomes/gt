@@ -15,12 +15,15 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 3.1.2
+gt_version: 3.1.4
 dependabot:
   - ecosystem: github-actions
     directory: /
   - ecosystem: gomod
     directory: /source/gt
+dependabot_auto_merge:
+  github_app: true
+  github_app_client_id: Iv23liDpSHJ19WScANhT
 pipeline:
   ci:
     stages:
