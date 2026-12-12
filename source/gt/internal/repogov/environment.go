@@ -209,10 +209,14 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 	var changes []SettingChange
 
 	clientID := spec.DependabotAutoMerge.GitHubAppClientID
+	wantClientID := clientID
+	if clientID == "" {
+		wantClientID = clientIDHint()
+	}
 	if !env.exists {
 		return []SettingChange{
 			{Field: label, Want: "created, deployments limited to " + branch, Got: "(absent)"},
-			{Field: label + " variable " + AutoMergeClientIDVar, Want: clientID, Got: "(unset)"},
+			{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
 			{Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)"},
 		}
 	}
@@ -237,13 +241,15 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 			Field: label + " branch policies", Want: branch, Got: got,
 		})
 	}
-	if !env.clientIDExists || env.clientID != clientID {
+	// An empty client id in the spec is always reported: it is a setting the
+	// spec is missing, whatever the environment happens to hold.
+	if clientID == "" || !env.clientIDExists || env.clientID != clientID {
 		got := env.clientID
 		if !env.clientIDExists {
 			got = "(unset)"
 		}
 		changes = append(changes, SettingChange{
-			Field: label + " variable " + AutoMergeClientIDVar, Want: clientID, Got: got,
+			Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: got,
 		})
 	}
 	if !env.hasSecret(AutoMergePrivateKeyName) {
@@ -252,6 +258,10 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 		})
 	}
 	return changes
+}
+
+func clientIDHint() string {
+	return "set dependabot_auto_merge.github_app_client_id in " + repospec.FileName
 }
 
 func privateKeyHint() string {
@@ -308,8 +318,13 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		}
 	}
 
+	// With no client id in the spec the variable is left as it is. An empty
+	// value would read as unset to the auto-merge job anyway, and failing here
+	// would withhold the environment and branch policy that make the private
+	// key safe to store; settings diff keeps reporting the missing id.
 	clientID := spec.DependabotAutoMerge.GitHubAppClientID
 	switch {
+	case clientID == "":
 	case !env.clientIDExists:
 		err = sendJSON(ctx, gh, "POST", environmentPath(owner, name, "variables"),
 			map[string]string{"name": AutoMergeClientIDVar, "value": clientID})

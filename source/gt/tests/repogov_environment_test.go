@@ -334,10 +334,75 @@ func TestEnvironmentApplyUpdatesADriftedClientID(t *testing.T) {
 	}
 }
 
-func TestGitHubAppRequiresAClientID(t *testing.T) {
+// Every gt command loads the spec, the auto-merge job's `gt repo config`
+// included, so a github_app spec without a client id has to load.
+func TestGitHubAppWithoutAClientIDLoads(t *testing.T) {
 	spec := repospec.Default()
 	spec.DependabotAutoMerge.GitHubApp = true
-	if err := repospec.Validate(spec); err == nil || !strings.Contains(err.Error(), "github_app_client_id") {
-		t.Errorf("Validate() = %v, want a github_app_client_id error", err)
+	if err := repospec.Validate(spec); err != nil {
+		t.Errorf("Validate() error = %v, want none", err)
+	}
+	parsed, err := repospec.Parse([]byte("dependabot_auto_merge:\n  enabled: true\n  github_app: true\n"), repospec.FileName)
+	if err != nil {
+		t.Fatalf("Parse() error = %v, want none", err)
+	}
+	if !parsed.DependabotAutoMerge.GitHubApp || parsed.DependabotAutoMerge.GitHubAppClientID != "" {
+		t.Errorf("DependabotAutoMerge = %+v, want github_app on and no client id", parsed.DependabotAutoMerge)
+	}
+}
+
+func TestEnvironmentDiffNamesTheMissingClientIDSetting(t *testing.T) {
+	spec := appSpec()
+	spec.DependabotAutoMerge.GitHubAppClientID = ""
+	absent := alignedGH(t)
+	absent.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	unset := environmentGH(t)
+	unset.responses[envSelf+"/variables"] = `{"variables":[]}`
+	for name, gh := range map[string]*fakeGH{
+		"absent environment":   absent,
+		"existing environment": unset,
+		"existing variable":    environmentGH(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			changes, err := repogov.SettingsDiff(context.Background(), gh, spec, "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "variable APP_CLIENT_ID")
+			if !ok {
+				t.Fatalf("changes = %v, want APP_CLIENT_ID reported", changes)
+			}
+			if !strings.Contains(c.Want, "dependabot_auto_merge.github_app_client_id") {
+				t.Errorf("Want = %q, want it to name github_app_client_id", c.Want)
+			}
+		})
+	}
+}
+
+// Without a client id, apply still restricts the environment but writes no
+// variable value, empty or otherwise.
+func TestEnvironmentApplyNeverWritesAnEmptyClientID(t *testing.T) {
+	spec := appSpec()
+	spec.DependabotAutoMerge.GitHubAppClientID = ""
+	absent := alignedGH(t)
+	absent.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	for name, gh := range map[string]*fakeGH{
+		"absent environment": absent,
+		"existing variable":  environmentGH(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err != nil {
+				t.Fatalf("SettingsApply() error = %v", err)
+			}
+			if w := writes(gh, envSelf+"/variables"); len(w) != 0 {
+				t.Errorf("variable writes = %v, want none", w)
+			}
+		})
+	}
+	if w := writes(absent, "--method PUT "+envSelf); len(w) != 1 {
+		t.Errorf("environment PUTs = %v, want one", w)
+	}
+	if w := writes(absent, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 1 {
+		t.Errorf("branch policy POSTs = %v, want one", w)
 	}
 }

@@ -137,6 +137,13 @@ type DependabotAutoMerge struct {
 	GitHubApp bool `yaml:"github_app" json:"github_app"`
 	// GitHubAppClientID is the App's client id. It is public, so it lives in the
 	// spec and gt writes it to the environment as the APP_CLIENT_ID variable.
+	//
+	// Validation does not require it alongside GitHubApp: every gt command,
+	// the auto-merge job's own `gt repo config` included, loads the spec, so a
+	// load-time error would stop all of them over one missing setting. `gt repo
+	// settings diff` reports it missing instead, `settings apply` leaves the
+	// variable unwritten until it is set, and the auto-merge job fails on the
+	// unset variable with its own message.
 	GitHubAppClientID string `yaml:"github_app_client_id,omitempty" json:"github_app_client_id,omitempty"`
 }
 
@@ -697,9 +704,6 @@ func validateAutoMerge(a DependabotAutoMerge) error {
 	}
 	if err := validateCron(a.Schedule); err != nil {
 		return fmt.Errorf("dependabot_auto_merge.schedule: %w", err)
-	}
-	if a.GitHubApp && strings.TrimSpace(a.GitHubAppClientID) == "" {
-		return fmt.Errorf("dependabot_auto_merge.github_app_client_id is required when github_app is true")
 	}
 	return nil
 }

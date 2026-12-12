@@ -25,7 +25,7 @@ dependabot_auto_merge:
   max_bump: minor        # patch | minor | major — above this, a human reviews
   delete_branch: true
   github_app: false
-  github_app_client_id: ""   # required when github_app is true
+  github_app_client_id: ""   # needed with github_app for settings apply to write APP_CLIENT_ID
 ```
 
 Three details in that workflow are load-bearing and easy to undo:
@@ -128,6 +128,12 @@ so a job on any other ref is refused before a step runs.
   any other branch policy, and writes the `APP_CLIENT_ID` variable from
   `github_app_client_id`. A reviewer or wait timer a human added is carried
   through the PUT, which would otherwise reset them.
+- A missing `github_app_client_id` is **not a load-time error**. Every gt
+  command loads the spec — the auto-merge job's own `gt repo config` included —
+  so validation refusing it would break all of them. `settings diff` reports
+  `APP_CLIENT_ID` with the setting to add, `settings apply` still converges the
+  environment and branch policy but writes no variable (never an empty one),
+  and the job fails with its "credentials missing" message until the id is set.
 - The private key is **never written by gt**. GitHub cannot hold an empty
   secret, and a placeholder would pass the presence check and then fail inside
   `create-github-app-token` with a misleading error. `settings diff`
