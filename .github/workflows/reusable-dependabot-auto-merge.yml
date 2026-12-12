@@ -27,16 +27,18 @@ on:
           default branch, so a job on any other ref never sees the key.
         type: string
         default: ""
-    # Declared so a caller that forwards them still validates: GitHub rejects a
-    # caller passing a secret the called workflow does not define. They are
-    # never read; the job uses the environment's variable APP_CLIENT_ID and
-    # secret APP_PRIVATE_KEY.
+    # Declared only so a caller that forwards them validates: GitHub rejects a
+    # caller passing a secret the called workflow does not define. With no
+    # environment joined, `secrets.APP_PRIVATE_KEY` is whatever the caller
+    # forwarded — a repository-level key readable from any ref — so the job
+    # reads the credentials only when `inputs.environment` is set. Inside an
+    # environment, its own secret takes precedence over a forwarded one.
     secrets:
       APP_CLIENT_ID:
-        description: Accepted for caller compatibility; the environment's APP_CLIENT_ID variable is used instead.
+        description: Accepted so a forwarding caller validates; the job reads the environment's APP_CLIENT_ID variable, and only when inputs.environment is set.
         required: false
       APP_PRIVATE_KEY:
-        description: Accepted for caller compatibility; the environment's APP_PRIVATE_KEY secret is used instead.
+        description: Accepted so a forwarding caller validates; the job reads APP_PRIVATE_KEY only when inputs.environment is set, where the environment's secret takes precedence.
         required: false
 
 permissions:
@@ -54,9 +56,15 @@ jobs:
     # can read — GitHub rejects the whole workflow at parse time for it, which
     # takes down every caller rather than just the one that opted in. `env` is
     # readable there, so the presence checks go through these instead.
+    #
+    # Both are false unless an environment is joined. Without one,
+    # `secrets.APP_PRIVATE_KEY` is a forwarded repository-level secret, and
+    # minting from it hands the App to every ref the environment's
+    # default-branch policy exists to refuse; the credentials check fails
+    # instead.
     env:
-      HAS_CLIENT_ID: ${{ vars.APP_CLIENT_ID != '' }}
-      HAS_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_CLIENT_ID: ${{ inputs.environment != '' && vars.APP_CLIENT_ID != '' }}
+      HAS_PRIVATE_KEY: ${{ inputs.environment != '' && secrets.APP_PRIVATE_KEY != '' }}
     permissions:
       contents: write # squash-merge PRs and delete their branches
       pull-requests: write
@@ -154,7 +162,8 @@ jobs:
         run: |
           echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
           if [[ -z "$ENVIRONMENT" ]]; then
-            echo "The caller passed no environment; run 'gt repo sync' to re-render the caller."
+            echo "The caller passed no environment, and forwarded secrets are not read outside one;"
+            echo "run 'gt repo sync' to re-render the caller."
           else
             echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
             echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}')."

@@ -122,6 +122,11 @@ so a job on any other ref is refused before a step runs.
   secrets**; a caller job cannot join an environment, so the reusable
   workflow's job does. With no App the input is empty and the job joins none
   (an environment reference would otherwise record a deployment per run).
+- A caller that forwards `APP_CLIENT_ID`/`APP_PRIVATE_KEY` as secrets but names
+  no environment **fails the credentials check** instead of minting from a
+  repository-level key: the reusable workflow declares those secrets only so
+  such a caller validates, and its `HAS_*` presence flags are gated on
+  `inputs.environment != ''`.
 - `gt repo settings apply` creates the environment (`environment.go`), restricts
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes

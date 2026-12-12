@@ -552,6 +552,9 @@ func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
 				} `yaml:"secrets"`
 			} `yaml:"workflow_call"`
 		} `yaml:"on"`
+		Jobs map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(body, &wf); err != nil {
 		t.Fatalf("unmarshal reusable workflow: %v", err)
@@ -562,6 +565,22 @@ func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
 			t.Errorf("workflow_call does not declare secret %s", name)
 		} else if s.Required {
 			t.Errorf("workflow_call secret %s must be optional", name)
+		}
+	}
+	// With no environment joined, secrets.APP_PRIVATE_KEY is a forwarded
+	// repository-level secret readable from any ref. The presence flags must be
+	// false there, so the credentials check fails rather than minting from it.
+	job, ok := wf.Jobs["auto-merge"]
+	if !ok {
+		t.Fatal("reusable workflow has no auto-merge job")
+	}
+	for name, credential := range map[string]string{
+		"HAS_CLIENT_ID":   "vars.APP_CLIENT_ID != ''",
+		"HAS_PRIVATE_KEY": "secrets.APP_PRIVATE_KEY != ''",
+	} {
+		want := "${{ inputs.environment != '' && " + credential + " }}"
+		if got := job.Env[name]; got != want {
+			t.Errorf("job env %s = %q, want %q", name, got, want)
 		}
 	}
 	// The rebase request must be made as the App: Dependabot refuses a comment
