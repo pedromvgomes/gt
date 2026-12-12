@@ -151,6 +151,8 @@ so a job on any other ref is refused before a step runs.
   any other branch policy, and writes the `APP_CLIENT_ID` variable from
   `github_app_client_id`. A reviewer or wait timer a human added is carried
   through the PUT, which would otherwise reset them.
+  `prevent_self_review` is sent only alongside reviewers: GitHub answers 422 to
+  it, even `false`, on an environment with none.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports
