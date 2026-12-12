@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/pedromvgomes/gt/v3/internal/repospec"
@@ -33,8 +32,7 @@ type liveEnvironment struct {
 	// policies. "Protected branches only" does not count: it keys on classic
 	// branch protection, which gt does not write, so it could match nothing.
 	restricted bool
-	policies   []string // names of the branch policies, in listing order
-	policyIDs  map[string]int
+	policies   []deploymentPolicy // in listing order
 	// waitTimer and reviewers are carried through a PUT, which would otherwise
 	// reset them: they are somebody's decision, not gt's.
 	waitTimer      int
@@ -43,6 +41,28 @@ type liveEnvironment struct {
 	clientID       string
 	clientIDExists bool
 	secrets        []string
+}
+
+// deploymentPolicy is one entry of the environment's deployment policies. The
+// listing holds tag policies alongside branch policies, and the two share a
+// namespace of names: a tag policy named after the default branch admits a tag
+// anyone with push access can create, not the branch. A policy is identified by
+// its ID, never by its name.
+type deploymentPolicy struct {
+	id   int
+	name string
+	typ  string // "branch" or "tag"
+}
+
+func (p deploymentPolicy) admitsBranch(branch string) bool {
+	return p.typ == "branch" && p.name == branch
+}
+
+func (p deploymentPolicy) String() string {
+	if p.typ == "branch" {
+		return p.name
+	}
+	return p.name + " (" + p.typ + ")"
 }
 
 func environmentPath(owner, name string, rest ...string) string {
@@ -118,15 +138,19 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 		BranchPolicies []struct {
 			ID   int    `json:"id"`
 			Name string `json:"name"`
+			Type string `json:"type"`
 		} `json:"branch_policies"`
 	}
 	if err := json.Unmarshal(raw, &policies); err != nil {
 		return env, fmt.Errorf("parse deployment branch policies: %w", err)
 	}
-	env.policyIDs = map[string]int{}
 	for _, p := range policies.BranchPolicies {
-		env.policies = append(env.policies, p.Name)
-		env.policyIDs[p.Name] = p.ID
+		// A policy listed without a type is a branch policy, the API's default.
+		typ := p.Type
+		if typ == "" {
+			typ = "branch"
+		}
+		env.policies = append(env.policies, deploymentPolicy{id: p.ID, name: p.Name, typ: typ})
 	}
 
 	raw, err = gh.Run(ctx, "api", environmentPath(owner, name, "variables")+"?per_page=100")
@@ -199,10 +223,15 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 			Got: "any branch, or protected branches",
 		})
 	}
-	if !sameStrings(env.policies, []string{branch}) {
+	// Exactly one policy, admitting the default branch and nothing else.
+	if len(env.policies) != 1 || !env.policies[0].admitsBranch(branch) {
 		got := "(none)"
 		if len(env.policies) > 0 {
-			got = strings.Join(env.policies, ", ")
+			listed := make([]string, len(env.policies))
+			for i, p := range env.policies {
+				listed[i] = p.String()
+			}
+			got = strings.Join(listed, ", ")
 		}
 		changes = append(changes, SettingChange{
 			Field: label + " branch policies", Want: branch, Got: got,
@@ -258,19 +287,18 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		}
 	}
 
-	// Every policy other than the default branch is removed: one that admits
-	// another branch is the hole this environment exists to close.
+	// Every policy other than one branch policy for the default branch is
+	// removed, by its own ID: one that admits another branch, or a tag of any
+	// name, is the hole this environment exists to close.
 	haveBranch := false
-	names := append([]string(nil), env.policies...)
-	sort.Strings(names)
-	for _, p := range names {
-		if p == branch && !haveBranch {
+	for _, p := range env.policies {
+		if !haveBranch && p.admitsBranch(branch) {
 			haveBranch = true
 			continue
 		}
-		path := environmentPath(owner, name, "deployment-branch-policies", fmt.Sprint(env.policyIDs[p]))
+		path := environmentPath(owner, name, "deployment-branch-policies", fmt.Sprint(p.id))
 		if _, err := gh.Run(ctx, "api", "--method", "DELETE", path); err != nil {
-			return fmt.Errorf("remove deployment branch policy %q: %w", p, err)
+			return fmt.Errorf("remove deployment policy %q: %w", p.String(), err)
 		}
 	}
 	if !haveBranch {

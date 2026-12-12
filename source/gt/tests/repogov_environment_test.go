@@ -205,6 +205,98 @@ func TestEnvironmentApplyRemovesPoliciesForOtherBranches(t *testing.T) {
 	}
 }
 
+// A tag policy named after the default branch admits a tag, not the branch, so
+// it is reported and replaced by a branch policy.
+func TestEnvironmentTagPolicyNamedAfterTheBranchDoesNotCount(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":9,"name":"main","type":"tag"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "branch policies")
+	if !ok {
+		t.Fatalf("changes = %v, want the tag policy reported", changes)
+	}
+	if c.Got != "main (tag)" {
+		t.Errorf("Got = %q, want %q", c.Got, "main (tag)")
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	posts := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies")
+	if len(posts) != 1 {
+		t.Fatalf("branch policy POSTs = %v, want one", posts)
+	}
+	for i, c := range gh.calls {
+		if c == posts[0] {
+			var body map[string]string
+			if err := json.Unmarshal(gh.inputs[i], &body); err != nil {
+				t.Fatalf("POST body: %v", err)
+			}
+			if body["name"] != "main" || body["type"] != "branch" {
+				t.Errorf("POST body = %v, want a branch policy for main", body)
+			}
+		}
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9"); len(w) != 1 {
+		t.Errorf("deletes of the tag policy = %v, want one", w)
+	}
+}
+
+// A branch policy and a tag policy sharing the default branch's name are told
+// apart by type, whichever order they are listed in: the tag policy goes and
+// the branch policy stays.
+func TestEnvironmentApplyKeepsTheBranchPolicyOverATagPolicyOfTheSameName(t *testing.T) {
+	for name, listing := range map[string]string{
+		"branch first": `{"branch_policies":[{"id":7,"name":"main","type":"branch"},{"id":9,"name":"main","type":"tag"}]}`,
+		"tag first":    `{"branch_policies":[{"id":9,"name":"main","type":"tag"},{"id":7,"name":"main","type":"branch"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envSelf+"/deployment-branch-policies"] = listing
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			if _, ok := envChange(changes, "branch policies"); !ok {
+				t.Errorf("changes = %v, want the tag policy reported", changes)
+			}
+			if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+				t.Fatalf("SettingsApply() error = %v", err)
+			}
+			if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9"); len(w) != 1 {
+				t.Errorf("deletes of the tag policy = %v, want one", w)
+			}
+			if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/7"); len(w) != 0 {
+				t.Errorf("the branch policy was deleted: %v", w)
+			}
+			if w := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 0 {
+				t.Errorf("branch policy POSTs = %v, want none", w)
+			}
+		})
+	}
+}
+
+// A policy listed without a type is a branch policy.
+func TestEnvironmentPolicyWithoutATypeCountsAsABranch(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"main"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, envSelf+"/deployment-branch-policies"); len(w) != 0 {
+		t.Errorf("policy writes = %v, want none", w)
+	}
+}
+
 // A reviewer or wait timer a human added is carried through the PUT rather than
 // reset by it.
 func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
