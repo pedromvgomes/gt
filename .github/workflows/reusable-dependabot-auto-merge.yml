@@ -36,7 +36,7 @@ on:
     # environment secret. The environment's deployment-branch policy, not this
     # workflow, keeps the key off other refs, and only when the key lives solely
     # in the environment: a key held as a repository or organisation secret is
-    # readable from any branch whatever this workflow does.
+    # readable from any branch of any repository holding it, whatever this workflow does.
     secrets:
       APP_CLIENT_ID:
         description: Accepted so a forwarding caller validates; the job reads the environment's APP_CLIENT_ID variable, and only when inputs.environment is set.
@@ -174,9 +174,12 @@ jobs:
             echo "     and the APP_CLIENT_ID variable;"
             echo "  4. store the key with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
             echo "  5. delete the repository-level APP_PRIVATE_KEY, since a key held there is readable from"
-            echo "     any branch; for an organisation-level one, remove this repository from its selected"
-            echo "     repositories (switch its visibility to selected repositories first if it is visible"
-            echo "     to all), and delete that secret only once no repository still reads it."
+            echo "     any branch. An App private key mints tokens for every repository the App is installed"
+            echo "     on, so a copy left in an organisation secret or in another repository still exposes"
+            echo "     this one: generate a new private key for the environment and revoke the shared one"
+            echo "     once the other repositories have migrated, or give this repository an App of its own."
+            echo "     Removing this repository from an organisation secret's selected repositories is only"
+            echo "     a transitional step."
           else
             echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
             echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}')."
