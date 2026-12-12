@@ -662,3 +662,69 @@ func TestEnvironmentRestrictedPoliciesAreReadWithTheEnvironment(t *testing.T) {
 		t.Errorf("deletes of the extra policy = %v, want one", w)
 	}
 }
+
+// A restricted environment with no deployment policies at all is reported as
+// having none, not as an empty list.
+func TestEnvironmentRestrictedWithoutPoliciesReportsNone(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=1"] = `{"total_count":0,"branch_policies":[]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "branch policies")
+	if !ok || c.Got != "(none)" {
+		t.Errorf("changes = %v, want a branch policies change with Got (none)", changes)
+	}
+}
+
+// An environment with no required reviewers is written without a reviewers key:
+// a null there would be read as a request to clear them.
+func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	put := writes(gh, "--method PUT "+envSelf)
+	if len(put) != 1 {
+		t.Fatalf("environment PUTs = %v, want one", put)
+	}
+	for i, c := range gh.calls {
+		if c != put[0] {
+			continue
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(gh.inputs[i], &body); err != nil {
+			t.Fatalf("PUT body %s: %v", gh.inputs[i], err)
+		}
+		if raw, ok := body["reviewers"]; ok {
+			t.Errorf("PUT body carries reviewers = %s, want the key omitted", raw)
+		}
+	}
+}
+
+// A listing whose first page is full and already holds total_count entries is
+// complete: no further page is requested.
+func TestEnvironmentListingStopsOnceTotalCountIsSeen(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 100, func(i int) string {
+		if i == 0 {
+			return `{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
+		}
+		return otherEnvironments(i)
+	})
+	// Page 1 holds no match for the policies listing's visitor, so it is read to
+	// the end by total_count alone.
+	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=1"] = fullPage("branch_policies", 100, func(i int) string {
+		return fmt.Sprintf(`{"id":%d,"name":"v%d","type":"tag"}`, 100+i, i)
+	})
+	if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if i := callIndex(gh, envSelf+"/deployment-branch-policies?per_page=100&page=2"); i >= 0 {
+		t.Errorf("policies page 2 requested: %s", gh.calls[i])
+	}
+}
