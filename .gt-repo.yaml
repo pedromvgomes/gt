@@ -23,6 +23,7 @@ dependabot:
     directory: /source/gt
 dependabot_auto_merge:
   github_app: true
+  github_app_client_id: Iv23liDpSHJ19WScANhT
 pipeline:
   ci:
     stages:
