@@ -12,29 +12,37 @@ name: gt dependabot auto-merge
 # long enough to surface yanks and compromised publishers. This workflow is
 # only the merge executor on top of that.
 #
-# Known gap, not a bug: PRs touching .github/workflows/** can never be merged
-# here. No `permissions:` key grants GITHUB_TOKEN the `workflow` scope, so the
-# github-actions ecosystem always needs `gt repo fleet merge-pending`, which
-# runs with your own credentials.
+# PRs touching .github/workflows/** are merged only with a GitHub App token:
+# no `permissions:` key grants GITHUB_TOKEN the `workflow` scope. Without an
+# App, `gt repo fleet merge-pending` merges them with your own credentials.
 
 on:
   workflow_call:
-    secrets:
-      # Declared, not inherited. `secrets: inherit` is documented as working
-      # for reusable workflows "in the same organization or enterprise", and gt
-      # lives under a different owner than the repositories calling it — the
-      # lydite stage lost its Codecov token to exactly that.
-      #
-      # Both optional. Without them the job runs on GITHUB_TOKEN and reports
-      # workflow-touching PRs as needing a human, which is the old behaviour.
-      APP_CLIENT_ID:
+    inputs:
+      environment:
         description: >-
-          GitHub App client id, used to mint a merge token that may touch
-          workflow files. `app-id` is deprecated in favour of this by
-          actions/create-github-app-token, which warns on every run.
+          Environment holding the GitHub App credentials (variable
+          APP_CLIENT_ID, secret APP_PRIVATE_KEY). Empty runs the job on
+          GITHUB_TOKEN alone. Limit its deployment branches to the default
+          branch and keep the key only here; see the note on the secrets below.
+        type: string
+        default: ""
+    # Declared only so a caller that forwards them validates: GitHub rejects a
+    # caller passing a secret the called workflow does not define.
+    #
+    # The `inputs.environment != ''` gate refuses only a caller that names no
+    # environment. When one is named but holds no APP_PRIVATE_KEY, a forwarded
+    # secret of that name is used, and the workflow cannot tell it from an
+    # environment secret. The environment's deployment-branch policy, not this
+    # workflow, keeps the key off other refs, and only when the key lives solely
+    # in the environment: a key held as a repository or organisation secret is
+    # readable from any branch of any repository holding it, whatever this workflow does.
+    secrets:
+      APP_CLIENT_ID:
+        description: Accepted so a forwarding caller validates; the job reads the environment's APP_CLIENT_ID variable, and only when inputs.environment is set.
         required: false
       APP_PRIVATE_KEY:
-        description: Private key for that App.
+        description: Accepted so a forwarding caller validates; the job reads APP_PRIVATE_KEY only when inputs.environment is set, and the environment's secret takes precedence over a forwarded one.
         required: false
 
 permissions:
@@ -45,12 +53,21 @@ jobs:
     name: Auto-merge eligible Dependabot PRs
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Joined only when the caller names one. Its secrets are readable here only
+    # on a ref its deployment-branch policy allows; see the note on the
+    # declared secrets for what that does not cover.
+    environment: ${{ inputs.environment }}
     # Lifted to job env because `secrets` is NOT a context a step-level `if:`
     # can read — GitHub rejects the whole workflow at parse time for it, which
     # takes down every caller rather than just the one that opted in. `env` is
-    # readable there, so the presence check goes through this instead.
+    # readable there, so the presence checks go through these instead.
+    #
+    # Both are false unless an environment is named, and the credentials check
+    # fails instead. Naming one does not prove the key came from it; see the
+    # note on the declared secrets.
     env:
-      HAS_APP: ${{ secrets.APP_CLIENT_ID != '' }}
+      HAS_CLIENT_ID: ${{ inputs.environment != '' && vars.APP_CLIENT_ID != '' }}
+      HAS_PRIVATE_KEY: ${{ inputs.environment != '' && secrets.APP_PRIVATE_KEY != '' }}
     permissions:
       contents: write # squash-merge PRs and delete their branches
       pull-requests: write
@@ -91,15 +108,16 @@ jobs:
       # was itself fetched unpinned from main and piped straight into a shell —
       # and this runs in every governed repository's CI, holding a token with
       # write access. A compromise of main would execute there before anyone
-      # could notice. semgrep's gha-curl-pipe-shell rule was right.
+      # could notice. that is the pattern semgrep's gha-curl-pipe-shell rule flags.
       #
       # `gh release download` fetches the same release assets goreleaser
       # publishes, and the checksum is verified here rather than by code the
       # release also supplies. Runners are linux/amd64, hence the fixed asset.
       #
-      # Still the *latest* release rather than the tag this workflow was called
-      # at, which is what install.sh did too — a reusable workflow cannot see
-      # its own tag. Worth revisiting once a v2 exists and the two can disagree.
+      # This installs the latest gt release, not the release matching the tag
+      # the caller pinned this workflow at, because a reusable workflow cannot
+      # see its own ref. The binary can therefore be newer than the workflow
+      # calling it.
       - name: Install gt
         if: github.repository != 'pedromvgomes/gt'
         env:
@@ -121,9 +139,9 @@ jobs:
           set -euo pipefail
 
           # Via gt, not yq. `//` is the ALTERNATIVE operator, so it treats an
-          # explicit `false` exactly like an absent key: `delete_branch: false`
-          # read back as true and deleted branches the repo asked to keep, and
-          # `enabled: false` kept the job merging after it was turned off.
+          # explicit `false` exactly like an absent key: reading the policy with
+          # yq would turn `delete_branch: false` into true and delete branches
+          # the repo asks to keep, and would ignore `enabled: false`.
           gt repo config --json > "${RUNNER_TEMP}/spec.json"
           {
             echo "enabled=$(jq -r '.dependabot_auto_merge.enabled' "${RUNNER_TEMP}/spec.json")"
@@ -133,32 +151,54 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # A token that may touch .github/workflows/**, which GITHUB_TOKEN may not
-      # and cannot be granted. Without it every github-actions bump Dependabot
-      # opens is unmergeable by this job, forever.
+      # and cannot be granted, and whose comments Dependabot honours. Without
+      # it every github-actions bump Dependabot opens is unmergeable by this
+      # job, forever, and a PR behind its base is never rebased.
       #
-      # Guarded on the secret being present as well as the setting, so a repo
-      # that opts in before the App is installed degrades to the old behaviour
-      # instead of failing the run.
-      # Opting in and then not providing the secret is a configuration mistake,
-      # not a state to degrade from. Falling back to GITHUB_TOKEN here would
-      # look like success while quietly doing what the opt-in was meant to stop:
-      # skipping every workflow-touching bump, forever, with a green run.
-      - name: Check the App secret is present
-        if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && env.HAS_APP != 'true'
+      # Opting in and then not providing the credentials is a configuration
+      # mistake, not a state to degrade from. Falling back to GITHUB_TOKEN here
+      # would look like success while quietly doing what the opt-in was meant to
+      # stop: skipping every workflow-touching bump, forever, with a green run.
+      - name: Check the App credentials are present
+        if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && (env.HAS_CLIENT_ID != 'true' || env.HAS_PRIVATE_KEY != 'true')
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          echo "::error::dependabot_auto_merge.github_app is true but APP_CLIENT_ID is not set."
-          echo "Set APP_CLIENT_ID and APP_PRIVATE_KEY (organisation secrets are fine),"
-          echo "or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
+          echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
+          if [[ -z "$ENVIRONMENT" ]]; then
+            echo "The caller passed no environment, and forwarded secrets are not read outside one."
+            echo "Migrate to the dependabot-merge environment, in order:"
+            echo "  1. run 'gt repo sync' so the caller passes 'environment: dependabot-merge' and no secrets;"
+            echo "  2. set dependabot_auto_merge.github_app_client_id in .gt-repo.yaml;"
+            echo "  3. run 'gt repo settings apply' to create the environment, its default-branch policy"
+            echo "     and the APP_CLIENT_ID variable;"
+            echo "  4. generate a new private key for the App (never one also stored as a repository or"
+            echo "     organisation secret, in any repository) and store it with"
+            echo "     'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
+            echo "  5. delete the repository-level APP_PRIVATE_KEY, since a key held there is readable from"
+            echo "     any branch. An App private key mints tokens for every repository the App is installed"
+            echo "     on, so this repository stays exposed until every live key of the App is held only in"
+            echo "     default-branch-restricted environments in every repository the App is installed on:"
+            echo "     revoke the shared key once no other repository reads it, or give this repository an"
+            echo "     App installed nowhere else. Removing this repository from an organisation secret's"
+            echo "     selected repositories is only a transitional step."
+          else
+            echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
+            echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}'"
+            echo "from a new private key for the App, never one also stored as a repository or organisation"
+            echo "secret, in any repository)."
+          fi
+          echo "Or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
           exit 1
 
       - name: Mint a merge token from the GitHub App
         id: app-token
-        if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && env.HAS_APP == 'true'
+        if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && env.HAS_CLIENT_ID == 'true' && env.HAS_PRIVATE_KEY == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           # client-id, not app-id: the latter is deprecated by the action and
           # warns on every run.
-          client-id: ${{ secrets.APP_CLIENT_ID }}
+          client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Merge eligible Dependabot PRs
@@ -168,6 +208,7 @@ jobs:
           # former can merge a PR that edits a workflow file.
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           USING_APP: ${{ steps.app-token.outputs.token != '' }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           MAX_BUMP: ${{ steps.policy.outputs.max_bump }}
           DELETE_BRANCH: ${{ steps.policy.outputs.delete_branch }}
@@ -219,8 +260,8 @@ jobs:
             # GitHub computes mergeability lazily: the first read of a pull
             # request returns UNKNOWN and starts the calculation in the
             # background. A freshly opened Dependabot PR is therefore almost
-            # always UNKNOWN on the first look — so asking once and treating
-            # UNKNOWN as "has conflicts" silently skipped every PR, every run.
+            # always UNKNOWN on the first look — so a single read that
+            # treated UNKNOWN as "has conflicts" would skip every PR on every run.
             #
             # Re-read the individual PR until it settles. UNKNOWN after the last
             # attempt is treated as not mergeable, which is the safe direction:
@@ -250,9 +291,21 @@ jobs:
             # not up to date with its base. Every merge to the base leaves the
             # other open PRs here. Ask Dependabot to rebase it, once per run;
             # the list only holds Dependabot PRs.
+            #
+            # Dependabot answers "only users with push access can use that
+            # command" to a comment authored by GITHUB_TOKEN (github-actions[bot]),
+            # so the request is made as the GitHub App, whose installation has
+            # write access. Without an App the comment can never take effect, and
+            # posting it anyway only adds a refused request to the PR every run.
             if [[ "$state" == "BEHIND" ]]; then
+              if [[ -z "$APP_TOKEN" ]]; then
+                echo "   → skip: behind the base branch; Dependabot ignores rebase requests"
+                echo "     from GITHUB_TOKEN. Set dependabot_auto_merge.github_app so the"
+                echo "     request is made as the App, or rebase it by hand."
+                continue
+              fi
               echo "   → skip: behind the base branch; asking Dependabot to rebase"
-              if ! gh pr comment "$number" --repo "$REPO" --body "@dependabot rebase"; then
+              if ! GH_TOKEN="$APP_TOKEN" gh pr comment "$number" --repo "$REPO" --body "@dependabot rebase"; then
                 echo "   → could not comment on #${number}; continuing with the rest"
               fi
               continue
@@ -276,8 +329,8 @@ jobs:
             # Where a manifest pins a *requirement* rather than a version,
             # Dependabot titles the PR "update cargo-nextest requirement from
             # =0.9.143 to =0.9.144" — cargo's exact-version operator, and
-            # Ruby's "~> 1.2", and npm's "^1.2.3". Demanding a bare digit after
-            # "from " skipped every one of them, which for a repository pinning
+            # Ruby's "~> 1.2", and npm's "^1.2.3". A pattern that demanded a bare
+            # digit after "from " would skip every one of them, which for a repository pinning
             # its toolchain in cargo manifests is most of what Dependabot opens.
             #
             # A compound range ("from >=1.0,<2.0") still does not match, and

@@ -481,75 +481,118 @@ func TestDiffSkipWorkflowsExcludesWorkflowFiles(t *testing.T) {
 	}
 }
 
-// The auto-merge caller must NAME the App secrets rather than inherit them.
-//
-// `secrets: inherit` is documented as working for reusable workflows "in the
-// same organization or enterprise", and gt lives under a different owner than
-// the repositories calling it. The lydite stage already lost its Codecov token
-// to exactly that, silently — the job kept passing while the upload stopped.
-// Here the failure would be quieter still: every github-actions bump would go
-// on being skipped as unmergeable, which is what it did before the App existed.
-func TestAutoMergeCallerNamesTheAppSecrets(t *testing.T) {
-	spec := repospec.Default()
-	spec.Files = repospec.FileKeys
-	content := renderMap(t, testInput(spec))[".github/workflows/dependabot-auto-merge.yml"]
+// The auto-merge caller passes no secrets: the App credentials are read by the
+// reusable workflow's own job from the environment it joins, so nothing a pushed
+// branch can reach is ever forwarded. It names that environment through an input
+// only where the spec opts into an App.
+func TestAutoMergeCallerPassesTheEnvironmentNotSecrets(t *testing.T) {
+	render := func(app bool) map[string]any {
+		spec := repospec.Default()
+		spec.Files = repospec.FileKeys
+		spec.DependabotAutoMerge.GitHubApp = app
+		spec.DependabotAutoMerge.GitHubAppClientID = "Iv-test"
+		content := renderMap(t, testInput(spec))[".github/workflows/dependabot-auto-merge.yml"]
+		var wf struct {
+			Jobs map[string]map[string]any `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(content, &wf); err != nil {
+			t.Fatalf("unmarshal dependabot-auto-merge.yml: %v", err)
+		}
+		job, ok := wf.Jobs["auto-merge"]
+		if !ok {
+			t.Fatal("no auto-merge job rendered")
+		}
+		return job
+	}
 
-	var wf struct {
-		Jobs map[string]struct {
-			Secrets any `yaml:"secrets"`
-		} `yaml:"jobs"`
+	on := render(true)
+	if _, has := on["secrets"]; has {
+		t.Errorf("auto-merge passes secrets = %#v; the credentials belong to the environment", on["secrets"])
 	}
-	if err := yaml.Unmarshal(content, &wf); err != nil {
-		t.Fatalf("unmarshal dependabot-auto-merge.yml: %v", err)
+	with, _ := on["with"].(map[string]any)
+	if with["environment"] != repospec.AutoMergeEnvironment {
+		t.Errorf("with = %#v, want environment: %s", on["with"], repospec.AutoMergeEnvironment)
 	}
-	job, ok := wf.Jobs["auto-merge"]
-	if !ok {
-		t.Fatal("no auto-merge job rendered")
-	}
-	if job.Secrets == "inherit" {
-		t.Fatal("auto-merge inherits secrets; an org secret will not reach gt across owners")
-	}
-	named, ok := job.Secrets.(map[string]any)
-	if !ok {
-		t.Fatalf("secrets = %#v, want a map of named secrets", job.Secrets)
-	}
-	for _, want := range []string{"APP_CLIENT_ID", "APP_PRIVATE_KEY"} {
-		v, present := named[want]
-		if !present {
-			t.Errorf("auto-merge does not pass %s; workflow bumps stay unmergeable", want)
-			continue
-		}
-		if s, _ := v.(string); !strings.Contains(s, "secrets."+want) {
-			t.Errorf("%s = %q, want it to forward ${{ secrets.%s }}", want, s, want)
-		}
+
+	off := render(false)
+	if _, has := off["with"]; has {
+		t.Errorf("auto-merge joins an environment without an App: with = %#v", off["with"])
 	}
 }
 
-// Opting into the App and then not providing the secret must fail, not fall
-// back. A silent fallback to GITHUB_TOKEN looks like a green run while doing
+// The reusable workflow joins the environment its caller names, reads the App
+// credentials from it, and fails rather than falling back when they are
+// missing. A silent fallback to GITHUB_TOKEN looks like a green run while doing
 // precisely what the opt-in exists to stop: skipping every workflow-touching
-// bump, forever. The whole reason `github_app` exists is that GITHUB_TOKEN
-// cannot merge those, so degrading to it is degrading to the broken state.
-func TestAutoMergeFailsWhenOptedInWithoutTheSecret(t *testing.T) {
-	// The guard lives in the reusable workflow rather than the rendered caller,
-	// so this reads the workflow gt publishes.
+// bump, forever.
+func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "reusable-dependabot-auto-merge.yml"))
 	if err != nil {
 		t.Fatalf("reusable workflow not readable: %v", err)
 	}
 	content := string(body)
-	if !strings.Contains(content, "APP_CLIENT_ID is not set") {
-		t.Error("no loud failure when github_app is on but APP_CLIENT_ID is missing")
+	for _, want := range []string{
+		"environment: ${{ inputs.environment }}",
+		"vars.APP_CLIENT_ID",
+		"secrets.APP_PRIVATE_KEY",
+		"App credentials are missing",
+		"client-id:",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("reusable workflow lacks %q", want)
+		}
 	}
-	if !strings.Contains(content, "client-id:") {
-		t.Error("still minting with the deprecated app-id input")
+	// A caller that forwards these secrets is rejected by GitHub unless the
+	// called workflow declares them.
+	var wf struct {
+		On struct {
+			WorkflowCall struct {
+				Secrets map[string]struct {
+					Required bool `yaml:"required"`
+				} `yaml:"secrets"`
+			} `yaml:"workflow_call"`
+		} `yaml:"on"`
+		Jobs map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"jobs"`
 	}
-	// Match the YAML input, not the word: the comment above it explains why
-	// app-id is not used, and a substring check would flag its own rationale.
+	if err := yaml.Unmarshal(body, &wf); err != nil {
+		t.Fatalf("unmarshal reusable workflow: %v", err)
+	}
+	for _, name := range []string{"APP_CLIENT_ID", "APP_PRIVATE_KEY"} {
+		s, ok := wf.On.WorkflowCall.Secrets[name]
+		if !ok {
+			t.Errorf("workflow_call does not declare secret %s", name)
+		} else if s.Required {
+			t.Errorf("workflow_call secret %s must be optional", name)
+		}
+	}
+	// With no environment joined, secrets.APP_PRIVATE_KEY is a forwarded
+	// repository-level secret readable from any ref. The presence flags must be
+	// false there, so the credentials check fails rather than minting from it.
+	job, ok := wf.Jobs["auto-merge"]
+	if !ok {
+		t.Fatal("reusable workflow has no auto-merge job")
+	}
+	for name, credential := range map[string]string{
+		"HAS_CLIENT_ID":   "vars.APP_CLIENT_ID != ''",
+		"HAS_PRIVATE_KEY": "secrets.APP_PRIVATE_KEY != ''",
+	} {
+		want := "${{ inputs.environment != '' && " + credential + " }}"
+		if got := job.Env[name]; got != want {
+			t.Errorf("job env %s = %q, want %q", name, got, want)
+		}
+	}
+	// The rebase request must be made as the App: Dependabot refuses a comment
+	// authored by GITHUB_TOKEN.
+	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr comment`) {
+		t.Error("the rebase request is not made with the App token")
+	}
+	// Match the YAML input, not the word: a comment explains why app-id is not
+	// used, and a substring check would flag its own rationale.
 	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "app-id:") {
-			t.Errorf("app-id is deprecated by create-github-app-token and warns on every run: %q", trimmed)
+		if strings.HasPrefix(strings.TrimSpace(line), "app-id:") {
+			t.Errorf("app-id is deprecated by create-github-app-token and warns on every run: %q", line)
 		}
 	}
 }

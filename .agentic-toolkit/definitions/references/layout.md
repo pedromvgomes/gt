@@ -32,6 +32,7 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
       diff.go             #   ok / drifted / missing / orphaned, and Write
       service.go          #   Check and Sync, the version gate, ResolveWorkDir
       settings.go         #   the GitHub API side: ruleset, merge methods, strict checks
+      environment.go      #   the dependabot-merge environment: branch policy, APP_CLIENT_ID, APP_PRIVATE_KEY check
       fleet.go            #   fleet listing, Dependabot title parsing, merge-pending
       fleetsync.go        #   the cross-repo sweep that opens a PR per repo
       exemptions.go       #   the managed .lydite/exemptions.yml
@@ -54,7 +55,7 @@ install.sh              # the installer, rendered from the update config; stays 
 | `internal/repospec`, `.gt-repo.yaml`, `repogov/{render,diff,service,detect}.go` | [`governance.md`](governance.md) |
 | `repogov/pipeline.go`, the orchestrator templates, `ci-gate`, attestation | [`pipeline.md`](pipeline.md) |
 | `repogov/settings.go`, branch protection, strict required checks | [`base-freshness.md`](base-freshness.md) |
-| `repogov/fleet.go`, `fleetsync.go`, `reusable-dependabot-auto-merge.yml` | [`dependabot.md`](dependabot.md) |
+| `repogov/{fleet,fleetsync,environment}.go`, `reusable-dependabot-auto-merge.yml` | [`dependabot.md`](dependabot.md) |
 | `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
 | `.toleo.yaml`, `.github/workflows/toleo*.yml`, `source/gt/.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the release flow, artifacts and signing | [`release.md`](release.md) |
 
