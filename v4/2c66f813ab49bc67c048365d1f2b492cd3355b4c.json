@@ -1,0 +1,7 @@
+{
+  "gt": {
+    "covered": 2643,
+    "total": 3340,
+    "producer": "go 1.27.5, scope -coverpkg=./internal/... ./tests/..."
+  }
+}
