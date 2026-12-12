@@ -748,7 +748,10 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 		}
 	}
 
-	if wantsAutoMergeEnvironment(spec) {
+	// A plan without rulesets has no environments with branch policies either,
+	// so the auto-merge environment is skipped there like branch protection;
+	// reporting it would leave a diff no apply on that plan can converge.
+	if rulesets && wantsAutoMergeEnvironment(spec) {
 		env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
 		if err != nil {
 			return nil, err
@@ -791,7 +794,9 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 	bp := spec.Settings.BranchProtection
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
 	if errors.Is(err, ErrRulesetsUnavailable) {
-		return applyRepoExtras(ctx, gh, spec, owner, name)
+		// The auto-merge environment needs the same plan rulesets do; writing
+		// it here fails after the merge settings above are already applied.
+		return applyLyditeRelay(ctx, gh, spec, owner, name)
 	}
 	if err != nil {
 		return err

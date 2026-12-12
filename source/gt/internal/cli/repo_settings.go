@@ -119,7 +119,9 @@ func warnIfRulesetsUnavailable(ctx context.Context, inv *spec.Invocation, gh rep
 	}
 	inv.Warning("%s/%s is on a plan without rulesets (private repository on a free plan): "+
 		"branch protection is NOT applied and the default branch is unprotected. "+
-		"Make the repository public or upgrade the plan to enforce it.",
+		"Make the repository public or upgrade the plan to enforce it. "+
+		"With dependabot_auto_merge.github_app, the auto-merge environment is not created either, "+
+		"so the App credentials have no safe home.",
 		opts.RepoOwner, opts.RepoName)
 	return false
 }

@@ -139,4 +139,8 @@ so a job on any other ref is refused before a step runs.
   `create-github-app-token` with a misleading error. `settings diff`
   reports `APP_PRIVATE_KEY` as unset with the command that sets
   it: `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`.
+- On a plan without rulesets (a private repository on a free plan) there are no
+  environments with branch policies either, so `settings apply` skips the
+  environment, `settings diff` does not report it, and the warning says the App
+  credentials have no safe home there.
 - Turning `github_app` off leaves the environment and its secrets in place.
