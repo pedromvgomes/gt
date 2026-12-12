@@ -113,19 +113,31 @@ type DependabotAutoMerge struct {
 	MaxBump      string `yaml:"max_bump" json:"max_bump"`
 	DeleteBranch bool   `yaml:"delete_branch" json:"delete_branch"`
 	// GitHubApp mints the merge token from a GitHub App instead of using
-	// GITHUB_TOKEN, reading APP_ID and APP_PRIVATE_KEY.
+	// GITHUB_TOKEN. The App's client id is GitHubAppClientID; its private key
+	// is an environment secret, never a repository one.
 	//
-	// It exists for one reason: GITHUB_TOKEN is a GitHub App installation token
+	// It exists for two reasons. GITHUB_TOKEN is a GitHub App installation token
 	// without the `workflows` permission, and that permission is not grantable
-	// — there is no `workflows:` key for a workflow's permissions block. So
+	// — there is no `workflows:` key for a workflow's permissions block — so
 	// merging any PR that touches .github/workflows/** is refused outright,
-	// which is every github-actions bump Dependabot ever opens. Those pile up
-	// forever without this.
+	// which is every github-actions bump Dependabot ever opens. And Dependabot
+	// ignores `@dependabot rebase` from a comment authored by GITHUB_TOKEN
+	// ("only users with push access can use that command"), so a PR left behind
+	// by strict required checks is never rebased.
+	//
+	// The credentials live in the AutoMergeEnvironment environment, whose
+	// deployment branches are restricted to the default branch: a job on any
+	// other ref is refused before it can read them, so a pushed branch cannot
+	// exfiltrate the key. `gt repo settings apply` creates the environment, its branch
+	// policy and the client-id variable; the private key it never writes.
 	//
 	// Off by default: it needs an App installed on the org, so it cannot be
 	// assumed. Where it is unset, the job keeps working on GITHUB_TOKEN and
 	// keeps reporting workflow-touching PRs as needing a human.
 	GitHubApp bool `yaml:"github_app" json:"github_app"`
+	// GitHubAppClientID is the App's client id. It is public, so it lives in the
+	// spec and gt writes it to the environment as the APP_CLIENT_ID variable.
+	GitHubAppClientID string `yaml:"github_app_client_id,omitempty" json:"github_app_client_id,omitempty"`
 }
 
 // Lydite is the shared code-quality and security gate. Every governed repo
@@ -412,6 +424,11 @@ var (
 // check name carries no "<caller> / " prefix.
 const GateCheckJob = "ci-gate"
 
+// AutoMergeEnvironment is the GitHub environment holding the App credentials
+// the auto-merge job reads. reusable-dependabot-auto-merge.yml receives it as an
+// input from the rendered caller, so the name is defined here once.
+const AutoMergeEnvironment = "dependabot-merge"
+
 // LyditeReferralContext is the commit-status context lydite's referral step
 // publishes its verdict under, and the second check branch protection requires
 // wherever lydite is enabled. A "refer" verdict never fails the job, so this
@@ -680,6 +697,9 @@ func validateAutoMerge(a DependabotAutoMerge) error {
 	}
 	if err := validateCron(a.Schedule); err != nil {
 		return fmt.Errorf("dependabot_auto_merge.schedule: %w", err)
+	}
+	if a.GitHubApp && strings.TrimSpace(a.GitHubAppClientID) == "" {
+		return fmt.Errorf("dependabot_auto_merge.github_app_client_id is required when github_app is true")
 	}
 	return nil
 }

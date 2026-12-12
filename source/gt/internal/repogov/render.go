@@ -253,6 +253,9 @@ type templateData struct {
 	SyncSchedule         string
 	AutoMergeSchedule    string
 	MaxBump              string
+	// AutoMergeEnvironment is the environment the auto-merge job runs in, empty
+	// where no GitHub App is configured so the job joins none.
+	AutoMergeEnvironment string
 	PRTitleEnforced      bool
 	CooldownDays         int
 	PRLimit              int
@@ -335,11 +338,21 @@ func buildData(in Input) templateData {
 		SyncSchedule:         SyncSchedule,
 		AutoMergeSchedule:    in.Spec.DependabotAutoMerge.Schedule,
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
+		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,
 		PRLimit:              DependabotPRLimit,
 		Entries:              entries,
 	}
+}
+
+// autoMergeEnvironment is the environment the auto-merge job joins: the one
+// holding the App credentials when the spec opts into an App, none otherwise.
+func autoMergeEnvironment(spec repospec.Spec) string {
+	if spec.DependabotAutoMerge.Enabled && spec.DependabotAutoMerge.GitHubApp {
+		return repospec.AutoMergeEnvironment
+	}
+	return ""
 }
 
 // workflowRef builds a `uses:` reference to one of gt's reusable workflows.

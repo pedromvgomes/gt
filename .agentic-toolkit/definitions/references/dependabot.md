@@ -25,6 +25,7 @@ dependabot_auto_merge:
   max_bump: minor        # patch | minor | major — above this, a human reviews
   delete_branch: true
   github_app: false
+  github_app_client_id: ""   # required when github_app is true
 ```
 
 Three details in that workflow are load-bearing and easy to undo:
@@ -78,10 +79,15 @@ Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
 base branch" and skipped, and the path asks Dependabot to rebase it by
 commenting exactly `@dependabot rebase`: the workflow once per `BEHIND` PR per
-run (a failed comment does not fail the job; it needs `pull-requests: write`,
-which the job holds), `merge-pending` only with `--merge`
-(`repogov.RequestRebase`). Only Dependabot PRs are ever listed, so no other
-author's PR is commented on.
+run (a failed comment does not fail the job), `merge-pending` only with
+`--merge` (`repogov.RequestRebase`, which runs as you). Only Dependabot PRs are
+ever listed, so no other author's PR is commented on.
+
+**The comment's author matters.** Dependabot answers a comment authored by
+`GITHUB_TOKEN` (`github-actions[bot]`) with "only users with push access can use
+that command" and does nothing. So the workflow posts it with the App token, and
+without an App it skips the comment and says why instead of posting a request
+that can never work.
 
 ## The workflow-scope gap
 
@@ -95,15 +101,36 @@ and no `permissions:` key grants the scope. So:
 
 Two escapes, and no long-lived token anywhere:
 
-- `dependabot_auto_merge.github_app: true` mints a token from a GitHub App
-  (`APP_CLIENT_ID` / `APP_PRIVATE_KEY`). Opting in without the secret **fails
-  the run** rather than degrading — falling back to `GITHUB_TOKEN` would look
-  green while doing exactly what the opt-in was meant to stop.
+- `dependabot_auto_merge.github_app: true` mints a token from a GitHub App. It
+  also makes `@dependabot rebase` effective (see above). Opting in without the
+  credentials **fails the run** rather than degrading — falling back to
+  `GITHUB_TOKEN` would look green while doing exactly what the opt-in was meant
+  to stop. App permissions: contents and pull requests write; workflows write
+  only to merge PRs that touch `.github/workflows/**`.
 - `gt repo fleet merge-pending --owner <name> [--merge]` runs locally with your
   own credentials, applying the same eligibility gates as the in-repo job so
   the escalation path cannot be used to bypass them.
 
-Secrets are **declared, not inherited**: `secrets: inherit` is documented as
-working within one organization or enterprise, and gt lives under a different
-owner than the repositories calling it. The lydite stage lost its Codecov
-token to exactly that, silently.
+## Where the App credentials live
+
+In the `dependabot-merge` **environment**, never in repository or organisation
+secrets, which any branch a contributor can push may read through a workflow it
+edits. The environment's deployment branches are limited to the default branch,
+so a job on any other ref is refused before a step runs.
+
+- The rendered caller passes `with: environment: dependabot-merge` and **no
+  secrets**; a caller job cannot join an environment, so the reusable
+  workflow's job does. With no App the input is empty and the job joins none
+  (an environment reference would otherwise record a deployment per run).
+- `gt repo settings apply` creates the environment (`environment.go`), restricts
+  it with a **custom** branch policy naming the default branch — not "protected
+  branches only", which keys on classic protection gt does not write — removes
+  any other branch policy, and writes the `APP_CLIENT_ID` variable from
+  `github_app_client_id`. A reviewer or wait timer a human added is carried
+  through the PUT, which would otherwise reset them.
+- The private key is **never written by gt**. GitHub cannot hold an empty
+  secret, and a placeholder would pass the presence check and then fail inside
+  `create-github-app-token` with a misleading error. `settings diff`
+  reports `APP_PRIVATE_KEY` as unset with the command that sets
+  it: `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`.
+- Turning `github_app` off leaves the environment and its secrets in place.

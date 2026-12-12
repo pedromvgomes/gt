@@ -748,7 +748,24 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 		}
 	}
 
+	if wantsAutoMergeEnvironment(spec) {
+		env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, environmentChanges(spec, env)...)
+	}
+
 	return changes, nil
+}
+
+// applyRepoExtras writes the settings that live outside the repository object
+// and the ruleset: lydite's relay variable and the auto-merge environment.
+func applyRepoExtras(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
+	if err := applyLyditeRelay(ctx, gh, spec, owner, name); err != nil {
+		return err
+	}
+	return applyAutoMergeEnvironment(ctx, gh, spec, owner, name)
 }
 
 // SettingsApply pushes the desired merge settings and gt's ruleset.
@@ -774,7 +791,7 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 	bp := spec.Settings.BranchProtection
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
 	if errors.Is(err, ErrRulesetsUnavailable) {
-		return applyLyditeRelay(ctx, gh, spec, owner, name)
+		return applyRepoExtras(ctx, gh, spec, owner, name)
 	}
 	if err != nil {
 		return err
@@ -867,7 +884,7 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 		}
 	}
 
-	return applyLyditeRelay(ctx, gh, spec, owner, name)
+	return applyRepoExtras(ctx, gh, spec, owner, name)
 }
 
 func sameStrings(a, b []string) bool {

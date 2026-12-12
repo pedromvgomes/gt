@@ -1,0 +1,251 @@
+package tests
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/pedromvgomes/gt/v3/internal/repogov"
+	"github.com/pedromvgomes/gt/v3/internal/repospec"
+)
+
+const (
+	envClientID = "Iv-test-client"
+	envBase     = "repos/pedromvgomes/demo/environments"
+	envSelf     = envBase + "/" + repospec.AutoMergeEnvironment
+)
+
+func appSpec() repospec.Spec {
+	spec := repospec.Default()
+	spec.DependabotAutoMerge.GitHubApp = true
+	spec.DependabotAutoMerge.GitHubAppClientID = envClientID
+	return spec
+}
+
+// environmentGH is a repository whose auto-merge environment already matches
+// appSpec(), key included.
+func environmentGH(t *testing.T) *fakeGH {
+	t.Helper()
+	gh := alignedGH(t)
+	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"main","type":"branch"}]}`
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"APP_PRIVATE_KEY"}]}`
+	return gh
+}
+
+func envChange(changes []repogov.SettingChange, substr string) (repogov.SettingChange, bool) {
+	for _, c := range changes {
+		if strings.Contains(c.Field, substr) {
+			return c, true
+		}
+	}
+	return repogov.SettingChange{}, false
+}
+
+func writes(gh *fakeGH, substr string) []string {
+	var out []string
+	for _, c := range gh.calls {
+		if strings.Contains(c, substr) && (strings.Contains(c, "--method") || strings.Contains(c, "--input")) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestEnvironmentUntouchedWithoutAnApp(t *testing.T) {
+	gh := alignedGH(t)
+	changes, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for _, c := range gh.calls {
+		if strings.Contains(c, "environments") {
+			t.Errorf("an environment was queried without an App: %s", c)
+		}
+	}
+}
+
+func TestEnvironmentDiffCleanWhenAligned(t *testing.T) {
+	changes, err := repogov.SettingsDiff(context.Background(), environmentGH(t), appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+}
+
+func TestEnvironmentDiffReportsAnAbsentEnvironment(t *testing.T) {
+	gh := alignedGH(t)
+	gh.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, field := range []string{"environment dependabot-merge", "variable APP_CLIENT_ID", "secret APP_PRIVATE_KEY"} {
+		if _, ok := envChange(changes, field); !ok {
+			t.Errorf("no change naming %q in %v", field, changes)
+		}
+	}
+	for _, c := range gh.calls {
+		if strings.Contains(c, envSelf) {
+			t.Errorf("sub-resources of an absent environment were queried: %s", c)
+		}
+	}
+}
+
+// A missing private key is reported with the command that sets it, and gt never
+// writes it.
+func TestEnvironmentReportsAMissingPrivateKeyAndNeverWritesIt(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
+	if !ok || !strings.Contains(c.Want, "gh secret set APP_PRIVATE_KEY --env dependabot-merge") {
+		t.Fatalf("changes = %v, want the key reported with its command", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "/secrets"); len(w) != 0 {
+		t.Errorf("apply wrote a secret: %v", w)
+	}
+}
+
+// "Protected branches only" keys on classic protection, which gt does not
+// write, so only a custom policy counts as restricted.
+func TestEnvironmentDiffRejectsProtectedBranchesOnly(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if _, ok := envChange(changes, "deployment branches"); !ok {
+		t.Errorf("changes = %v, want the unrestricted branches reported", changes)
+	}
+}
+
+func TestEnvironmentApplyCreatesEverythingExceptTheKey(t *testing.T) {
+	gh := alignedGH(t)
+	gh.responses[envBase+"?per_page=100"] = `{"environments":[]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	put := writes(gh, "--method PUT "+envSelf)
+	if len(put) != 1 {
+		t.Fatalf("environment PUTs = %v, want one", put)
+	}
+	var body struct {
+		Policy struct {
+			Protected bool `json:"protected_branches"`
+			Custom    bool `json:"custom_branch_policies"`
+		} `json:"deployment_branch_policy"`
+	}
+	for i, c := range gh.calls {
+		if c == put[0] {
+			if err := json.Unmarshal(gh.inputs[i], &body); err != nil {
+				t.Fatalf("PUT body: %v", err)
+			}
+		}
+	}
+	if body.Policy.Protected || !body.Policy.Custom {
+		t.Errorf("deployment_branch_policy = %+v, want custom policies only", body.Policy)
+	}
+	if w := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 1 {
+		t.Errorf("branch policy POSTs = %v, want one", w)
+	}
+	vars := writes(gh, "--method POST "+envSelf+"/variables")
+	if len(vars) != 1 {
+		t.Fatalf("variable POSTs = %v, want one", vars)
+	}
+	for i, c := range gh.calls {
+		if c == vars[0] && !strings.Contains(string(gh.inputs[i]), envClientID) {
+			t.Errorf("variable body = %s, want the client id", gh.inputs[i])
+		}
+	}
+	if w := writes(gh, "/secrets"); len(w) != 0 {
+		t.Errorf("apply wrote a secret: %v", w)
+	}
+}
+
+// A policy admitting another branch defeats the environment, so it is removed.
+func TestEnvironmentApplyRemovesPoliciesForOtherBranches(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[
+	  {"id":7,"name":"main","type":"branch"},{"id":8,"name":"feature/*","type":"branch"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if _, ok := envChange(changes, "branch policies"); !ok {
+		t.Errorf("changes = %v, want the extra policy reported", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/8"); len(w) != 1 {
+		t.Errorf("deletes of the extra policy = %v, want one", w)
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/7"); len(w) != 0 {
+		t.Errorf("the main policy was deleted: %v", w)
+	}
+}
+
+// A reviewer or wait timer a human added is carried through the PUT rather than
+// reset by it.
+func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
+	  "protection_rules":[
+	    {"type":"wait_timer","wait_timer":5},
+	    {"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"User","reviewer":{"id":42}}]}]}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method PUT "+envSelf) {
+			got := string(gh.inputs[i])
+			for _, want := range []string{`"wait_timer":5`, `"prevent_self_review":true`, `"id":42`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("PUT body = %s, want it to carry %s", got, want)
+				}
+			}
+			return
+		}
+	}
+	t.Error("no environment PUT")
+}
+
+func TestEnvironmentApplyUpdatesADriftedClientID(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"stale"}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "--method PATCH "+envSelf+"/variables/APP_CLIENT_ID"); len(w) != 1 {
+		t.Errorf("variable PATCHes = %v, want one", w)
+	}
+}
+
+func TestGitHubAppRequiresAClientID(t *testing.T) {
+	spec := repospec.Default()
+	spec.DependabotAutoMerge.GitHubApp = true
+	if err := repospec.Validate(spec); err == nil || !strings.Contains(err.Error(), "github_app_client_id") {
+		t.Errorf("Validate() = %v, want a github_app_client_id error", err)
+	}
+}
