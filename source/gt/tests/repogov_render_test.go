@@ -542,6 +542,28 @@ func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
 			t.Errorf("reusable workflow lacks %q", want)
 		}
 	}
+	// A caller that forwards these secrets is rejected by GitHub unless the
+	// called workflow declares them.
+	var wf struct {
+		On struct {
+			WorkflowCall struct {
+				Secrets map[string]struct {
+					Required bool `yaml:"required"`
+				} `yaml:"secrets"`
+			} `yaml:"workflow_call"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(body, &wf); err != nil {
+		t.Fatalf("unmarshal reusable workflow: %v", err)
+	}
+	for _, name := range []string{"APP_CLIENT_ID", "APP_PRIVATE_KEY"} {
+		s, ok := wf.On.WorkflowCall.Secrets[name]
+		if !ok {
+			t.Errorf("workflow_call does not declare secret %s", name)
+		} else if s.Required {
+			t.Errorf("workflow_call secret %s must be optional", name)
+		}
+	}
 	// The rebase request must be made as the App: Dependabot refuses a comment
 	// authored by GITHUB_TOKEN.
 	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr comment`) {

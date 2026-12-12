@@ -27,6 +27,17 @@ on:
           default branch, so a job on any other ref never sees the key.
         type: string
         default: ""
+    # Declared so a caller that forwards them still validates: GitHub rejects a
+    # caller passing a secret the called workflow does not define. They are
+    # never read; the job uses the environment's variable APP_CLIENT_ID and
+    # secret APP_PRIVATE_KEY.
+    secrets:
+      APP_CLIENT_ID:
+        description: Accepted for caller compatibility; the environment's APP_CLIENT_ID variable is used instead.
+        required: false
+      APP_PRIVATE_KEY:
+        description: Accepted for caller compatibility; the environment's APP_PRIVATE_KEY secret is used instead.
+        required: false
 
 permissions:
   contents: read
