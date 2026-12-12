@@ -336,15 +336,17 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 
 	if !env.exists || !env.restricted {
 		payload := map[string]any{
-			"wait_timer":          env.waitTimer,
-			"prevent_self_review": env.preventSelf,
+			"wait_timer": env.waitTimer,
 			"deployment_branch_policy": map[string]any{
 				"protected_branches":     false,
 				"custom_branch_policies": true,
 			},
 		}
+		// GitHub answers 422 to prevent_self_review, even false, on an environment
+		// with no required reviewers, so it travels only with them.
 		if len(env.reviewers) > 0 {
 			payload["reviewers"] = env.reviewers
+			payload["prevent_self_review"] = env.preventSelf
 		}
 		if err := sendJSON(ctx, gh, "PUT", environmentPath(owner, name)+"/"+repospec.AutoMergeEnvironment, payload); err != nil {
 			return fmt.Errorf("create environment %s: %w", repospec.AutoMergeEnvironment, err)
