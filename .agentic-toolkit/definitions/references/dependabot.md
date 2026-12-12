@@ -127,6 +127,12 @@ so a job on any other ref is refused before a step runs.
   repository-level key: the reusable workflow declares those secrets only so
   such a caller validates, and its `HAS_*` presence flags are gated on
   `inputs.environment != ''`.
+- That gate refuses only a caller naming no environment. The guarantee holds
+  only when the key lives **solely** in the environment and the environment
+  carries gt's default-branch policy: a named environment with no secret, or no
+  policy (a mistyped name GitHub creates on first reference), falls back to a
+  forwarded repository-level key and mints on any ref. The key must not also
+  exist as a repository or organisation secret.
 - `gt repo settings apply` creates the environment (`environment.go`), restricts
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes

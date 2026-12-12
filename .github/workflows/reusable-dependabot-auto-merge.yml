@@ -23,22 +23,26 @@ on:
         description: >-
           Environment holding the GitHub App credentials (variable
           APP_CLIENT_ID, secret APP_PRIVATE_KEY). Empty runs the job on
-          GITHUB_TOKEN alone. Its deployment branches should be limited to the
-          default branch, so a job on any other ref never sees the key.
+          GITHUB_TOKEN alone. Limit its deployment branches to the default
+          branch and keep the key only here; see the note on the secrets below.
         type: string
         default: ""
     # Declared only so a caller that forwards them validates: GitHub rejects a
-    # caller passing a secret the called workflow does not define. With no
-    # environment joined, `secrets.APP_PRIVATE_KEY` is whatever the caller
-    # forwarded — a repository-level key readable from any ref — so the job
-    # reads the credentials only when `inputs.environment` is set. Inside an
-    # environment, its own secret takes precedence over a forwarded one.
+    # caller passing a secret the called workflow does not define.
+    #
+    # The `inputs.environment != ''` gate refuses only a caller that names no
+    # environment. When one is named but holds no APP_PRIVATE_KEY, a forwarded
+    # secret of that name is used, and the workflow cannot tell it from an
+    # environment secret. The environment's deployment-branch policy, not this
+    # workflow, keeps the key off other refs, and only when the key lives solely
+    # in the environment: a key held as a repository or organisation secret is
+    # readable from any branch whatever this workflow does.
     secrets:
       APP_CLIENT_ID:
         description: Accepted so a forwarding caller validates; the job reads the environment's APP_CLIENT_ID variable, and only when inputs.environment is set.
         required: false
       APP_PRIVATE_KEY:
-        description: Accepted so a forwarding caller validates; the job reads APP_PRIVATE_KEY only when inputs.environment is set, where the environment's secret takes precedence.
+        description: Accepted so a forwarding caller validates; the job reads APP_PRIVATE_KEY only when inputs.environment is set, and the environment's secret takes precedence over a forwarded one.
         required: false
 
 permissions:
@@ -49,19 +53,18 @@ jobs:
     name: Auto-merge eligible Dependabot PRs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Joined only when the caller names one. The environment's secrets are
-    # readable here, and only on a ref its deployment-branch policy allows.
+    # Joined only when the caller names one. Its secrets are readable here only
+    # on a ref its deployment-branch policy allows; see the note on the
+    # declared secrets for what that does not cover.
     environment: ${{ inputs.environment }}
     # Lifted to job env because `secrets` is NOT a context a step-level `if:`
     # can read — GitHub rejects the whole workflow at parse time for it, which
     # takes down every caller rather than just the one that opted in. `env` is
     # readable there, so the presence checks go through these instead.
     #
-    # Both are false unless an environment is joined. Without one,
-    # `secrets.APP_PRIVATE_KEY` is a forwarded repository-level secret, and
-    # minting from it hands the App to every ref the environment's
-    # default-branch policy exists to refuse; the credentials check fails
-    # instead.
+    # Both are false unless an environment is named, and the credentials check
+    # fails instead. Naming one does not prove the key came from it; see the
+    # note on the declared secrets.
     env:
       HAS_CLIENT_ID: ${{ inputs.environment != '' && vars.APP_CLIENT_ID != '' }}
       HAS_PRIVATE_KEY: ${{ inputs.environment != '' && secrets.APP_PRIVATE_KEY != '' }}
