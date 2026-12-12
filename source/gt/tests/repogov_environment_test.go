@@ -548,3 +548,117 @@ func TestEnvironmentFailureOnALaterPageIsAnError(t *testing.T) {
 		})
 	}
 }
+
+// customPoliciesGH refuses to list deployment policies until an environment PUT
+// turns custom policies on, the most GitHub can be expected to do for an
+// environment that allows every branch.
+type customPoliciesGH struct {
+	*fakeGH
+	listing string // the error key removed by the PUT
+}
+
+func (g *customPoliciesGH) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return g.RunWithInput(ctx, nil, args...)
+}
+
+func (g *customPoliciesGH) RunWithInput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.fakeGH.RunWithInput(ctx, stdin, args...)
+	if strings.Contains(strings.Join(args, " "), "--method PUT "+envSelf) {
+		delete(g.errors, g.listing)
+	}
+	return out, err
+}
+
+// unrestrictedGH holds an auto-merge environment that allows every branch and
+// whose policy listing fails until the environment is restricted.
+func unrestrictedGH(t *testing.T) *customPoliciesGH {
+	t.Helper()
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":null}]}`
+	listing := envSelf + "/deployment-branch-policies?per_page"
+	gh.errors[listing] = errors.New("gh: HTTP 404")
+	return &customPoliciesGH{fakeGH: gh, listing: listing}
+}
+
+func callIndex(gh *fakeGH, substr string) int {
+	for i, c := range gh.calls {
+		if strings.Contains(c, substr) {
+			return i
+		}
+	}
+	return -1
+}
+
+// An environment allowing every branch is restricted even when its policies
+// cannot be listed before it is: they are read only once custom policies are on.
+func TestEnvironmentUnrestrictedIsConvergedWhenItsPoliciesCannotBeListed(t *testing.T) {
+	gh := unrestrictedGH(t)
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if _, ok := envChange(changes, "deployment branches"); !ok {
+		t.Errorf("changes = %v, want the unrestricted branches reported", changes)
+	}
+	if c, ok := envChange(changes, "branch policies"); ok {
+		t.Errorf("changes report unread policies: %v", c)
+	}
+	gh.calls = nil
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	put := callIndex(gh.fakeGH, "--method PUT "+envSelf)
+	list := callIndex(gh.fakeGH, envSelf+"/deployment-branch-policies?per_page")
+	if put < 0 {
+		t.Fatal("no environment PUT")
+	}
+	if list < put {
+		t.Errorf("policies listed at call %d, want after the PUT at call %d", list, put)
+	}
+	if w := writes(gh.fakeGH, "--method POST "+envSelf+"/deployment-branch-policies"); len(w) != 0 {
+		t.Errorf("branch policy POSTs = %v, want none: main is listed after the PUT", w)
+	}
+}
+
+// Policies kept from an earlier custom configuration come back into force with
+// the PUT, so any admitting another branch is deleted.
+func TestEnvironmentApplyRemovesStalePoliciesOfAnUnrestrictedEnvironment(t *testing.T) {
+	gh := unrestrictedGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[
+	  {"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh.fakeGH, "--method DELETE "+envSelf+"/deployment-branch-policies/8"); len(w) != 1 {
+		t.Errorf("deletes of the stale policy = %v, want one", w)
+	}
+	if w := writes(gh.fakeGH, "--method DELETE "+envSelf+"/deployment-branch-policies/7"); len(w) != 0 {
+		t.Errorf("the main policy was deleted: %v", w)
+	}
+}
+
+// A restricted environment's policies are read with the environment, and apply
+// writes nothing to the environment itself.
+func TestEnvironmentRestrictedPoliciesAreReadWithTheEnvironment(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[
+	  {"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "branch policies")
+	if !ok || c.Got != "main, release/*" {
+		t.Errorf("changes = %v, want both listed policies reported", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "--method PUT "+envSelf); len(w) != 0 {
+		t.Errorf("environment PUTs = %v, want none", w)
+	}
+	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/8"); len(w) != 1 {
+		t.Errorf("deletes of the extra policy = %v, want one", w)
+	}
+}

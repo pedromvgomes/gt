@@ -185,20 +185,13 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 		}
 	}
 
-	err = listPages(ctx, gh, environmentPath(owner, name, "deployment-branch-policies"), "branch_policies",
-		func(page []listedPolicy) bool {
-			for _, p := range page {
-				// A policy listed without a type is a branch policy, the API's default.
-				typ := p.Type
-				if typ == "" {
-					typ = "branch"
-				}
-				env.policies = append(env.policies, deploymentPolicy{id: p.ID, name: p.Name, typ: typ})
-			}
-			return false
-		})
-	if err != nil {
-		return env, fmt.Errorf("list deployment branch policies: %w", err)
+	// The policies of an environment without custom policies are not read: the
+	// listing is not assured to answer for one, and they govern nothing until
+	// apply's PUT turns custom policies on, after which apply reads them itself.
+	if env.restricted {
+		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
+			return env, err
+		}
 	}
 
 	err = listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
@@ -225,6 +218,28 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 		return env, fmt.Errorf("list environment secrets: %w", err)
 	}
 	return env, nil
+}
+
+// readDeploymentPolicies lists every deployment policy of the environment, in
+// listing order.
+func readDeploymentPolicies(ctx context.Context, gh GH, owner, name string) ([]deploymentPolicy, error) {
+	var policies []deploymentPolicy
+	err := listPages(ctx, gh, environmentPath(owner, name, "deployment-branch-policies"), "branch_policies",
+		func(page []listedPolicy) bool {
+			for _, p := range page {
+				// A policy listed without a type is a branch policy, the API's default.
+				typ := p.Type
+				if typ == "" {
+					typ = "branch"
+				}
+				policies = append(policies, deploymentPolicy{id: p.ID, name: p.Name, typ: typ})
+			}
+			return false
+		})
+	if err != nil {
+		return nil, fmt.Errorf("list deployment branch policies: %w", err)
+	}
+	return policies, nil
 }
 
 func (e liveEnvironment) hasSecret(name string) bool {
@@ -263,8 +278,10 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 			Got: "any branch, or protected branches",
 		})
 	}
-	// Exactly one policy, admitting the default branch and nothing else.
-	if len(env.policies) != 1 || !env.policies[0].admitsBranch(branch) {
+	// Exactly one policy, admitting the default branch and nothing else. An
+	// unrestricted environment's policies are unread, so the deployment-branches
+	// change above stands for them.
+	if env.restricted && (len(env.policies) != 1 || !env.policies[0].admitsBranch(branch)) {
 		got := "(none)"
 		if len(env.policies) > 0 {
 			listed := make([]string, len(env.policies))
@@ -330,6 +347,12 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		}
 		if err := sendJSON(ctx, gh, "PUT", environmentPath(owner, name)+"/"+repospec.AutoMergeEnvironment, payload); err != nil {
 			return fmt.Errorf("create environment %s: %w", repospec.AutoMergeEnvironment, err)
+		}
+		// Read with custom policies on, so the listing answers and still holds
+		// any policy kept from an earlier custom configuration, which the PUT
+		// has just put back in force.
+		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
+			return err
 		}
 	}
 
