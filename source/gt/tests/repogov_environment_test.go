@@ -118,6 +118,9 @@ func TestEnvironmentReportsAMissingPrivateKeyAndNeverWritesIt(t *testing.T) {
 	if !ok || !strings.Contains(c.Want, "gh secret set APP_PRIVATE_KEY --env dependabot-merge") {
 		t.Fatalf("changes = %v, want the key reported with its command", changes)
 	}
+	if !strings.Contains(c.Want, "never also stored as a repository or organisation secret") {
+		t.Errorf("Want = %q, want the rule that the key is held nowhere else", c.Want)
+	}
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}

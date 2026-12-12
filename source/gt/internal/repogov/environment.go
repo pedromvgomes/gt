@@ -318,7 +318,8 @@ func clientIDHint() string {
 }
 
 func privateKeyHint() string {
-	return fmt.Sprintf("set with: gh secret set %s --env %s", AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
+	return fmt.Sprintf("set with: gh secret set %s --env %s, from a new App private key never also stored as a repository or organisation secret",
+		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
 }
 
 // applyAutoMergeEnvironment converges the environment, its branch policy and

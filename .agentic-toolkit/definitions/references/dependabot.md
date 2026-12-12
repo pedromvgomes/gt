@@ -161,7 +161,9 @@ so a job on any other ref is refused before a step runs.
   secret, and a placeholder would pass the presence check and then fail inside
   `create-github-app-token` with a misleading error. `settings diff`
   reports `APP_PRIVATE_KEY` as unset with the command that sets
-  it: `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`.
+  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, and
+  the rule that the key is a new one never also stored as a repository or
+  organisation secret.
 - On a plan without rulesets (a private repository on a free plan) there are no
   environments with branch policies either, so `settings apply` skips the
   environment, `settings diff` does not report it, and the warning says the App

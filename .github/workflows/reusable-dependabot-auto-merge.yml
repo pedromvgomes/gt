@@ -172,8 +172,9 @@ jobs:
             echo "  2. set dependabot_auto_merge.github_app_client_id in .gt-repo.yaml;"
             echo "  3. run 'gt repo settings apply' to create the environment, its default-branch policy"
             echo "     and the APP_CLIENT_ID variable;"
-            echo "  4. generate a new private key for the App (never reuse one held anywhere else) and store"
-            echo "     it with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
+            echo "  4. generate a new private key for the App (never one also stored as a repository or"
+            echo "     organisation secret, in any repository) and store it with"
+            echo "     'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
             echo "  5. delete the repository-level APP_PRIVATE_KEY, since a key held there is readable from"
             echo "     any branch. An App private key mints tokens for every repository the App is installed"
             echo "     on, so this repository stays exposed until every live key of the App is held only in"
@@ -183,7 +184,9 @@ jobs:
             echo "     selected repositories is only a transitional step."
           else
             echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
-            echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}')."
+            echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}'"
+            echo "from a new private key for the App, never one also stored as a repository or organisation"
+            echo "secret, in any repository)."
           fi
           echo "Or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
           exit 1
