@@ -166,8 +166,15 @@ jobs:
         run: |
           echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
           if [[ -z "$ENVIRONMENT" ]]; then
-            echo "The caller passed no environment, and forwarded secrets are not read outside one;"
-            echo "run 'gt repo sync' to re-render the caller."
+            echo "The caller passed no environment, and forwarded secrets are not read outside one."
+            echo "Migrate to the dependabot-merge environment, in order:"
+            echo "  1. run 'gt repo sync' so the caller passes 'environment: dependabot-merge' and no secrets;"
+            echo "  2. set dependabot_auto_merge.github_app_client_id in .gt-repo.yaml;"
+            echo "  3. run 'gt repo settings apply' to create the environment, its default-branch policy"
+            echo "     and the APP_CLIENT_ID variable;"
+            echo "  4. store the key with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge';"
+            echo "  5. delete any repository- or organisation-level APP_PRIVATE_KEY, since a key held there"
+            echo "     is readable from any branch."
           else
             echo "Environment '${ENVIRONMENT}' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
             echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env ${ENVIRONMENT}')."
