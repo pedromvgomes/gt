@@ -328,6 +328,25 @@ func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 	t.Error("no environment PUT")
 }
 
+func TestEnvironmentApplyMatchesTheListedNameCaseInsensitively(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"Dependabot-Merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
+	  "protection_rules":[{"type":"wait_timer","wait_timer":5}]}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method PUT "+envSelf) {
+			if got := string(gh.inputs[i]); !strings.Contains(got, `"wait_timer":5`) {
+				t.Errorf("PUT body = %s, want it to carry \"wait_timer\":5", got)
+			}
+			return
+		}
+	}
+	t.Error("no environment PUT")
+}
+
 func TestEnvironmentApplyUpdatesADriftedClientID(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"stale"}]}`

@@ -157,7 +157,7 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 	var found *listedEnvironment
 	err := listPages(ctx, gh, environmentPath(owner, name), "environments", func(page []listedEnvironment) bool {
 		for i := range page {
-			if page[i].Name == repospec.AutoMergeEnvironment {
+			if strings.EqualFold(page[i].Name, repospec.AutoMergeEnvironment) {
 				found = &page[i]
 				return true
 			}
