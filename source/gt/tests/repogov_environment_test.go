@@ -1410,8 +1410,18 @@ func TestSettingsApplyAddsTheBranchPolicyBeforeRemovingSupersededRulesets(t *tes
 	if err == nil || !strings.Contains(err.Error(), "ruleset delete refused") {
 		t.Fatalf("SettingsApply() error = %v, want the failed ruleset delete", err)
 	}
-	if !postedPolicy(fake, "trunk") {
-		t.Errorf("calls = %v, want a trunk policy added before the ruleset delete failed", fake.calls)
+	policy, del := -1, -1
+	for i, c := range fake.calls {
+		switch {
+		case strings.Contains(c, "--method POST "+envSelf+"/deployment-branch-policies") &&
+			strings.Contains(string(fake.inputs[i]), `"trunk"`):
+			policy = i
+		case strings.Contains(c, "--method DELETE repos/pedromvgomes/demo/rulesets/101"):
+			del = i
+		}
+	}
+	if policy < 0 || del < 0 || policy > del {
+		t.Errorf("calls = %v, want the trunk policy POST (index %d) before the ruleset DELETE (index %d)", fake.calls, policy, del)
 	}
 }
 

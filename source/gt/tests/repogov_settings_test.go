@@ -1345,6 +1345,28 @@ func TestLyditeRelayVarOnALaterPageIsFound(t *testing.T) {
 	}
 }
 
+// A relay variable found on a full first page ends the listing: the next page
+// is never requested.
+func TestLyditeRelayVarFoundOnAFullPageStopsTheListing(t *testing.T) {
+	gh := alignedGH(t)
+	delete(gh.responses, "repos/pedromvgomes/demo/actions/variables")
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+		if i == 0 {
+			return `{"name":"` + repogov.LyditeRelayVar + `","value":"` + repogov.LyditeRelayValue + `"}`
+		}
+		return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+	})
+
+	if _, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, c := range gh.calls {
+		if strings.Contains(c, "actions/variables?per_page=100&page=2") {
+			t.Errorf("requested the next page after finding the variable: %q", c)
+		}
+	}
+}
+
 // A failed listing is an error naming the listing, never an absent variable.
 func TestLyditeRelayVarListingFailureIsAnError(t *testing.T) {
 	gh := alignedGH(t)
