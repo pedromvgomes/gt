@@ -82,8 +82,10 @@ repository with a gate has. Each merge to the base leaves every other open
 Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
 base branch" and skipped, and the path brings it up to date: the workflow
-merges the base into the PR branch with `gh pr update-branch` once per `BEHIND`
-PR per run (a failed update does not fail the job), `merge-pending` comments
+merges the base into the PR branch with `gh pr update-branch` for the first
+`BEHIND` PR of a run whose bump `max_bump` allows (a rejected update fails the
+job after the rest of the batch is processed; the 120-second limit on the call
+keeps one stalled update from consuming the job's budget), `merge-pending` comments
 exactly `@dependabot rebase` only with `--merge` (`repogov.RequestRebase`, which
 runs as you). Only Dependabot PRs are ever listed, so no other author's PR is
 touched.
@@ -96,7 +98,12 @@ therefore does not comment: it updates the branch through the API with the App
 token. The App token is required because a push made with `GITHUB_TOKEN` starts
 no workflow runs, so the required checks would never run on the updated branch;
 without an App the job skips the PR and says why. Updating the branch adds a
-merge commit, after which Dependabot no longer rebases that PR itself.
+commit, after which Dependabot no longer rebases or force-pushes that PR itself,
+so a later conflict with the base needs a person: update the branch by hand, or
+comment `@dependabot recreate` to have it rebuilt. For that reason a PR the job
+would never merge (a bump above `max_bump`) is not updated, and only one PR is
+updated per run: each merge to a strict base leaves the others behind again, so
+updating the whole backlog only multiplies CI runs.
 
 ## The workflow-scope gap
 

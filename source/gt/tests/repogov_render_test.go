@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -611,14 +612,6 @@ func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
 	if !checked {
 		t.Error("no credentials check step rendered")
 	}
-	// A behind PR is updated as the App: a push made with GITHUB_TOKEN starts no
-	// workflow runs, and Dependabot refuses a rebase comment from any bot.
-	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr update-branch`) {
-		t.Error("the branch update is not made with the App token")
-	}
-	if strings.Contains(content, `--body "@dependabot rebase"`) {
-		t.Error("the job comments @dependabot rebase, which a bot cannot make take effect")
-	}
 	// Match the YAML input, not the word: a comment explains why app-id is not
 	// used, and a substring check would flag its own rationale.
 	for _, line := range strings.Split(content, "\n") {
@@ -796,7 +789,7 @@ func TestAutoMergeEligibilityAgreesWithParseBump(t *testing.T) {
 		return content[i : i+1+j]
 	}
 	limit := between(`case "$MAX_BUMP" in`, "esac") + "esac\n"
-	classify := between("            ver='", "            merge_args=(--squash)")
+	classify := between("            ver='", "            # BEHIND = mergeable")
 	script := "set -euo pipefail\nMAX_BUMP=$2\nnumber=1\nbase=main\ntitle=$1\n" +
 		limit + "for _ in 1; do\n" + classify + "\necho WOULD_MERGE\ndone\n"
 
@@ -876,5 +869,103 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "gomod", Directory: "/"}}
 	if got := string(renderMap(t, testInput(spec))[".github/dependabot.yml"]); strings.Contains(got, "allow:") {
 		t.Errorf("rendered an empty allow key, which would stop all updates:\n%s", got)
+	}
+}
+
+// runMergeStep executes the rendered merge step against a stub gh that serves
+// the given PR list and records every call, so the test asserts what a behind
+// PR actually reaches rather than what the script's text contains.
+func runMergeStep(t *testing.T, prs, appToken, updateExit, maxBump string) (string, string, error) {
+	t.Helper()
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = appToken != "" }, "o", "r")
+	if err := yaml.Unmarshal(content, &wf); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	var run string
+	for _, st := range wf.Jobs["auto-merge"].Steps {
+		if st.Name == "Merge eligible Dependabot PRs" {
+			run = st.Run
+		}
+	}
+	if run == "" {
+		t.Fatal("no merge step rendered")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := "#!/bin/bash\n" +
+		"case \"$1 $2\" in\n" +
+		"  \"pr list\") printf '%s' \"$FAKE_PRS\" ;;\n" +
+		"  \"pr update-branch\") echo \"update-branch $3 token=$GH_TOKEN\" >> \"$FAKE_CALLS\"; exit \"$FAKE_UPDATE_EXIT\" ;;\n" +
+		"  \"pr merge\") echo \"merge $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"  \"pr comment\") echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"esac\n"
+	timeout := "#!/bin/bash\nshift\nexec \"$@\"\n"
+	for name, body := range map[string]string{"gh": stub, "timeout": timeout} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	work := t.TempDir()
+	cmd := exec.Command("bash", "-c", run)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FAKE_PRS="+prs, "FAKE_CALLS="+calls, "FAKE_UPDATE_EXIT="+updateExit,
+		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
+		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true")
+	out, err := cmd.CombinedOutput()
+	recorded, _ := os.ReadFile(calls)
+	return string(recorded), string(out), err
+}
+
+func behindPR(number int, title string) string {
+	return fmt.Sprintf(`{"number":%d,"title":%q,"mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","isDraft":false,"baseRefName":"main"}`, number, title)
+}
+
+// A behind PR is brought up to date with the App token, because a push made
+// with GITHUB_TOKEN starts no workflow runs and Dependabot refuses a rebase
+// comment from any bot. Only one PR is updated per run, and a PR whose bump
+// the job would never merge is left alone: an update adds a commit, after which
+// Dependabot stops maintaining the branch.
+func TestAutoMergeUpdatesOneBehindPRWithTheAppToken(t *testing.T) {
+	prs := "[" + behindPR(1, "bump foo from 1.2.3 to 1.2.4") + "," +
+		behindPR(2, "bump bar from 1.0.0 to 2.0.0") + "," +
+		behindPR(3, "bump baz from 1.0.0 to 1.0.1") + "]"
+
+	calls, out, err := runMergeStep(t, prs, "app-token", "0", "minor")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if want := "update-branch 1 token=app-token\n"; calls != want {
+		t.Errorf("calls = %q, want %q (one update, no major bump, no comment)\n%s", calls, want, out)
+	}
+
+	calls, out, err = runMergeStep(t, prs, "", "0", "minor")
+	if err != nil {
+		t.Fatalf("merge step without an App: %v\n%s", err, out)
+	}
+	if calls != "" {
+		t.Errorf("without an App the job made calls %q, want none\n%s", calls, out)
+	}
+}
+
+// A rejected branch update fails the job rather than looking like a healthy
+// run, while the rest of the batch is still processed.
+func TestAutoMergeFailsWhenABranchUpdateIsRejected(t *testing.T) {
+	prs := "[" + behindPR(1, "bump foo from 1.2.3 to 1.2.4") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "1", "minor")
+	if err == nil {
+		t.Errorf("merge step succeeded after a rejected update\n%s", out)
+	}
+	if want := "update-branch 1 token=app-token\n"; calls != want {
+		t.Errorf("calls = %q, want %q", calls, want)
 	}
 }

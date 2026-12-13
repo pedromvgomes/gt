@@ -1,7 +1,7 @@
 ---
 about: "Dependabot honours `@dependabot rebase` only from a user with push access; no token the auto-merge job holds, App token included, qualifies"
 saw:
-  - .github/workflows/reusable-dependabot-auto-merge.yml
+  - .github/workflows/dependabot-auto-merge.yml
   - source/gt/internal/repogov/templates/workflows/dependabot-auto-merge.yml.tmpl
   - source/gt/internal/repogov/fleet.go
 ---
