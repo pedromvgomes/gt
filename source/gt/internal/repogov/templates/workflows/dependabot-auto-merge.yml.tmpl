@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           go -C source/gt build -o "${RUNNER_TEMP}/gt" ./cmd/gt
-          echo "${RUNNER_TEMP}" %] "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
 [%- else %]
 
       # Deliberately not `curl .../install.sh | sh`. install.sh verifies the

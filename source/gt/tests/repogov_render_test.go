@@ -640,6 +640,17 @@ func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
 	if !strings.Contains(self, "go -C source/gt build") || strings.Contains(self, "gh release download") {
 		t.Error("the upstream repository does not build gt from its checkout")
 	}
+	// The built binary is only reachable by the next step if its directory is
+	// appended to the path file.
+	if !strings.Contains(self, `echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"`) {
+		t.Error("the upstream build does not put the built gt on the path")
+	}
+	// No rendered file may carry a leftover template delimiter.
+	for _, body := range []string{self, string(renderAutoMerge(t, nil, "o", "r"))} {
+		if strings.Contains(body, "[%") || strings.Contains(body, "%]") {
+			t.Error("rendered workflow contains a template delimiter")
+		}
+	}
 	other := string(renderAutoMerge(t, nil, "o", "r"))
 	if strings.Contains(other, "go -C source/gt build") || !strings.Contains(other, "sha256sum -c") {
 		t.Error("a governed repository does not install a checksum-verified release")
