@@ -359,9 +359,15 @@ const AutoMergeWorkflowPath = WorkflowDir + "/dependabot-auto-merge.yml"
 
 // dependabotExcludePaths lists the files an entry must not update. Only a
 // github-actions entry that scans the workflow directory can see the
-// auto-merge workflow, and only where gt renders it.
+// auto-merge workflow, and only where gt renders it. That is the repository
+// root, whose scan covers .github/workflows, and the workflow directory itself.
+// Paths are relative to the repository root whichever directory the entry
+// names.
 func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []string {
-	if e.Ecosystem != "github-actions" || e.Directory != "/" {
+	if e.Ecosystem != "github-actions" {
+		return nil
+	}
+	if dir := strings.TrimRight(e.Directory, "/"); dir != "" && dir != "/"+WorkflowDir {
 		return nil
 	}
 	if !spec.WantsFile("dependabot-auto-merge") || !spec.DependabotAutoMerge.Enabled {

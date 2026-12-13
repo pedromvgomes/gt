@@ -575,6 +575,41 @@ func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
 			t.Errorf("job env %s = %q, want %q", name, got, want)
 		}
 	}
+	// A check that reports the missing credentials but lets the job go on would
+	// leave the merge step running on GITHUB_TOKEN. The step must exit non-zero,
+	// and nothing may let the job continue past it.
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name            string `yaml:"name"`
+				Run             string `yaml:"run"`
+				ContinueOnError any    `yaml:"continue-on-error"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(content), &wf); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	var checked bool
+	for _, st := range wf.Jobs["auto-merge"].Steps {
+		if st.Name != "Check the App credentials are present" {
+			continue
+		}
+		checked = true
+		if st.ContinueOnError != nil {
+			t.Errorf("credentials check sets continue-on-error: %v", st.ContinueOnError)
+		}
+		out, err := exec.Command("bash", "-c", st.Run).CombinedOutput()
+		if err == nil {
+			t.Errorf("credentials check exits zero:\n%s", out)
+		}
+		if !strings.Contains(string(out), "App credentials are missing") {
+			t.Errorf("credentials check does not say what is missing:\n%s", out)
+		}
+	}
+	if !checked {
+		t.Error("no credentials check step rendered")
+	}
 	// The rebase request must be made as the App: Dependabot refuses a comment
 	// authored by GITHUB_TOKEN.
 	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr comment`) {
@@ -692,6 +727,17 @@ func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
 		}
 	}
 
+	// An entry rooted at the workflow directory scans the same file.
+	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "github-actions", Directory: "/.github/workflows"}}
+	files = renderMap(t, testInput(spec))
+	if err := yaml.Unmarshal(files[".github/dependabot.yml"], &cfg); err != nil {
+		t.Fatalf("unmarshal dependabot.yml: %v", err)
+	}
+	if got := cfg.Updates[0].ExcludePaths; len(got) != 1 || got[0] != autoMergePath {
+		t.Errorf("workflow-directory entry exclude-paths = %v, want [%s]", got, autoMergePath)
+	}
+
+	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "github-actions", Directory: "/"}}
 	spec.DependabotAutoMerge.Enabled = false
 	files = renderMap(t, testInput(spec))
 	if strings.Contains(string(files[".github/dependabot.yml"]), "exclude-paths") {
@@ -699,24 +745,31 @@ func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
 	}
 }
 
-// The workflow's bash pattern and fleet.go's dependabotTitle parse the same
-// titles, so they must agree on what a title means. A compound range matches
-// neither, on purpose.
-func TestAutoMergeTitlePatternAgreesWithParseBump(t *testing.T) {
+// The rendered job and fleet.go's dependabotTitle parse the same titles, so
+// they must agree on whether a bump is eligible under each max_bump. The test
+// runs the rendered job's own classification and limit check, not a copy of it.
+// A compound range matches neither, on purpose.
+func TestAutoMergeEligibilityAgreesWithParseBump(t *testing.T) {
 	content := string(renderAutoMerge(t, nil, "o", "r"))
-	var ver string
-	for _, line := range strings.Split(content, "\n") {
-		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "ver='") {
-			ver = trimmed
+	between := func(from, to string) string {
+		i := strings.Index(content, from)
+		j := strings.Index(content[i+1:], to)
+		if i < 0 || j < 0 {
+			t.Fatalf("rendered workflow lacks %q ... %q", from, to)
 		}
+		return content[i : i+1+j]
 	}
-	if ver == "" {
-		t.Fatal("no ver= pattern in the rendered workflow")
-	}
+	limit := between(`case "$MAX_BUMP" in`, "esac") + "esac\n"
+	classify := between("            ver='", "            merge_args=(--squash)")
+	script := "set -euo pipefail\nMAX_BUMP=$2\nnumber=1\nbase=main\ntitle=$1\n" +
+		limit + "for _ in 1; do\n" + classify + "\necho WOULD_MERGE\ndone\n"
+
+	rank := map[string]int{repospec.BumpPatch: 1, repospec.BumpMinor: 2, repospec.BumpMajor: 3}
 	titles := []string{
 		"bump actions/checkout from 4 to 5",
 		"bump actions/checkout from 4.1 to 4.2.0",
 		"bump foo from 1.2.3 to 1.2.4 in /sub",
+		"bump foo from 1.2.3 to 1.3.0",
 		"update cargo-nextest requirement from =0.9.143 to =0.9.144",
 		"update rails requirement from ~> 1.2 to ~> 2.0",
 		"bump left-pad from ^1.2.3 to ^1.3.0",
@@ -724,53 +777,20 @@ func TestAutoMergeTitlePatternAgreesWithParseBump(t *testing.T) {
 		"update foo requirement from >=1.0,<2.0 to >=1.0,<3.0",
 		"bump something unrelated",
 	}
-	script := ver + `
-title_re="from ${ver} to ${ver}"
-if [[ "$1" =~ $title_re ]]; then echo "${BASH_REMATCH[2]} ${BASH_REMATCH[6]}"; else echo nomatch; fi`
-	for _, title := range titles {
-		out, err := exec.Command("bash", "-c", script, "bash", title).Output()
-		if err != nil {
-			t.Fatalf("bash: %v", err)
-		}
-		got := strings.TrimSpace(string(out))
-		want, ok := repogov.ParseBump(title)
-		if !ok {
-			if got != "nomatch" {
-				t.Errorf("%q: bash matched (%s), ParseBump did not", title, got)
+	for _, max := range []string{repospec.BumpPatch, repospec.BumpMinor, repospec.BumpMajor} {
+		for _, title := range titles {
+			out, err := exec.Command("bash", "-c", script, "bash", title, max).CombinedOutput()
+			if err != nil {
+				t.Fatalf("bash: %v\n%s", err, out)
 			}
-			continue
-		}
-		oldNew := strings.Fields(got)
-		if len(oldNew) != 2 {
-			t.Errorf("%q: bash did not match, ParseBump says %s", title, want)
-			continue
-		}
-		if bump := classifyVersions(oldNew[0], oldNew[1]); bump != want {
-			t.Errorf("%q: bash classifies %s, ParseBump %s", title, bump, want)
+			got := strings.Contains(string(out), "WOULD_MERGE")
+			bump, ok := repogov.ParseBump(title)
+			want := ok && rank[bump] <= rank[max]
+			if got != want {
+				t.Errorf("max_bump=%s %q: workflow eligible=%v, ParseBump says %v (%s)\n%s", max, title, got, want, bump, out)
+			}
 		}
 	}
-}
-
-// classifyVersions mirrors the workflow's own arithmetic: an omitted component
-// counts as zero.
-func classifyVersions(oldV, newV string) string {
-	parts := func(v string) (string, string) {
-		p := strings.Split(v, ".")
-		minor := "0"
-		if len(p) > 1 {
-			minor = p[1]
-		}
-		return p[0], minor
-	}
-	oldMajor, oldMinor := parts(oldV)
-	newMajor, newMinor := parts(newV)
-	switch {
-	case oldMajor != newMajor:
-		return repospec.BumpMajor
-	case oldMinor != newMinor:
-		return repospec.BumpMinor
-	}
-	return repospec.BumpPatch
 }
 
 // Dependabot's default is direct dependencies only, so a pin held indirectly is
