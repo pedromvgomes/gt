@@ -804,6 +804,9 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 	if err != nil {
 		return err
 	}
+	if err := prepareAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
+		return err
+	}
 
 	payload := desiredRuleset(spec)
 

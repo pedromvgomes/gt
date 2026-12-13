@@ -164,7 +164,9 @@ so a job on any other ref is refused before a step runs.
   `settings.branch_protection.branch` and, when they differ, refuse to write the
   environment (diff reports the mismatch): the scheduled job runs on the live
   default, but the ruleset protects the spec's branch, so admitting the live
-  one would release the key to a branch gt does not protect.
+  one would release the key to a branch gt does not protect. Apply checks the
+  default branch before any protection write, and narrows a restricted
+  environment's policies to the spec's branch before the ruleset moves.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports

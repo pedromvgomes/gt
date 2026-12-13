@@ -38,6 +38,49 @@ func environmentGH(t *testing.T) *fakeGH {
 	return gh
 }
 
+// deletingGH drops a deployment policy from every policy listing once its
+// DELETE succeeds, so a later read sees the environment GitHub would hold.
+type deletingGH struct{ *fakeGH }
+
+func (g *deletingGH) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return g.RunWithInput(ctx, nil, args...)
+}
+
+func (g *deletingGH) RunWithInput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.fakeGH.RunWithInput(ctx, stdin, args...)
+	prefix := "--method DELETE " + envSelf + "/deployment-branch-policies/"
+	joined := strings.Join(args, " ")
+	if err != nil || !strings.HasPrefix(strings.TrimPrefix(joined, "api "), prefix) {
+		return out, err
+	}
+	id := strings.TrimPrefix(strings.TrimPrefix(joined, "api "), prefix)
+	for key, listing := range g.responses {
+		if !strings.Contains(key, "/deployment-branch-policies") {
+			continue
+		}
+		var body map[string]json.RawMessage
+		var policies []json.RawMessage
+		if json.Unmarshal([]byte(listing), &body) != nil || json.Unmarshal(body["branch_policies"], &policies) != nil {
+			continue
+		}
+		kept := policies[:0]
+		for _, p := range policies {
+			var entry struct {
+				ID int `json:"id"`
+			}
+			if json.Unmarshal(p, &entry) == nil && fmt.Sprint(entry.ID) == id {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		raw, _ := json.Marshal(kept)
+		body["branch_policies"] = raw
+		rewritten, _ := json.Marshal(body)
+		g.responses[key] = string(rewritten)
+	}
+	return out, nil
+}
+
 func envChange(changes []repogov.SettingChange, substr string) (repogov.SettingChange, bool) {
 	for _, c := range changes {
 		if strings.Contains(c.Field, substr) {
@@ -199,7 +242,7 @@ func TestEnvironmentApplyRemovesPoliciesForOtherBranches(t *testing.T) {
 	if _, ok := envChange(changes, "branch policies"); !ok {
 		t.Errorf("changes = %v, want the extra policy reported", changes)
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/8"); len(w) != 1 {
@@ -226,7 +269,7 @@ func TestEnvironmentTagPolicyNamedAfterTheBranchDoesNotCount(t *testing.T) {
 	if c.Got != "main (tag)" {
 		t.Errorf("Got = %q, want %q", c.Got, "main (tag)")
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	posts := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies")
@@ -267,7 +310,7 @@ func TestEnvironmentApplyKeepsTheBranchPolicyOverATagPolicyOfTheSameName(t *test
 			if _, ok := envChange(changes, "branch policies"); !ok {
 				t.Errorf("changes = %v, want the tag policy reported", changes)
 			}
-			if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 				t.Fatalf("SettingsApply() error = %v", err)
 			}
 			if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9"); len(w) != 1 {
@@ -513,7 +556,7 @@ func TestEnvironmentApplyRemovesAPolicyListedOnALaterPage(t *testing.T) {
 	})
 	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=2"] =
 		`{"total_count":101,"branch_policies":[{"id":9001,"name":"feature/*","type":"branch"}]}`
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9001"); len(w) != 1 {
@@ -678,7 +721,7 @@ func TestEnvironmentRestrictedPoliciesAreReadWithTheEnvironment(t *testing.T) {
 	if !ok || c.Got != "main, release/*" {
 		t.Errorf("changes = %v, want both listed policies reported", changes)
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method PUT "+envSelf); len(w) != 0 {
@@ -877,4 +920,49 @@ func TestEnvironmentApplyRefusesADefaultBranchOtherThanTheSpecBranch(t *testing.
 	if w := writes(gh, envBase); len(w) != 0 {
 		t.Errorf("environment writes on a default-branch mismatch = %v, want none", w)
 	}
+	for _, path := range []string{"repos/pedromvgomes/demo/rulesets", "/protection"} {
+		if w := writes(gh, path); len(w) != 0 {
+			t.Errorf("protection writes on a default-branch mismatch = %v, want none", w)
+		}
+	}
+}
+
+// trunkSpecGH holds a restricted environment admitting main alone while both
+// the spec's branch and the repository's default branch are trunk.
+func trunkSpecGH(t *testing.T) (*fakeGH, repospec.Spec) {
+	t.Helper()
+	gh := trunkDefaultGH(t)
+	spec := appSpec()
+	spec.Settings.BranchProtection.Branch = "trunk"
+	return gh, spec
+}
+
+// The environment loses its main policy before the ruleset moves off main, so
+// main is never admitted to the key without gt's protection, and a failed
+// delete stops apply before any protection is written.
+func TestEnvironmentApplyNarrowsPoliciesBeforeTheRulesetMoves(t *testing.T) {
+	t.Run("delete fails", func(t *testing.T) {
+		gh, spec := trunkSpecGH(t)
+		gh.errors["--method DELETE "+envSelf+"/deployment-branch-policies/7"] = errors.New("gh: HTTP 502")
+		if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err == nil {
+			t.Fatal("SettingsApply() error = nil, want the failed delete reported")
+		}
+		if w := writes(gh, "repos/pedromvgomes/demo/rulesets"); len(w) != 0 {
+			t.Errorf("ruleset writes after a failed policy delete = %v, want none", w)
+		}
+	})
+	t.Run("delete succeeds", func(t *testing.T) {
+		gh, spec := trunkSpecGH(t)
+		if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsApply() error = %v", err)
+		}
+		del := callIndex(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/7")
+		rulesets := writes(gh, "repos/pedromvgomes/demo/rulesets")
+		if del < 0 || len(rulesets) == 0 {
+			t.Fatalf("policy delete at %d, ruleset writes %v, want both", del, rulesets)
+		}
+		if ruleset := callIndex(gh, rulesets[0]); del > ruleset {
+			t.Errorf("main policy deleted at call %d, after the ruleset write at call %d", del, ruleset)
+		}
+	})
 }

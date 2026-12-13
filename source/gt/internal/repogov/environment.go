@@ -385,6 +385,65 @@ func privateKeyHint() string {
 		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
 }
 
+// defaultBranchMismatchError is the refusal for a live default branch other
+// than the spec's branch-protection branch.
+func defaultBranchMismatchError(spec repospec.Spec, liveDefault string) error {
+	branch := spec.Settings.BranchProtection.Branch
+	return fmt.Errorf("environment %s is not written: the spec's branch-protection branch is %s "+
+		"but the repository's default branch is %s; set settings.branch_protection.branch in %s "+
+		"to %s, or switch the default branch back to %s",
+		repospec.AutoMergeEnvironment, branch, liveDefault, repospec.FileName, liveDefault, branch)
+}
+
+// removeOtherPolicies deletes every policy other than one branch policy for
+// branch, each by its own ID: one that admits another branch, or a tag of any
+// name, is the hole this environment exists to close. It reports whether a
+// branch policy for branch remains.
+func removeOtherPolicies(ctx context.Context, gh GH, owner, name string, policies []deploymentPolicy, branch string) (bool, error) {
+	haveBranch := false
+	for _, p := range policies {
+		if !haveBranch && p.admitsBranch(branch) {
+			haveBranch = true
+			continue
+		}
+		path := environmentPath(owner, name, "deployment-branch-policies", fmt.Sprint(p.id))
+		if _, err := gh.Run(ctx, "api", "--method", "DELETE", path); err != nil {
+			return haveBranch, fmt.Errorf("remove deployment policy %q: %w", p.String(), err)
+		}
+	}
+	return haveBranch, nil
+}
+
+// prepareAutoMergeEnvironment runs before gt's ruleset is written. A live
+// default branch other than the spec's branch is refused here, so a stale spec
+// cannot move the ruleset off the branch the environment admits. A restricted
+// environment is narrowed to the spec's branch here too: once the ruleset moves
+// to that branch, a policy still admitting the old one would release the key to
+// a branch gt no longer protects, and a failed delete stops apply before any
+// protection moves. An absent or unrestricted environment is left to
+// applyAutoMergeEnvironment.
+func prepareAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
+	if !wantsAutoMergeEnvironment(spec) {
+		return nil
+	}
+	liveDefault, err := readDefaultBranch(ctx, gh, owner, name)
+	if err != nil {
+		return err
+	}
+	if defaultBranchMismatch(spec, liveDefault) {
+		return defaultBranchMismatchError(spec, liveDefault)
+	}
+	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
+	if err != nil {
+		return err
+	}
+	if !env.exists || !env.restricted {
+		return nil
+	}
+	_, err = removeOtherPolicies(ctx, gh, owner, name, env.policies, spec.Settings.BranchProtection.Branch)
+	return err
+}
+
 // applyAutoMergeEnvironment converges the environment, its branch policy and
 // the client-id variable. It never writes the private key.
 func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
@@ -397,10 +456,7 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		return err
 	}
 	if defaultBranchMismatch(spec, liveDefault) {
-		return fmt.Errorf("environment %s is not written: the spec's branch-protection branch is %s "+
-			"but the repository's default branch is %s; set settings.branch_protection.branch in %s "+
-			"to %s, or switch the default branch back to %s",
-			repospec.AutoMergeEnvironment, branch, liveDefault, repospec.FileName, liveDefault, branch)
+		return defaultBranchMismatchError(spec, liveDefault)
 	}
 	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
 	if err != nil {
@@ -439,19 +495,9 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		}
 	}
 
-	// Every policy other than one branch policy for the default branch is
-	// removed, by its own ID: one that admits another branch, or a tag of any
-	// name, is the hole this environment exists to close.
-	haveBranch := false
-	for _, p := range env.policies {
-		if !haveBranch && p.admitsBranch(branch) {
-			haveBranch = true
-			continue
-		}
-		path := environmentPath(owner, name, "deployment-branch-policies", fmt.Sprint(p.id))
-		if _, err := gh.Run(ctx, "api", "--method", "DELETE", path); err != nil {
-			return fmt.Errorf("remove deployment policy %q: %w", p.String(), err)
-		}
+	haveBranch, err := removeOtherPolicies(ctx, gh, owner, name, env.policies, branch)
+	if err != nil {
+		return err
 	}
 	if !haveBranch {
 		if err := sendJSON(ctx, gh, "POST", environmentPath(owner, name, "deployment-branch-policies"),
