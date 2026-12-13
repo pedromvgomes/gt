@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.2.0 - 2026-12-13
+
+### Fixes
+
+- **dependabot:** create the auto-merge environment and enable the GitHub App for gt (#122) (82928d3)
+
 ## v3.1.4 - 2026-12-12
 
 ### Fixes
