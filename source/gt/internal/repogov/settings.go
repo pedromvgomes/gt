@@ -886,13 +886,11 @@ func writeRuleset(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 	payload := desiredRuleset(spec)
 
 	carried, bypass := carriedFromRulesets(mine, others)
-	if len(carried) > 0 {
-		rules, err := withCarriedRules(payload["rules"].([]map[string]any), carried)
-		if err != nil {
-			return err
-		}
-		payload["rules"] = rules
+	rules, err := withCarriedRules(payload["rules"].([]map[string]any), carried)
+	if err != nil {
+		return err
 	}
+	payload["rules"] = rules
 	// Always written, empty included: a PUT that omits the field would leave an
 	// Admin bypass in place when the spec asks for none.
 	payload["bypass_actors"] = withAdminBypass(bypass, spec)
