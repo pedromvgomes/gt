@@ -1009,9 +1009,10 @@ func TestEnvironmentDiffKeepsTheMismatchWhenTheEnvironmentCannotBeRead(t *testin
 	})
 }
 
-// While apply refuses to limit the environment, storing the key would leave it
-// readable from any branch, so diff names the prerequisite instead of the
-// command.
+// While apply refuses to write the environment, a key stored there is readable
+// from whatever branches it admits: every branch when it is unrestricted, and
+// whatever its unread policies name when it is restricted. Diff names the
+// prerequisite instead of the command.
 func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *testing.T) {
 	for name, setup := range map[string]func(gh *fakeGH){
 		"absent": func(gh *fakeGH) {
@@ -1020,6 +1021,12 @@ func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *tes
 		"unrestricted without secrets": func(gh *fakeGH) {
 			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 			  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+		},
+		"restricted with a stray policy": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
+			gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":9,"name":"release/*","type":"branch"}]}`
 			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 		},
 	} {
@@ -1037,6 +1044,14 @@ func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *tes
 			if strings.Contains(c.Want, "gh secret set") {
 				t.Errorf("Want = %q, want the prerequisite rather than the command", c.Want)
 			}
+			for _, want := range []string{"default-branch mismatch is resolved", "limited the environment to one branch"} {
+				if !strings.Contains(c.Want, want) {
+					t.Errorf("Want = %q, want it to contain %q", c.Want, want)
+				}
+			}
+			if c.Got != "(unset)" {
+				t.Errorf("Got = %q, want (unset)", c.Got)
+			}
 		})
 	}
 }
@@ -1053,6 +1068,11 @@ func TestEnvironmentApplyRefusesADefaultBranchOtherThanTheSpecBranch(t *testing.
 	}
 	if w := writes(gh, envBase); len(w) != 0 {
 		t.Errorf("environment writes on a default-branch mismatch = %v, want none", w)
+	}
+	// The trailing space keeps the environment's own PATCH paths, which extend
+	// the repository path, out of the match.
+	if i := callIndex(gh, "--method PATCH repos/pedromvgomes/demo "); i >= 0 {
+		t.Errorf("merge settings written before the refusal: %s", gh.calls[i])
 	}
 	for _, path := range []string{"repos/pedromvgomes/demo/rulesets", "/protection"} {
 		if w := writes(gh, path); len(w) != 0 {
@@ -1086,17 +1106,53 @@ func TestEnvironmentApplyNarrowsPoliciesBeforeTheRulesetMoves(t *testing.T) {
 		}
 	})
 	t.Run("delete succeeds", func(t *testing.T) {
-		gh, spec := trunkSpecGH(t)
+		fake, spec := trunkSpecGH(t)
+		gh := &deletingGH{fake}
 		if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err != nil {
 			t.Fatalf("SettingsApply() error = %v", err)
 		}
-		del := callIndex(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/7")
-		rulesets := writes(gh, "repos/pedromvgomes/demo/rulesets")
+		deleteMain := "--method DELETE " + envSelf + "/deployment-branch-policies/7"
+		if n := len(writes(fake, deleteMain)); n != 1 {
+			t.Errorf("main policy deleted %d times, want once", n)
+		}
+		del := callIndex(fake, deleteMain)
+		rulesets := writes(fake, "repos/pedromvgomes/demo/rulesets")
 		if del < 0 || len(rulesets) == 0 {
 			t.Fatalf("policy delete at %d, ruleset writes %v, want both", del, rulesets)
 		}
-		if ruleset := callIndex(gh, rulesets[0]); del > ruleset {
+		ruleset := callIndex(fake, rulesets[0])
+		if del > ruleset {
 			t.Errorf("main policy deleted at call %d, after the ruleset write at call %d", del, ruleset)
 		}
+		added := false
+		for i := ruleset + 1; i < len(fake.calls); i++ {
+			if strings.Contains(fake.calls[i], "--method POST "+envSelf+"/deployment-branch-policies") &&
+				strings.Contains(string(fake.inputs[i]), `"trunk"`) {
+				added = true
+			}
+		}
+		if !added {
+			t.Errorf("calls = %v, want a trunk policy added after the ruleset write", fake.calls)
+		}
 	})
+}
+
+// Narrowing the policies before the ruleset write needs only the environment
+// and its policies; the variables and secrets are read once, by the write that
+// follows the ruleset.
+func TestEnvironmentApplyNarrowsWithoutReadingVariablesOrSecrets(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	rulesets := writes(fake, "repos/pedromvgomes/demo/rulesets")
+	if len(rulesets) == 0 {
+		t.Fatal("no ruleset write")
+	}
+	ruleset := callIndex(fake, rulesets[0])
+	for _, c := range fake.calls[:ruleset] {
+		if strings.Contains(c, envSelf+"/variables") || strings.Contains(c, envSelf+"/secrets") {
+			t.Errorf("read before the ruleset write: %s", c)
+		}
+	}
 }

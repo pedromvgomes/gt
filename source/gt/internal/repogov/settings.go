@@ -797,21 +797,29 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 		"-f", fmt.Sprintf("squash_merge_commit_title=%s", githubSquashTitle[m.SquashTitle]),
 		"-f", fmt.Sprintf("squash_merge_commit_message=%s", githubSquashMessage[m.SquashMessage]),
 	}
-	if _, err := gh.Run(ctx, repoArgs...); err != nil {
-		return err
-	}
 
 	bp := spec.Settings.BranchProtection
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
 	if errors.Is(err, ErrRulesetsUnavailable) {
 		// The auto-merge environment needs the same plan rulesets do; writing
-		// it here fails after the merge settings above are already applied.
+		// it here would fail after the merge settings are already applied.
+		if _, err := gh.Run(ctx, repoArgs...); err != nil {
+			return err
+		}
 		return applyLyditeRelay(ctx, gh, spec, owner, name)
 	}
 	if err != nil {
 		return err
 	}
-	if err := prepareAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
+	// A refusal comes before the merge settings are written, so a refused
+	// apply leaves the repository as it found it.
+	if err := checkAutoMergeDefaultBranch(ctx, gh, spec, owner, name); err != nil {
+		return err
+	}
+	if _, err := gh.Run(ctx, repoArgs...); err != nil {
+		return err
+	}
+	if err := narrowAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
 		return err
 	}
 
