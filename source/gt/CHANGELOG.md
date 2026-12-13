@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.0.1 - 2026-12-13
+
+### Fixes
+
+- **dependabot:** update behind PRs through the API instead of commenting a rebase (#142) (c9b075d)
+
 ## v4.0.0 - 2026-12-13
 
 ### Breaking changes
