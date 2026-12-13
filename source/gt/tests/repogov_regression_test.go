@@ -20,8 +20,8 @@ import (
 
 // A reusable workflow can only narrow the caller's token, never widen it, so
 // every permission the called jobs need must be granted by the rendered
-// caller. Getting this wrong fails silently: the auto-merge job simply never
-// merges, and the gate's aggregation simply reads nothing.
+// caller. Getting this wrong fails silently: the sync job simply never opens
+// its pull request.
 func TestRenderedCallersGrantPermissionsTheCalledJobsNeed(t *testing.T) {
 	spec := repospec.Default()
 	files := renderMap(t, testInput(spec))
@@ -30,11 +30,6 @@ func TestRenderedCallersGrantPermissionsTheCalledJobsNeed(t *testing.T) {
 		path string
 		want map[string]string
 	}{
-		{
-			// Merging PRs and deleting branches needs writes.
-			path: ".github/workflows/dependabot-auto-merge.yml",
-			want: map[string]string{"contents": "write", "pull-requests": "write"},
-		},
 		{
 			// Pushing a branch and opening a PR needs writes.
 			path: ".github/workflows/gt-sync.yml",

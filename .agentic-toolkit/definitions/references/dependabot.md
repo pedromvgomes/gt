@@ -12,8 +12,11 @@ on purpose; pruning it is a human step.
 
 The cooldown in `.github/dependabot.yml` is the supply-chain guard: by the time
 a PR exists the upstream release has been in the wild long enough to surface
-yanks and compromised publishers. `reusable-dependabot-auto-merge.yml` is only
-the merge executor on top of that.
+yanks and compromised publishers. The auto-merge job is only the merge executor
+on top of that. It is rendered whole into each repository's
+`.github/workflows/dependabot-auto-merge.yml` from
+`templates/workflows/dependabot-auto-merge.yml.tmpl`, not called as a reusable
+workflow, so the job that holds the App key is the repository's own.
 
 Policy comes from `gt repo config --json`, **never from yq** — `//` is the
 alternative operator, so it treats an explicit `false` exactly like an absent
@@ -28,7 +31,7 @@ dependabot_auto_merge:
   github_app_client_id: ""   # needed with github_app for settings apply to write APP_CLIENT_ID
 ```
 
-Three details in that workflow are load-bearing and easy to undo:
+Three details in that job are load-bearing and easy to undo:
 
 - **Process substitution, not a pipe**, feeding the `while read` loop, so
   per-PR state (`failed`) survives past `done` under `set -e`.
@@ -56,7 +59,8 @@ Dependabot's format is stable — `bump <pkg> from <old> to <new>`, optionally
   repository pinning its toolchain in cargo manifests opens mostly these.
 
 Both are handled by `dependabotTitle` in `fleet.go` and by the equivalent bash
-regex in the workflow; **the two must be changed together.** A compound range
+regex in the template; **the two must be changed together**, and
+`TestAutoMergeTitlePatternAgreesWithParseBump` fails when they disagree. A compound range
 (`from >=1.0,<2.0`) deliberately does **not** match: its halves reduce to no
 single old/new pair, and a wrong answer here merges a bump nobody classified.
 No match means the PR is reported as needing a human.
@@ -118,33 +122,34 @@ secrets, which any branch a contributor can push may read through a workflow it
 edits. The environment's deployment branches are limited to the default branch,
 so a job on any other ref is refused before a step runs.
 
-- The rendered caller passes `with: environment: dependabot-merge` and **no
-  secrets**; a caller job cannot join an environment, so the reusable
-  workflow's job does. With no App the input is empty and the job joins none
-  (an environment reference would otherwise record a deployment per run).
-- A caller that forwards `APP_CLIENT_ID`/`APP_PRIVATE_KEY` as secrets but names
-  no environment **fails the credentials check** instead of minting from a
-  repository-level key: the reusable workflow declares those secrets only so
-  such a caller validates, and its `HAS_*` presence flags are gated on
-  `inputs.environment != ''`.
-- That gate refuses only a caller naming no environment. The guarantee holds
-  only when the key lives **solely** in the environment and the environment
-  carries gt's default-branch policy: a named environment with no secret, or no
-  policy (a mistyped name GitHub creates on first reference), falls back to a
-  forwarded repository-level key and mints on any ref. The key must not also
-  exist as a repository or organisation secret, in this repository or in any
-  other repository the App is installed on. An App private key mints a token for
-  every installation, so a copy readable from a branch anywhere reaches this
-  repository too. Removing this repository from a shared organisation secret's
-  selected repositories is only a transitional step and does not meet the
-  guarantee. The guarantee holds only while every live private key of the App
-  is held solely in an environment restricted to its repository's default
-  branch, in every repository the App is installed on, or while this repository
-  uses an App installed nowhere else. A repository on a plan without
-  deployment-branch policies has no such environment (see below), so an App
-  installed there never meets it. From a shared key, in order: generate a new
-  private key, store it in this environment, and revoke the shared key once no
-  other repository reads it.
+- The job joins the environment itself (`environment: dependabot-merge` on the
+  rendered job) and reads `vars.APP_CLIENT_ID` and `secrets.APP_PRIVATE_KEY`
+  from it, so nothing crosses a workflow boundary. A job called through `uses:`
+  joins its environment and reads its variables, but never its secrets unless
+  the caller passes `secrets: inherit`, and a caller job cannot join an
+  environment: that is why the job is rendered inline rather than called.
+- A file rendered without an App joins no environment (an environment reference
+  would otherwise record a deployment per run) and never names the key, so
+  `secrets` could only resolve to a repository or organisation secret readable
+  from any branch. A spec that has opted into an App since fails the job with
+  "rendered without the App" until `gt repo sync` re-renders it.
+- The guarantee about which key is read needs the key to live **solely** in the
+  environment, which carries gt's default-branch policy: a named environment
+  with no secret, or no policy (a mistyped name GitHub creates on first
+  reference), falls back to a repository-level key and mints on any ref. The key
+  must not also exist as a repository or organisation secret, in this
+  repository or in any other repository the App is installed on. An App private
+  key mints a token for every installation, so a copy readable from a branch
+  anywhere reaches this repository too. Removing this repository from a shared
+  organisation secret's selected repositories is only a transitional step and
+  does not meet the guarantee. The guarantee holds only while every live private
+  key of the App is held solely in an environment restricted to its
+  repository's default branch, in every repository the App is installed on, or
+  while this repository uses an App installed nowhere else. A repository on a
+  plan without deployment-branch policies has no such environment (see below),
+  so an App installed there never meets it. From a shared key, in order:
+  generate a new private key, store it in this environment, and revoke the
+  shared key once no other repository reads it.
 - `gt repo settings apply` creates the environment (`environment.go`), restricts
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes
@@ -190,3 +195,19 @@ so a job on any other ref is refused before a step runs.
   environment, `settings diff` does not report it, and the warning says the App
   credentials have no safe home there.
 - Turning `github_app` off leaves the environment and its secrets in place.
+
+## Where the job's logic and pins come from
+
+The job body is frozen into the rendered file at the gt version that wrote it:
+a fix to the merge script reaches a repository only through `gt repo sync`, and
+gt-sync's `GITHUB_TOKEN` cannot push workflow files, so that sync runs locally
+or with an App token. The job installs the latest gt release at run time, so
+the `gt repo config --json` keys it reads must stay backward compatible.
+
+The SHAs of the actions in the job are written once, in
+`templates/pins/action.yml`, a composite action that is never run. gt's
+Dependabot configuration tracks that directory, so a bump is a normal pull
+request against gt that ships in the next release. The rendered
+`dependabot.yml` excludes the workflow from every repository's
+`github-actions` entry (`exclude-paths`): a bump landed there by Dependabot
+would only be drift that `gt repo check` reports.

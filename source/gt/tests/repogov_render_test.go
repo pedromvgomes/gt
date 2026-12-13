@@ -2,6 +2,7 @@ package tests
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -234,7 +235,6 @@ func TestRenderCallersPinMovingMajorTag(t *testing.T) {
 	files := renderMap(t, testInput(spec))
 	for _, path := range []string{
 		".github/workflows/gt-sync.yml",
-		".github/workflows/dependabot-auto-merge.yml",
 		// The orchestrator is not a thin caller, but the fixed jobs inside it
 		// still reference gt by the moving tag.
 		".github/workflows/ci-orchestration.yml",
@@ -481,104 +481,95 @@ func TestDiffSkipWorkflowsExcludesWorkflowFiles(t *testing.T) {
 	}
 }
 
-// The auto-merge caller passes no secrets: the App credentials are read by the
-// reusable workflow's own job from the environment it joins, so nothing a pushed
-// branch can reach is ever forwarded. It names that environment through an input
-// only where the spec opts into an App.
-func TestAutoMergeCallerPassesTheEnvironmentNotSecrets(t *testing.T) {
-	render := func(app bool) map[string]any {
-		spec := repospec.Default()
-		spec.Files = repospec.FileKeys
-		spec.DependabotAutoMerge.GitHubApp = app
-		spec.DependabotAutoMerge.GitHubAppClientID = "Iv-test"
-		content := renderMap(t, testInput(spec))[".github/workflows/dependabot-auto-merge.yml"]
-		var wf struct {
-			Jobs map[string]map[string]any `yaml:"jobs"`
+const autoMergePath = ".github/workflows/dependabot-auto-merge.yml"
+
+func renderAutoMerge(t *testing.T, mutate func(*repospec.Spec), owner, name string) []byte {
+	t.Helper()
+	spec := repospec.Default()
+	spec.Files = repospec.FileKeys
+	spec.DependabotAutoMerge.GitHubAppClientID = "Iv-test"
+	if mutate != nil {
+		mutate(&spec)
+	}
+	in := testInput(spec)
+	in.RepoOwner, in.RepoName = owner, name
+	return renderMap(t, in)[autoMergePath]
+}
+
+type autoMergeJob struct {
+	Uses        string            `yaml:"uses"`
+	With        map[string]any    `yaml:"with"`
+	Secrets     any               `yaml:"secrets"`
+	Environment string            `yaml:"environment"`
+	Env         map[string]string `yaml:"env"`
+	Permissions map[string]string `yaml:"permissions"`
+	Steps       []struct {
+		Name string `yaml:"name"`
+		Uses string `yaml:"uses"`
+		If   string `yaml:"if"`
+	} `yaml:"steps"`
+}
+
+func parseAutoMerge(t *testing.T, content []byte) autoMergeJob {
+	t.Helper()
+	var wf struct {
+		Jobs map[string]autoMergeJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(content, &wf); err != nil {
+		t.Fatalf("unmarshal %s: %v\n%s", autoMergePath, err, content)
+	}
+	job, ok := wf.Jobs["auto-merge"]
+	if !ok {
+		t.Fatalf("no auto-merge job rendered:\n%s", content)
+	}
+	return job
+}
+
+// The auto-merge job runs in the repository's own workflow, not through a
+// reusable one: a called job cannot read the secrets of the environment it
+// joins, and a caller job cannot join one. It joins the environment only where
+// the spec opts into an App, and nothing is forwarded from anywhere.
+func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
+	on := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
+	if on.Uses != "" || on.Secrets != nil || on.With != nil {
+		t.Errorf("auto-merge delegates to another workflow: uses=%q secrets=%#v with=%#v", on.Uses, on.Secrets, on.With)
+	}
+	if on.Environment != repospec.AutoMergeEnvironment {
+		t.Errorf("environment = %q, want %q", on.Environment, repospec.AutoMergeEnvironment)
+	}
+	for scope, level := range map[string]string{"contents": "write", "pull-requests": "write"} {
+		if on.Permissions[scope] != level {
+			t.Errorf("job permissions.%s = %q, want %q", scope, on.Permissions[scope], level)
 		}
-		if err := yaml.Unmarshal(content, &wf); err != nil {
-			t.Fatalf("unmarshal dependabot-auto-merge.yml: %v", err)
-		}
-		job, ok := wf.Jobs["auto-merge"]
-		if !ok {
-			t.Fatal("no auto-merge job rendered")
-		}
-		return job
 	}
 
-	on := render(true)
-	if _, has := on["secrets"]; has {
-		t.Errorf("auto-merge passes secrets = %#v; the credentials belong to the environment", on["secrets"])
-	}
-	with, _ := on["with"].(map[string]any)
-	if with["environment"] != repospec.AutoMergeEnvironment {
-		t.Errorf("with = %#v, want environment: %s", on["with"], repospec.AutoMergeEnvironment)
-	}
-
-	off := render(false)
-	if _, has := off["with"]; has {
-		t.Errorf("auto-merge joins an environment without an App: with = %#v", off["with"])
+	off := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	if off.Environment != "" {
+		t.Errorf("auto-merge joins environment %q without an App", off.Environment)
 	}
 }
 
-// The reusable workflow joins the environment its caller names, reads the App
-// credentials from it, and fails rather than falling back when they are
-// missing. A silent fallback to GITHUB_TOKEN looks like a green run while doing
-// precisely what the opt-in exists to stop: skipping every workflow-touching
-// bump, forever.
-func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "reusable-dependabot-auto-merge.yml"))
-	if err != nil {
-		t.Fatalf("reusable workflow not readable: %v", err)
-	}
-	content := string(body)
+// The job reads the App credentials from the environment it joins and fails
+// rather than falling back when they are missing. A silent fallback to
+// GITHUB_TOKEN looks like a green run while doing precisely what the opt-in
+// exists to stop: skipping every workflow-touching bump, forever.
+func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
 	for _, want := range []string{
-		"environment: ${{ inputs.environment }}",
 		"vars.APP_CLIENT_ID",
 		"secrets.APP_PRIVATE_KEY",
 		"App credentials are missing",
 		"client-id:",
 	} {
 		if !strings.Contains(content, want) {
-			t.Errorf("reusable workflow lacks %q", want)
+			t.Errorf("rendered workflow lacks %q", want)
 		}
 	}
-	// A caller that forwards these secrets is rejected by GitHub unless the
-	// called workflow declares them.
-	var wf struct {
-		On struct {
-			WorkflowCall struct {
-				Secrets map[string]struct {
-					Required bool `yaml:"required"`
-				} `yaml:"secrets"`
-			} `yaml:"workflow_call"`
-		} `yaml:"on"`
-		Jobs map[string]struct {
-			Env map[string]string `yaml:"env"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal(body, &wf); err != nil {
-		t.Fatalf("unmarshal reusable workflow: %v", err)
-	}
-	for _, name := range []string{"APP_CLIENT_ID", "APP_PRIVATE_KEY"} {
-		s, ok := wf.On.WorkflowCall.Secrets[name]
-		if !ok {
-			t.Errorf("workflow_call does not declare secret %s", name)
-		} else if s.Required {
-			t.Errorf("workflow_call secret %s must be optional", name)
-		}
-	}
-	// With no environment joined, secrets.APP_PRIVATE_KEY is a forwarded
-	// repository-level secret readable from any ref. The presence flags must be
-	// false there, so the credentials check fails rather than minting from it.
-	job, ok := wf.Jobs["auto-merge"]
-	if !ok {
-		t.Fatal("reusable workflow has no auto-merge job")
-	}
-	for name, credential := range map[string]string{
-		"HAS_CLIENT_ID":   "vars.APP_CLIENT_ID != ''",
-		"HAS_PRIVATE_KEY": "secrets.APP_PRIVATE_KEY != ''",
+	job := parseAutoMerge(t, []byte(content))
+	for name, want := range map[string]string{
+		"HAS_CLIENT_ID":   "${{ vars.APP_CLIENT_ID != '' }}",
+		"HAS_PRIVATE_KEY": "${{ secrets.APP_PRIVATE_KEY != '' }}",
 	} {
-		want := "${{ inputs.environment != '' && " + credential + " }}"
 		if got := job.Env[name]; got != want {
 			t.Errorf("job env %s = %q, want %q", name, got, want)
 		}
@@ -595,6 +586,176 @@ func TestAutoMergeJoinsTheEnvironmentAndFailsWithoutCredentials(t *testing.T) {
 			t.Errorf("app-id is deprecated by create-github-app-token and warns on every run: %q", line)
 		}
 	}
+}
+
+// A file rendered without an App joins no environment, so a repository or
+// organisation secret named APP_PRIVATE_KEY is all `secrets` could resolve to,
+// readable from any branch. The file never names the key, and a spec that has
+// opted in since fails the job instead of minting from it.
+func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	for _, banned := range []string{"secrets.APP_PRIVATE_KEY", "create-github-app-token"} {
+		if strings.Contains(content, banned) {
+			t.Errorf("file rendered without an App mentions %q", banned)
+		}
+	}
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "environment:") {
+			t.Errorf("file rendered without an App joins an environment: %q", line)
+		}
+	}
+	if !strings.Contains(content, "rendered without the App") {
+		t.Error("no refusal for a spec that opted into an App after the file was rendered")
+	}
+}
+
+// Every action in the rendered job is one the pin manifest holds, by the same
+// SHA, so a Dependabot bump of the manifest reaches the rendered file and a
+// pin edited by hand in the template cannot drift from it.
+func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join("..", "internal", "repogov", "templates", "pins", "action.yml"))
+	if err != nil {
+		t.Fatalf("pin manifest not readable: %v", err)
+	}
+	for _, repo := range []struct{ owner, name string }{{"o", "r"}, {repogov.Upstream[:strings.Index(repogov.Upstream, "/")], repogov.Upstream[strings.Index(repogov.Upstream, "/")+1:]}} {
+		content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, repo.owner, repo.name)
+		job := parseAutoMerge(t, content)
+		for _, step := range job.Steps {
+			if step.Uses == "" {
+				continue
+			}
+			ref := step.Uses[:strings.Index(step.Uses, "@")+41]
+			if !strings.Contains(string(manifest), ref) {
+				t.Errorf("%s/%s: step %q uses %q, which the pin manifest does not hold", repo.owner, repo.name, step.Name, ref)
+			}
+		}
+	}
+}
+
+// gt governing itself builds gt from its own checkout; every other repository
+// installs a release and verifies its checksum.
+func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
+	owner, name, _ := strings.Cut(repogov.Upstream, "/")
+	self := string(renderAutoMerge(t, nil, owner, name))
+	if !strings.Contains(self, "go -C source/gt build") || strings.Contains(self, "gh release download") {
+		t.Error("the upstream repository does not build gt from its checkout")
+	}
+	other := string(renderAutoMerge(t, nil, "o", "r"))
+	if strings.Contains(other, "go -C source/gt build") || !strings.Contains(other, "sha256sum -c") {
+		t.Error("a governed repository does not install a checksum-verified release")
+	}
+}
+
+// Dependabot leaves the rendered workflow alone: gt owns its action pins, and a
+// bump landed there is drift `gt repo check` reports.
+func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
+	spec := repospec.Default()
+	spec.Dependabot = []repospec.DependabotEntry{
+		{Ecosystem: "github-actions", Directory: "/"},
+		{Ecosystem: "gomod", Directory: "/"},
+	}
+	files := renderMap(t, testInput(spec))
+	var cfg struct {
+		Updates []struct {
+			Ecosystem    string   `yaml:"package-ecosystem"`
+			ExcludePaths []string `yaml:"exclude-paths"`
+		} `yaml:"updates"`
+	}
+	if err := yaml.Unmarshal(files[".github/dependabot.yml"], &cfg); err != nil {
+		t.Fatalf("unmarshal dependabot.yml: %v", err)
+	}
+	for _, u := range cfg.Updates {
+		switch u.Ecosystem {
+		case "github-actions":
+			if len(u.ExcludePaths) != 1 || u.ExcludePaths[0] != autoMergePath {
+				t.Errorf("github-actions exclude-paths = %v, want [%s]", u.ExcludePaths, autoMergePath)
+			}
+		default:
+			if len(u.ExcludePaths) != 0 {
+				t.Errorf("%s excludes %v", u.Ecosystem, u.ExcludePaths)
+			}
+		}
+	}
+
+	spec.DependabotAutoMerge.Enabled = false
+	files = renderMap(t, testInput(spec))
+	if strings.Contains(string(files[".github/dependabot.yml"]), "exclude-paths") {
+		t.Error("exclude-paths rendered although no auto-merge workflow is")
+	}
+}
+
+// The workflow's bash pattern and fleet.go's dependabotTitle parse the same
+// titles, so they must agree on what a title means. A compound range matches
+// neither, on purpose.
+func TestAutoMergeTitlePatternAgreesWithParseBump(t *testing.T) {
+	content := string(renderAutoMerge(t, nil, "o", "r"))
+	var ver string
+	for _, line := range strings.Split(content, "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "ver='") {
+			ver = trimmed
+		}
+	}
+	if ver == "" {
+		t.Fatal("no ver= pattern in the rendered workflow")
+	}
+	titles := []string{
+		"bump actions/checkout from 4 to 5",
+		"bump actions/checkout from 4.1 to 4.2.0",
+		"bump foo from 1.2.3 to 1.2.4 in /sub",
+		"update cargo-nextest requirement from =0.9.143 to =0.9.144",
+		"update rails requirement from ~> 1.2 to ~> 2.0",
+		"bump left-pad from ^1.2.3 to ^1.3.0",
+		"bump foo from v1.2.3 to v1.2.4-rc.1",
+		"update foo requirement from >=1.0,<2.0 to >=1.0,<3.0",
+		"bump something unrelated",
+	}
+	script := ver + `
+title_re="from ${ver} to ${ver}"
+if [[ "$1" =~ $title_re ]]; then echo "${BASH_REMATCH[2]} ${BASH_REMATCH[6]}"; else echo nomatch; fi`
+	for _, title := range titles {
+		out, err := exec.Command("bash", "-c", script, "bash", title).Output()
+		if err != nil {
+			t.Fatalf("bash: %v", err)
+		}
+		got := strings.TrimSpace(string(out))
+		want, ok := repogov.ParseBump(title)
+		if !ok {
+			if got != "nomatch" {
+				t.Errorf("%q: bash matched (%s), ParseBump did not", title, got)
+			}
+			continue
+		}
+		oldNew := strings.Fields(got)
+		if len(oldNew) != 2 {
+			t.Errorf("%q: bash did not match, ParseBump says %s", title, want)
+			continue
+		}
+		if bump := classifyVersions(oldNew[0], oldNew[1]); bump != want {
+			t.Errorf("%q: bash classifies %s, ParseBump %s", title, bump, want)
+		}
+	}
+}
+
+// classifyVersions mirrors the workflow's own arithmetic: an omitted component
+// counts as zero.
+func classifyVersions(oldV, newV string) string {
+	parts := func(v string) (string, string) {
+		p := strings.Split(v, ".")
+		minor := "0"
+		if len(p) > 1 {
+			minor = p[1]
+		}
+		return p[0], minor
+	}
+	oldMajor, oldMinor := parts(oldV)
+	newMajor, newMinor := parts(newV)
+	switch {
+	case oldMajor != newMajor:
+		return repospec.BumpMajor
+	case oldMinor != newMinor:
+		return repospec.BumpMinor
+	}
+	return repospec.BumpPatch
 }
 
 // Dependabot's default is direct dependencies only, so a pin held indirectly is

@@ -432,8 +432,8 @@ var (
 const GateCheckJob = "ci-gate"
 
 // AutoMergeEnvironment is the GitHub environment holding the App credentials
-// the auto-merge job reads. reusable-dependabot-auto-merge.yml receives it as an
-// input from the rendered caller, so the name is defined here once.
+// the auto-merge job reads. The rendered workflow's job joins it by name, and
+// `gt repo settings apply` creates it, so the name is defined here once.
 const AutoMergeEnvironment = "dependabot-merge"
 
 // LyditeReferralContext is the commit-status context lydite's referral step

@@ -55,7 +55,7 @@ install.sh              # the installer, rendered from the update config; stays 
 | `internal/repospec`, `.gt-repo.yaml`, `repogov/{render,diff,service,detect}.go` | [`governance.md`](governance.md) |
 | `repogov/pipeline.go`, the orchestrator templates, `ci-gate`, attestation | [`pipeline.md`](pipeline.md) |
 | `repogov/settings.go`, branch protection, strict required checks | [`base-freshness.md`](base-freshness.md) |
-| `repogov/{fleet,fleetsync,environment}.go`, `reusable-dependabot-auto-merge.yml` | [`dependabot.md`](dependabot.md) |
+| `repogov/{fleet,fleetsync,environment}.go`, `templates/workflows/dependabot-auto-merge.yml.tmpl`, `templates/pins/action.yml` | [`dependabot.md`](dependabot.md) |
 | `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
 | `.toleo.yaml`, `.github/workflows/toleo*.yml`, `source/gt/.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the release flow, artifacts and signing | [`release.md`](release.md) |
 

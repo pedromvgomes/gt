@@ -15,10 +15,15 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 3.1.4
+gt_version: 3.2.0
 dependabot:
   - ecosystem: github-actions
     directory: /
+  - ecosystem: github-actions
+    directory: /source/gt/internal/repogov/templates/pins
+    note: |-
+      The SHAs gt writes into the workflows it renders live in this manifest, so
+      Dependabot tracks each pin once, here.
   - ecosystem: gomod
     directory: /source/gt
 dependabot_auto_merge:

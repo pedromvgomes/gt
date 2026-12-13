@@ -27,7 +27,7 @@ override rather than an absent key. Any change to a default must preserve that.
 
 `gt repo config [--json]` prints the resolved spec with defaults applied. gt's
 own workflows consume that rather than re-parsing YAML — see the `yq` trap in
-`reusable-dependabot-auto-merge.yml`, where `//` treated an explicit `false`
+the auto-merge workflow's policy step, where `//` treated an explicit `false`
 exactly like an absent key.
 
 ## Managed vs scaffold

@@ -12,6 +12,7 @@ import (
 	"embed"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	// text/template, not html/template. These render YAML workflow and config
@@ -156,7 +157,7 @@ func registry() []fileSpec {
 		},
 		{
 			key: "dependabot-auto-merge", tmpl: "templates/workflows/dependabot-auto-merge.yml.tmpl",
-			path: ".github/workflows/dependabot-auto-merge.yml", workflow: true, mode: ModeManaged,
+			path: AutoMergeWorkflowPath, workflow: true, mode: ModeManaged,
 			// A caller for a disabled feature would be a workflow that exists
 			// only to do nothing on a schedule.
 			wanted: func(s repospec.Spec) bool {
@@ -244,22 +245,24 @@ type Input struct {
 // templateData is the flattened view handed to text/template. Templates stay
 // free of Go logic; everything they need is precomputed here.
 type templateData struct {
-	MajorTag             string
-	RepoOwner            string
-	RepoName             string
-	Branch               string
-	SyncWorkflowRef      string
-	AutoMergeWorkflowRef string
-	SyncSchedule         string
-	AutoMergeSchedule    string
-	MaxBump              string
+	MajorTag          string
+	RepoOwner         string
+	RepoName          string
+	Branch            string
+	SyncWorkflowRef   string
+	SyncSchedule      string
+	AutoMergeSchedule string
+	MaxBump           string
 	// AutoMergeEnvironment is the environment the auto-merge job runs in, empty
 	// where no GitHub App is configured so the job joins none.
 	AutoMergeEnvironment string
-	PRTitleEnforced      bool
-	CooldownDays         int
-	PRLimit              int
-	Entries              []dependabotEntry
+	// SelfBuild is true where the repository is gt itself, whose auto-merge job
+	// builds gt from its own checkout instead of installing a release.
+	SelfBuild       bool
+	PRTitleEnforced bool
+	CooldownDays    int
+	PRLimit         int
+	Entries         []dependabotEntry
 }
 
 type dependabotEntry struct {
@@ -270,6 +273,10 @@ type dependabotEntry struct {
 	Prefix    string
 	Groups    []repospec.DependabotGroup
 	Allow     []repospec.DependabotAllow
+	// ExcludePaths are workflow files Dependabot leaves alone: gt owns their
+	// action pins, and a bump landed there by Dependabot is drift that
+	// `gt repo check` reports.
+	ExcludePaths []string
 }
 
 // SyncSchedule is the weekly cron for the drift-repair workflow. Unlike the
@@ -319,13 +326,14 @@ func buildData(in Input) templateData {
 			prefix = defaultDependabotPrefix
 		}
 		entries = append(entries, dependabotEntry{
-			Ecosystem: e.Ecosystem,
-			Directory: e.Directory,
-			Note:      e.Note,
-			Interval:  DependabotInterval,
-			Prefix:    prefix,
-			Groups:    e.Groups,
-			Allow:     e.Allow,
+			Ecosystem:    e.Ecosystem,
+			Directory:    e.Directory,
+			Note:         e.Note,
+			Interval:     DependabotInterval,
+			Prefix:       prefix,
+			Groups:       e.Groups,
+			Allow:        e.Allow,
+			ExcludePaths: dependabotExcludePaths(in.Spec, e),
 		})
 	}
 	return templateData{
@@ -334,16 +342,32 @@ func buildData(in Input) templateData {
 		RepoName:             in.RepoName,
 		Branch:               in.Spec.Settings.BranchProtection.Branch,
 		SyncWorkflowRef:      workflowRef("sync.yml", major, in.RepoOwner, in.RepoName),
-		AutoMergeWorkflowRef: workflowRef("dependabot-auto-merge.yml", major, in.RepoOwner, in.RepoName),
 		SyncSchedule:         SyncSchedule,
 		AutoMergeSchedule:    in.Spec.DependabotAutoMerge.Schedule,
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
+		SelfBuild:            in.RepoOwner+"/"+in.RepoName == Upstream,
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,
 		PRLimit:              DependabotPRLimit,
 		Entries:              entries,
 	}
+}
+
+// AutoMergeWorkflowPath is the managed workflow holding the auto-merge job.
+const AutoMergeWorkflowPath = WorkflowDir + "/dependabot-auto-merge.yml"
+
+// dependabotExcludePaths lists the files an entry must not update. Only a
+// github-actions entry that scans the workflow directory can see the
+// auto-merge workflow, and only where gt renders it.
+func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []string {
+	if e.Ecosystem != "github-actions" || e.Directory != "/" {
+		return nil
+	}
+	if !spec.WantsFile("dependabot-auto-merge") || !spec.DependabotAutoMerge.Enabled {
+		return nil
+	}
+	return []string{AutoMergeWorkflowPath}
 }
 
 // autoMergeEnvironment is the environment the auto-merge job joins: the one
@@ -392,7 +416,42 @@ func MajorTag(version string) string {
 	return "v" + v
 }
 
+// pinManifest is the composite action whose `uses:` lines hold every action
+// SHA gt writes into a rendered workflow. Dependabot tracks it in gt's own
+// repository, so a bump is one reviewed change that reaches consumers in the
+// next release.
+const pinManifest = "templates/pins/action.yml"
+
+var pinLine = regexp.MustCompile(`uses:\s+([A-Za-z0-9._/-]+)@([0-9a-f]{40})(?:\s+#\s*(\S+))?`)
+
+// pinRef returns `owner/repo@sha # vX` for an action in the pin manifest.
+func pinRef(action string) (string, error) {
+	raw, err := templatesFS.ReadFile(pinManifest)
+	if err != nil {
+		return "", fmt.Errorf("read pin manifest: %w", err)
+	}
+	for _, m := range pinLine.FindAllStringSubmatch(string(raw), -1) {
+		if m[1] != action {
+			continue
+		}
+		ref := m[1] + "@" + m[2]
+		if m[3] != "" {
+			ref += " # " + m[3]
+		}
+		return ref, nil
+	}
+	return "", fmt.Errorf("action %q is not pinned in %s", action, pinManifest)
+}
+
+// templateDelims overrides the action delimiters for templates whose body is
+// GitHub Actions expressions (`${{ }}`) all the way down, where Go's default
+// would turn each into a template action.
+var templateDelims = map[string][2]string{
+	"templates/workflows/dependabot-auto-merge.yml.tmpl": {"[%", "%]"},
+}
+
 var funcs = template.FuncMap{
+	"pin": pinRef,
 	// comment re-emits a spec `note:` as YAML comment lines at the given
 	// indent, so per-repo rationale survives into the rendered file instead of
 	// being lost the moment the file is generated.
@@ -415,7 +474,11 @@ func renderTemplate(name string, data any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded template %s: %w", name, err)
 	}
-	tmpl, err := template.New(path.Base(name)).Funcs(funcs).Parse(string(raw))
+	tmpl := template.New(path.Base(name))
+	if d, ok := templateDelims[name]; ok {
+		tmpl = tmpl.Delims(d[0], d[1])
+	}
+	tmpl, err = tmpl.Funcs(funcs).Parse(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("parse template %s: %w", name, err)
 	}
