@@ -874,9 +874,11 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 
 // runMergeStep executes the rendered merge step against a stub gh that serves
 // the given PR list and records every call, so the test asserts what a behind
-// PR actually reaches rather than what the script's text contains. failUpdates
-// lists the PR numbers whose branch update the stub rejects.
-func runMergeStep(t *testing.T, prs, appToken, failUpdates, maxBump string) (string, string, error) {
+// PR actually reaches rather than what the script's text contains. The stub
+// settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
+// FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
+// refused because the head moved).
+func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
 		Jobs map[string]struct {
@@ -905,16 +907,20 @@ func runMergeStep(t *testing.T, prs, appToken, failUpdates, maxBump string) (str
 		"case \"$1\" in\n" +
 		"  pr) case \"$2\" in\n" +
 		"    list) printf '%s' \"$FAKE_PRS\" ;;\n" +
-		"    merge) echo \"merge $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"    merge) n=$3; sha=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; shift; done\n" +
+		"      echo \"merge $n head=$sha\" >> \"$FAKE_CALLS\"\n" +
+		"      case \" $FAKE_STALE_MERGES \" in *\" $n \"*) echo 'Head branch was modified' >&2; exit 1 ;; esac ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
 		"  api) [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
-		"    case \"$4\" in repos/o/r/pulls/*/update-branch) ;; *) exit 99 ;; esac\n" +
-		"    n=${4#repos/o/r/pulls/}; n=${n%%/*}\n" +
+		"    [[ \"$4\" =~ ^repos/o/r/pulls/([0-9]+)/update-branch$ ]] || exit 99\n" +
+		"    n=${BASH_REMATCH[1]}\n" +
 		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
-		"    case \" $FAKE_FAIL_UPDATES \" in *\" $n \"*) exit 1 ;; esac ;;\n" +
+		"    case \" $FAKE_FAIL_UPDATES \" in *\" $n \"*) echo 'gh: HTTP 422' >&2; exit 1 ;; esac ;;\n" +
 		"esac\n"
-	timeout := "#!/bin/bash\nshift\nexec \"$@\"\n"
+	timeout := "#!/bin/bash\nshift\n" +
+		"for n in $FAKE_TIMEOUT_UPDATES; do case \"$*\" in *\"/pulls/$n/\"*) \"$@\"; exit 124 ;; esac; done\n" +
+		"exec \"$@\"\n"
 	for name, body := range map[string]string{"gh": stub, "timeout": timeout} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
@@ -924,9 +930,10 @@ func runMergeStep(t *testing.T, prs, appToken, failUpdates, maxBump string) (str
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"FAKE_PRS="+prs, "FAKE_CALLS="+calls, "FAKE_FAIL_UPDATES="+failUpdates,
+		"FAKE_PRS="+prs, "FAKE_CALLS="+calls,
 		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
 		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true")
+	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
 	return string(recorded), string(out), err
@@ -948,19 +955,20 @@ func TestAutoMergeUpdatesOneBehindPRWithTheAppToken(t *testing.T) {
 		prInState(3, "bump baz from 1.0.0 to 1.0.1", "CLEAN") + "," +
 		prInState(4, "bump qux from 1.0.0 to 1.0.1", "BEHIND") + "]"
 
-	calls, out, err := runMergeStep(t, prs, "app-token", "", "minor")
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor")
 	if err != nil {
 		t.Fatalf("merge step: %v\n%s", err, out)
 	}
-	if want := "merge 3\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"; calls != want {
-		t.Errorf("calls = %q, want %q (merge first, then one update; no major bump, no comment)\n%s", calls, want, out)
+	want := "merge 3 head=sha3\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
+	if calls != want {
+		t.Errorf("calls = %q, want %q (merge bound to its head, then one update; no major bump, no comment)\n%s", calls, want, out)
 	}
 
-	calls, out, err = runMergeStep(t, prs, "", "", "minor")
+	calls, out, err = runMergeStep(t, prs, "", "minor")
 	if err != nil {
 		t.Fatalf("merge step without an App: %v\n%s", err, out)
 	}
-	if want := "merge 3\n"; calls != want {
+	if want := "merge 3 head=sha3\n"; calls != want {
 		t.Errorf("without an App the calls are %q, want %q\n%s", calls, want, out)
 	}
 }
@@ -972,12 +980,40 @@ func TestAutoMergeFailsWhenABranchUpdateIsRejected(t *testing.T) {
 	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BEHIND") + "," +
 		prInState(2, "bump bar from 1.0.0 to 1.0.1", "BEHIND") + "," +
 		prInState(3, "bump baz from 1.0.0 to 1.0.1", "CLEAN") + "]"
-	calls, out, err := runMergeStep(t, prs, "app-token", "1", "minor")
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_FAIL_UPDATES=1")
 	if err == nil {
 		t.Errorf("merge step succeeded after a rejected update\n%s", out)
 	}
-	want := "merge 3\nupdate-branch 1 expected_head_sha=sha1 token=app-token\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
+	want := "merge 3 head=sha3\nupdate-branch 1 expected_head_sha=sha1 token=app-token\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
 	if calls != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A timed-out update may follow a write GitHub accepted, so the run makes no
+// further update: a second one would start a second set of CI runs.
+func TestAutoMergeStopsUpdatingAfterATimeout(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BEHIND") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "BEHIND") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_TIMEOUT_UPDATES=1")
+	if err == nil {
+		t.Errorf("merge step succeeded after a timed-out update\n%s", out)
+	}
+	if want := "update-branch 1 expected_head_sha=sha1 token=app-token\n"; calls != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A merge refused because the head moved since the listing is skipped, not
+// failed, and the rest of the batch still merges.
+func TestAutoMergeSkipsAPRWhoseHeadMoved(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "CLEAN") + "]"
+	calls, out, err := runMergeStep(t, prs, "", "minor", "FAKE_STALE_MERGES=1")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if want := "merge 1 head=sha1\nmerge 2 head=sha2\n"; calls != want {
 		t.Errorf("calls = %q, want %q", calls, want)
 	}
 }

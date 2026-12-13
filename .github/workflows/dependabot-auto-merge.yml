@@ -28,6 +28,12 @@ on:
 permissions:
   contents: read
 
+# A scheduled and a manual run share one batch: two at once would each update a
+# behind PR against the same base. A queued run waits for the active one.
+concurrency:
+  group: dependabot-auto-merge
+  cancel-in-progress: false
+
 jobs:
   auto-merge:
     name: Auto-merge eligible Dependabot PRs
@@ -204,7 +210,7 @@ jobs:
             fi
             if [[ "$mergeable" != "MERGEABLE" ]]; then
               echo "   → skip: not mergeable (conflicts?). Dependabot rebases it unless a branch"
-              echo "     update left a commit on it; if it stays conflicting, comment '@dependabot recreate'"
+              echo "     update left a commit on it; if it stays conflicting, comment '@dependabot recreate' (that discards edits made to the branch)"
               continue
             fi
             # Dependabot's title format is stable: "bump <pkg> from <old> to <new>",
@@ -315,7 +321,7 @@ jobs:
               # MERGEABLE at list time can go stale by merge time. Dependabot
               # rebases conflicted PRs; a later run picks it up.
               echo "   → skip: merge conflict — Dependabot rebases it unless a branch update left a"
-              echo "     commit on it; if it keeps conflicting, comment '@dependabot recreate'"
+              echo "     commit on it; if it keeps conflicting, comment '@dependabot recreate', which discards any edits made to the branch"
             elif echo "$out" | grep -qiE 'head branch was modified|expected head'; then
               echo "   → skip: the branch changed since it was classified; picked up next run"
             elif echo "$out" | grep -qi "without .workflows. permission"; then
@@ -356,18 +362,20 @@ jobs:
             echo ""
             echo "── updating #${number} from its base"
             rc=0
-            GH_TOKEN="$APP_TOKEN" timeout 60 gh api -X PUT "repos/${REPO}/pulls/${number}/update-branch" \
-              -f expected_head_sha="$head" --silent || rc=$?
+            out=$(GH_TOKEN="$APP_TOKEN" timeout 60 gh api -X PUT "repos/${REPO}/pulls/${number}/update-branch" \
+              -f expected_head_sha="$head" --silent 2>&1) || rc=$?
             if [[ "$rc" -eq 0 ]]; then
               echo "   → updated"
               break
             fi
+            echo "$out" | sed 's/^/     /'
             echo "   → FAILED to update #${number}"
             failed=1
-            if [[ "$rc" -eq 124 ]]; then
-              # GitHub may have accepted a write whose reply never arrived, so a
-              # second update could start a second set of CI runs.
-              echo "   → no reply in time, outcome unknown; no further updates this run"
+            # Only an HTTP error response says GitHub refused the write. A
+            # timeout or a dropped connection may follow a write GitHub accepted,
+            # and a second update could start a second set of CI runs.
+            if ! echo "$out" | grep -qE 'HTTP 4[0-9][0-9]'; then
+              echo "   → outcome unknown; no further updates this run"
               break
             fi
           done <<<"$update_queue"

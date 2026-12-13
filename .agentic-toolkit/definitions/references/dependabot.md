@@ -86,9 +86,13 @@ each `BEHIND` PR whose bump `max_bump` allows and, once the batch's merges have
 advanced the base, updates one of them with `gh api -X PUT
 .../update-branch`, bound to the head SHA it classified, so a branch that changed
 since is refused rather than updated unseen. The call runs under a 60-second
-limit; a rejected or timed-out update fails the job, after the rest of the batch
-is processed, but the next queued PR still gets the slot, up to three attempts, so
-one PR a rule keeps rejecting cannot starve the others. One update per run
+limit; a failed update fails the job, after the rest of the batch is processed. An
+HTTP error response means GitHub refused the write, so the next queued PR gets the
+slot, up to three attempts, and one PR a rule keeps rejecting cannot starve the
+others; a timeout or dropped connection may follow an accepted write, so it ends
+the run's updates. Each merge is bound to the classified head with
+`--match-head-commit`, and a branch that moved is skipped for the next run. The
+workflow runs under a concurrency group, so a manual run waits for the scheduled one. One update per run
 because each merge to a strict base leaves the others behind again, so updating
 the whole backlog only multiplies CI runs. `gt repo fleet merge-pending` lists
 only PRs that touch workflow files, and with `--merge` comments exactly
