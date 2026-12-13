@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v3/internal/repospec"
+	"github.com/pedromvgomes/gt/v4/internal/repospec"
 )
 
 // Names inside the auto-merge environment. The client id is a variable because

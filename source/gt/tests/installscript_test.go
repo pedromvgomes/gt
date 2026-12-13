@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v3/internal/selfupdate"
+	"github.com/pedromvgomes/gt/v4/internal/selfupdate"
 	"go.vipengele.org/update/installscript"
 )
 

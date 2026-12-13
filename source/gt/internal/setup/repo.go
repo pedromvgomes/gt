@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v4/internal/config"
 	"gopkg.in/yaml.v3"
 )
 

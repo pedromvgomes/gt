@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v3/internal/repogov"
+	"github.com/pedromvgomes/gt/v4/internal/repogov"
 )
 
 // A private repository on a free plan has no rulesets and no environments with

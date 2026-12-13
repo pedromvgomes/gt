@@ -1,5 +1,11 @@
 # Changelog
 
+## v4.0.0 - 2026-12-13
+
+### Breaking changes
+
+- **dependabot:** render the auto-merge job into each repository (#134) (2db51a5)
+
 ## v3.2.0 - 2026-12-13
 
 ### Fixes

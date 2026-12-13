@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v3/internal/repospec"
+	"github.com/pedromvgomes/gt/v4/internal/repospec"
 )
 
 func TestParseAppliesDefaults(t *testing.T) {
