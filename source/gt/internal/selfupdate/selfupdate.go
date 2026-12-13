@@ -12,7 +12,7 @@ import (
 	_ "embed"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v3/internal/config"
+	"github.com/pedromvgomes/gt/v4/internal/config"
 	"go.vipengele.org/cli/spec"
 	"go.vipengele.org/cli/spec/paths"
 	"go.vipengele.org/update"

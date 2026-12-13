@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v3/internal/config"
-	"github.com/pedromvgomes/gt/v3/internal/setauth"
+	"github.com/pedromvgomes/gt/v4/internal/config"
+	"github.com/pedromvgomes/gt/v4/internal/setauth"
 )
 
 // baseEnvrc is the exact content gt emitted before profiles existed. Every

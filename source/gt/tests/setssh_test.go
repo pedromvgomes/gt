@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v3/internal/config"
-	"github.com/pedromvgomes/gt/v3/internal/git"
-	"github.com/pedromvgomes/gt/v3/internal/setssh"
+	"github.com/pedromvgomes/gt/v4/internal/config"
+	"github.com/pedromvgomes/gt/v4/internal/git"
+	"github.com/pedromvgomes/gt/v4/internal/setssh"
 )
 
 func TestSetSSHRemoteRewritesOriginForUser(t *testing.T) {
