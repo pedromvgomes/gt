@@ -125,9 +125,10 @@ so a job on any other ref is refused before a step runs.
 - The job joins the environment itself (`environment: dependabot-merge` on the
   rendered job) and reads `vars.APP_CLIENT_ID` and `secrets.APP_PRIVATE_KEY`
   from it, so nothing crosses a workflow boundary. A job called through `uses:`
-  joins its environment and reads its variables, but never its secrets unless
-  the caller passes `secrets: inherit`, and a caller job cannot join an
-  environment: that is why the job is rendered inline rather than called.
+  was observed to read its environment's variables but not its secrets unless
+  the caller passed `secrets: inherit` (see ADR 0006), and a caller job cannot
+  join an environment: that is why the job is rendered inline rather than
+  called.
 - A file rendered without an App joins no environment (an environment reference
   would otherwise record a deployment per run) and never names the key, so
   `secrets` could only resolve to a repository or organisation secret readable
@@ -201,8 +202,11 @@ so a job on any other ref is refused before a step runs.
 The job body is frozen into the rendered file at the gt version that wrote it:
 a fix to the merge script reaches a repository only through `gt repo sync`, and
 gt-sync's `GITHUB_TOKEN` cannot push workflow files, so that sync runs locally
-or with an App token. The job installs the latest gt release at run time, so
-the `gt repo config --json` keys it reads must stay backward compatible.
+or with an App token. The job installs the newest release of the major it was
+rendered for (`GT_MAJOR`, the same major the other callers pin), so a later
+major, which may read a different policy, is never installed into a file written
+for an earlier one; within a major the `gt repo config --json` keys it reads
+must stay backward compatible.
 
 The SHAs of the actions in the job are written once, in
 `templates/pins/action.yml`, a composite action that is never run. gt's
@@ -211,3 +215,8 @@ request against gt that ships in the next release. The rendered
 `dependabot.yml` excludes the workflow from every repository's
 `github-actions` entry (`exclude-paths`): a bump landed there by Dependabot
 would only be drift that `gt repo check` reports.
+
+A bump of `templates/pins/action.yml` fails gt's own governance check until the
+checked-in workflow is re-rendered, and that is intended: a pin change needs a
+gt release, and the release is what carries it to every repository, so none is
+left on an old pin.

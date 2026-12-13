@@ -292,8 +292,9 @@ func TestRenderedContentDoesNotVaryWithGTVersion(t *testing.T) {
 		}
 	}
 
-	// Across majors only the pinned `uses:` ref may move. Any other difference
-	// is a version stamped into content.
+	// Across majors only the lines that name the pinned major may move: a
+	// `uses:` ref, and the major the auto-merge job installs gt at. Any other
+	// difference is a version stamped into content.
 	v1, v2 := render("v1.0.0"), render("v2.0.0")
 	for path, a := range v1 {
 		b := v2[path]
@@ -301,8 +302,8 @@ func TestRenderedContentDoesNotVaryWithGTVersion(t *testing.T) {
 			continue
 		}
 		for _, line := range diffLines(a, b) {
-			if !strings.Contains(line, "uses:") {
-				t.Errorf("%s: non-`uses:` line varies with the gt major:\n  %s", path, strings.TrimSpace(line))
+			if !strings.Contains(line, "uses:") && !strings.Contains(line, "GT_MAJOR:") {
+				t.Errorf("%s: a line other than the pinned major varies with the gt major:\n  %s", path, strings.TrimSpace(line))
 			}
 		}
 	}
@@ -654,6 +655,9 @@ func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
 	other := string(renderAutoMerge(t, nil, "o", "r"))
 	if strings.Contains(other, "go -C source/gt build") || !strings.Contains(other, "sha256sum -c") {
 		t.Error("a governed repository does not install a checksum-verified release")
+	}
+	if !strings.Contains(other, `GT_MAJOR: "v0"`) {
+		t.Error("the install is not pinned to the major the file was rendered for")
 	}
 }
 

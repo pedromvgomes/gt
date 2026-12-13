@@ -4,13 +4,18 @@ The Dependabot auto-merge job is written whole into each governed repository's
 `.github/workflows/dependabot-auto-merge.yml`, with `environment:
 dependabot-merge` on the job itself. gt has no reusable workflow for it.
 
-A job called through `uses:` joins the environment its workflow names and reads
-that environment's variables, but not its secrets: they resolve only when the
-caller passes `secrets: inherit`. A caller job cannot join an environment. So
-with the reusable design the App's private key, kept only in a
-default-branch-restricted environment, was unreachable, and a repository that
-had configured the App ran the job with no way to merge a workflow-touching
-bump or to make `@dependabot rebase` effective.
+A caller job cannot join an environment, so the reusable workflow's job joined
+it. In a probe repository, with a same-repository caller that passed no
+`secrets:`, that called job read the environment's variable but not its secret;
+the secret resolved only when the caller passed `secrets: inherit`. Declaring
+the secret under `workflow_call.secrets:`, or passing an empty `secrets:` map or
+an empty value, changed nothing. GitHub's reusable-workflow documentation
+describes a called job's own environment as a source of secrets, so this is the
+behaviour observed, not a statement of the documented rule, and it is what the
+design had to work with. The App's private key, kept only in a
+default-branch-restricted environment, was therefore unreachable, and a
+repository that had configured the App ran the job with no way to merge a
+workflow-touching bump or to make `@dependabot rebase` effective.
 
 Rendering the job inline puts the secret and the job in the same place. No
 secret crosses a workflow boundary, and the environment's branch policy is what
@@ -36,8 +41,9 @@ keeps the key off any ref a contributor can push.
   it re-syncs.
 - The job body is frozen at the gt version that rendered it. A fix reaches a
   repository only through `gt repo sync`, which gt-sync cannot run for workflow
-  files. The job installs the latest gt release, so the `gt repo config --json`
-  keys it reads stay backward compatible.
+  files. The job installs the newest release of the major it was rendered for, so
+  a later major is never installed into it, and the `gt repo config --json` keys
+  it reads stay backward compatible within that major.
 - The actions the job uses are pinned in `templates/pins/action.yml`, tracked by
   Dependabot in gt's repository, and excluded from Dependabot in every governed
   repository so a bump is never landed in the managed file directly.
