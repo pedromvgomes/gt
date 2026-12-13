@@ -431,6 +431,7 @@ jobs:
               echo "   → updated"
               break
             fi
+            # shellcheck disable=SC2001 # indenting every line of multi-line output is sed's job, not parameter expansion's
             echo "$out" | sed 's/^/     /'
             echo "   → FAILED to update #${number}"
             failed=1
