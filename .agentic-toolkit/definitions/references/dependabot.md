@@ -151,6 +151,26 @@ so a job on any other ref is refused before a step runs.
   any other branch policy, and writes the `APP_CLIENT_ID` variable from
   `github_app_client_id`. A reviewer or wait timer a human added is carried
   through the PUT, which would otherwise reset them.
+  `prevent_self_review` is sent only alongside reviewers: GitHub answers 422 to
+  it, even `false`, on an environment with none.
+  An existing environment that is not yet restricted and holds any secret is
+  refused, and `settings diff` reports the same blocker: switching it to custom
+  policies changes which refs can read every secret in it, and reinstates any
+  retained policy before apply can remove it. Delete the secrets, re-run apply,
+  then store a newly generated App private key and revoke the old one in the
+  App's settings; a key read from an unrestricted environment may have been
+  exposed to a ref it admitted, so it is replaced, not put back.
+- Apply and diff compare the repository's live `default_branch` with the spec's
+  `settings.branch_protection.branch` and, when they differ, refuse to write the
+  environment (diff reports the mismatch): the scheduled job runs on the live
+  default, but the ruleset protects the spec's branch, so admitting the live
+  one would release the key to a branch gt does not protect. Apply checks the
+  default branch before any protection write, narrows a restricted
+  environment's policies to the spec's branch before the ruleset moves, and
+  adds that branch's policy before it writes the Lydite relay variable.
+  During a mismatch diff still reports the secrets blocker of an unrestricted
+  environment, and names the key's prerequisite instead of the
+  `gh secret set` command whatever the environment's state.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports
@@ -161,9 +181,10 @@ so a job on any other ref is refused before a step runs.
   secret, and a placeholder would pass the presence check and then fail inside
   `create-github-app-token` with a misleading error. `settings diff`
   reports `APP_PRIVATE_KEY` as unset with the command that sets
-  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, and
-  the rule that the key is a new one never also stored as a repository or
-  organisation secret.
+  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, only
+  once the environment is restricted to one branch policy admitting the spec's
+  branch (the prerequisite otherwise), and with the rule that the key is a new
+  one never also stored as a repository or organisation secret.
 - On a plan without rulesets (a private repository on a free plan) there are no
   environments with branch policies either, so `settings apply` skips the
   environment, `settings diff` does not report it, and the warning says the App

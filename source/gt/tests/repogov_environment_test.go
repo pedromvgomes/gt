@@ -38,6 +38,49 @@ func environmentGH(t *testing.T) *fakeGH {
 	return gh
 }
 
+// deletingGH drops a deployment policy from every policy listing once its
+// DELETE succeeds, so a later read sees the environment GitHub would hold.
+type deletingGH struct{ *fakeGH }
+
+func (g *deletingGH) Run(ctx context.Context, args ...string) ([]byte, error) {
+	return g.RunWithInput(ctx, nil, args...)
+}
+
+func (g *deletingGH) RunWithInput(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.fakeGH.RunWithInput(ctx, stdin, args...)
+	prefix := "--method DELETE " + envSelf + "/deployment-branch-policies/"
+	joined := strings.Join(args, " ")
+	if err != nil || !strings.HasPrefix(strings.TrimPrefix(joined, "api "), prefix) {
+		return out, err
+	}
+	id := strings.TrimPrefix(strings.TrimPrefix(joined, "api "), prefix)
+	for key, listing := range g.responses {
+		if !strings.Contains(key, "/deployment-branch-policies") {
+			continue
+		}
+		var body map[string]json.RawMessage
+		var policies []json.RawMessage
+		if json.Unmarshal([]byte(listing), &body) != nil || json.Unmarshal(body["branch_policies"], &policies) != nil {
+			continue
+		}
+		kept := policies[:0]
+		for _, p := range policies {
+			var entry struct {
+				ID int `json:"id"`
+			}
+			if json.Unmarshal(p, &entry) == nil && fmt.Sprint(entry.ID) == id {
+				continue
+			}
+			kept = append(kept, p)
+		}
+		raw, _ := json.Marshal(kept)
+		body["branch_policies"] = raw
+		rewritten, _ := json.Marshal(body)
+		g.responses[key] = string(rewritten)
+	}
+	return out, nil
+}
+
 func envChange(changes []repogov.SettingChange, substr string) (repogov.SettingChange, bool) {
 	for _, c := range changes {
 		if strings.Contains(c.Field, substr) {
@@ -199,7 +242,7 @@ func TestEnvironmentApplyRemovesPoliciesForOtherBranches(t *testing.T) {
 	if _, ok := envChange(changes, "branch policies"); !ok {
 		t.Errorf("changes = %v, want the extra policy reported", changes)
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/8"); len(w) != 1 {
@@ -226,7 +269,7 @@ func TestEnvironmentTagPolicyNamedAfterTheBranchDoesNotCount(t *testing.T) {
 	if c.Got != "main (tag)" {
 		t.Errorf("Got = %q, want %q", c.Got, "main (tag)")
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	posts := writes(gh, "--method POST "+envSelf+"/deployment-branch-policies")
@@ -267,7 +310,7 @@ func TestEnvironmentApplyKeepsTheBranchPolicyOverATagPolicyOfTheSameName(t *test
 			if _, ok := envChange(changes, "branch policies"); !ok {
 				t.Errorf("changes = %v, want the tag policy reported", changes)
 			}
-			if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 				t.Fatalf("SettingsApply() error = %v", err)
 			}
 			if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9"); len(w) != 1 {
@@ -306,6 +349,7 @@ func TestEnvironmentPolicyWithoutATypeCountsAsABranch(t *testing.T) {
 // reset by it.
 func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 	gh := environmentGH(t)
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[
@@ -321,6 +365,26 @@ func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 				if !strings.Contains(got, want) {
 					t.Errorf("PUT body = %s, want it to carry %s", got, want)
 				}
+			}
+			return
+		}
+	}
+	t.Error("no environment PUT")
+}
+
+func TestEnvironmentApplyMatchesTheListedNameCaseInsensitively(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"Dependabot-Merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
+	  "protection_rules":[{"type":"wait_timer","wait_timer":5}]}]}`
+	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method PUT "+envSelf) {
+			if got := string(gh.inputs[i]); !strings.Contains(got, `"wait_timer":5`) {
+				t.Errorf("PUT body = %s, want it to carry \"wait_timer\":5", got)
 			}
 			return
 		}
@@ -450,6 +514,7 @@ func TestEnvironmentOnALaterPageIsFound(t *testing.T) {
 	})
 	t.Run("unrestricted", func(t *testing.T) {
 		gh := environmentGH(t)
+		gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
 		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
 		  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
@@ -491,7 +556,7 @@ func TestEnvironmentApplyRemovesAPolicyListedOnALaterPage(t *testing.T) {
 	})
 	gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=2"] =
 		`{"total_count":101,"branch_policies":[{"id":9001,"name":"feature/*","type":"branch"}]}`
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method DELETE "+envSelf+"/deployment-branch-policies/9001"); len(w) != 1 {
@@ -579,6 +644,7 @@ func unrestrictedGH(t *testing.T) *customPoliciesGH {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":null}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	listing := envSelf + "/deployment-branch-policies?per_page"
 	gh.errors[listing] = errors.New("gh: HTTP 404")
 	return &customPoliciesGH{fakeGH: gh, listing: listing}
@@ -655,7 +721,7 @@ func TestEnvironmentRestrictedPoliciesAreReadWithTheEnvironment(t *testing.T) {
 	if !ok || c.Got != "main, release/*" {
 		t.Errorf("changes = %v, want both listed policies reported", changes)
 	}
-	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{gh}, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
 	if w := writes(gh, "--method PUT "+envSelf); len(w) != 0 {
@@ -681,12 +747,14 @@ func TestEnvironmentRestrictedWithoutPoliciesReportsNone(t *testing.T) {
 	}
 }
 
-// An environment with no required reviewers is written without a reviewers key:
-// a null there would be read as a request to clear them.
+// An environment with no required reviewers is written without a reviewers key
+// (a null there would be read as a request to clear them) and without
+// prevent_self_review, which GitHub rejects with a 422 unless a reviewer exists.
 func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
 		t.Fatalf("SettingsApply() error = %v", err)
 	}
@@ -705,6 +773,153 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 		if raw, ok := body["reviewers"]; ok {
 			t.Errorf("PUT body carries reviewers = %s, want the key omitted", raw)
 		}
+		if raw, ok := body["prevent_self_review"]; ok {
+			t.Errorf("PUT body carries prevent_self_review = %s, want the key omitted", raw)
+		}
+	}
+}
+
+// An unrestricted environment that already holds the private key is refused
+// before any environment write: the PUT would put a retained policy back in
+// force over the key, and a failure in the deletes that follow would leave it
+// there.
+func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "APP_PRIVATE_KEY") {
+		t.Fatalf("SettingsApply() error = %v, want one naming APP_PRIVATE_KEY", err)
+	}
+	if w := writes(gh, envSelf); len(w) != 0 {
+		t.Errorf("environment writes = %v, want none", w)
+	}
+}
+
+// Any secret in an unrestricted environment blocks the switch, not only the
+// private key: the switch changes which refs can read every secret in it.
+func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingAnySecret(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "RELEASE_SIGNING_TOKEN") {
+		t.Fatalf("SettingsApply() error = %v, want one naming RELEASE_SIGNING_TOKEN", err)
+	}
+	if w := writes(gh, envSelf); len(w) != 0 {
+		t.Errorf("environment writes = %v, want none", w)
+	}
+}
+
+// The refusal tells the operator to generate a new key and revoke the old one:
+// a key read from an unrestricted environment may have reached a ref it admitted.
+func TestEnvironmentApplyRefusalAsksForANewKeyAndRevocation(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want a refusal")
+	}
+	for _, want := range []string{"new App private key", "revoke the old"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+// settings diff reports the blocker, so the switch is not offered as something
+// apply can do.
+func TestEnvironmentDiffReportsTheBlockedSwitchToCustomPolicies(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "deployment branches")
+	if !ok {
+		t.Fatalf("changes = %v, want a deployment branches change", changes)
+	}
+	if !strings.Contains(c.Got, "APP_PRIVATE_KEY") {
+		t.Errorf("Got = %q, want it to name the secret", c.Got)
+	}
+	if !strings.Contains(c.Want, "deleting") || !strings.Contains(c.Want, "revoke the old") {
+		t.Errorf("Want = %q, want the prerequisite", c.Want)
+	}
+	// The environment still admits every branch, so a key stored now is readable
+	// from all of them: no change offers the command that stores it.
+	for _, c := range changes {
+		if strings.Contains(c.Want, "gh secret set") {
+			t.Errorf("%s: Want = %q, want no key command while the environment is unrestricted", c.Field, c.Want)
+		}
+	}
+}
+
+// A key held by an environment whose policies admit more than the spec's branch
+// was readable from those refs, so the policy drift asks for a new key once
+// apply has removed them.
+func TestEnvironmentDiffAsksToRotateAKeyReadableFromAnotherPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		policies string
+		secrets  string
+		rotate   bool
+	}{
+		{
+			name:     "key held with a stray policy",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+			rotate:   true,
+		},
+		{
+			name:     "no key with a stray policy",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]`,
+			secrets:  `[]`,
+		},
+		{
+			name:     "key held with a duplicate policy for the branch",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"main","type":"branch"}]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+		},
+		{
+			name:     "key held with no policy at all",
+			policies: `[]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":` + tc.policies + `}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":` + tc.secrets + `}`
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "branch policies")
+			if !ok {
+				t.Fatalf("changes = %v, want a branch policies change", changes)
+			}
+			if got := strings.Contains(c.Want, "readable from"); got != tc.rotate {
+				t.Errorf("Want = %q, rotation asked = %t, want %t", c.Want, got, tc.rotate)
+			}
+			if !tc.rotate {
+				if c.Want != "main" {
+					t.Errorf("Want = %q, want main alone", c.Want)
+				}
+				return
+			}
+			for _, want := range []string{"readable from release/*", "store a new App private key", "revoke the old one"} {
+				if !strings.Contains(c.Want, want) {
+					t.Errorf("Want = %q, want it to contain %q", c.Want, want)
+				}
+			}
+			if strings.Contains(c.Want, "readable from main") {
+				t.Errorf("Want = %q, names the spec's own branch policy as a stray", c.Want)
+			}
+		})
 	}
 }
 
@@ -729,5 +944,525 @@ func TestEnvironmentListingStopsOnceTotalCountIsSeen(t *testing.T) {
 	}
 	if i := callIndex(gh, envSelf+"/deployment-branch-policies?per_page=100&page=2"); i >= 0 {
 		t.Errorf("policies page 2 requested: %s", gh.calls[i])
+	}
+}
+
+// trunkDefaultGH is environmentGH with the repository's default branch switched
+// to trunk while the spec still protects main.
+func trunkDefaultGH(t *testing.T) *fakeGH {
+	t.Helper()
+	gh := environmentGH(t)
+	gh.responses["repos/pedromvgomes/demo"] = strings.Replace(compliantRepoJSON,
+		`"allow_squash_merge": true,`, `"allow_squash_merge": true, "default_branch": "trunk",`, 1)
+	return gh
+}
+
+// Each case's environment drifts from main on its own, so its policy entry
+// appears with the default left at main; under the mismatch it is withheld, as
+// it assumes main is the branch to admit.
+func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		drift string // the policy entry the environment produces without a mismatch
+		setup func(gh *fakeGH)
+	}{
+		{
+			name:  "restricted to another branch",
+			drift: "branch policies",
+			setup: func(gh *fakeGH) {
+				gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"release","type":"branch"}]}`
+			},
+		},
+		{
+			name:  "unrestricted without secrets",
+			drift: "deployment branches",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+				gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := trunkDefaultGH(t)
+			tc.setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "environment dependabot-merge branch")
+			if !ok {
+				t.Fatalf("changes = %v, want the default-branch mismatch reported", changes)
+			}
+			if c.Got != "trunk" || !strings.Contains(c.Want, "main") {
+				t.Errorf("change = %+v, want main wanted and trunk found", c)
+			}
+			for _, field := range []string{"deployment branches", "branch policies"} {
+				if extra, ok := envChange(changes, field); ok {
+					t.Errorf("policy change %+v reported alongside the mismatch", extra)
+				}
+			}
+
+			aligned := environmentGH(t)
+			tc.setup(aligned)
+			changes, err = repogov.SettingsDiff(context.Background(), aligned, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() with the default at main error = %v", err)
+			}
+			if _, ok := envChange(changes, tc.drift); !ok {
+				t.Errorf("changes with the default at main = %v, want a %q change", changes, tc.drift)
+			}
+		})
+	}
+}
+
+// An unrestricted environment holding secrets blocks the switch whichever
+// branch it is limited to, so the blocker is reported alongside the mismatch,
+// naming no branch.
+func TestEnvironmentDiffReportsTheBlockedSwitchUnderADefaultBranchMismatch(t *testing.T) {
+	gh := trunkDefaultGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+		t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
+	}
+	c, ok := envChange(changes, "deployment branches")
+	if !ok {
+		t.Fatalf("changes = %v, want the blocked switch reported", changes)
+	}
+	if !strings.Contains(c.Got, "RELEASE_SIGNING_TOKEN") {
+		t.Errorf("Got = %q, want it to name the secret", c.Got)
+	}
+	if !strings.Contains(c.Want, "deleting") || !strings.Contains(c.Want, "revoke the old") {
+		t.Errorf("Want = %q, want the prerequisite", c.Want)
+	}
+	if strings.Contains(c.Want, "main") || strings.Contains(c.Want, "trunk") {
+		t.Errorf("Want = %q, want no branch named while the mismatch stands", c.Want)
+	}
+	for _, change := range changes {
+		if strings.Contains(change.Want, "gh secret set") {
+			t.Errorf("change %+v names the key command while the mismatch stands", change)
+		}
+	}
+}
+
+// Under a mismatch the policies govern nothing diff reports, so they are not
+// read, and a failure reading the rest of the environment still names both
+// branches.
+func TestEnvironmentDiffKeepsTheMismatchWhenTheEnvironmentCannotBeRead(t *testing.T) {
+	t.Run("policy listing fails", func(t *testing.T) {
+		gh := trunkDefaultGH(t)
+		gh.errors[envSelf+"/deployment-branch-policies"] = errors.New("gh: HTTP 502")
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
+			t.Fatalf("SettingsDiff() error = %v, want the mismatch reported", err)
+		}
+		if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+			t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
+		}
+		if i := callIndex(gh, envSelf+"/deployment-branch-policies"); i >= 0 {
+			t.Errorf("policies listed under a mismatch: %s", gh.calls[i])
+		}
+	})
+	t.Run("environment listing fails", func(t *testing.T) {
+		gh := trunkDefaultGH(t)
+		gh.errors[envBase+"?per_page"] = errors.New("gh: HTTP 502")
+		_, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err == nil {
+			t.Fatal("SettingsDiff() error = nil, want the failed read reported")
+		}
+		for _, want := range []string{"main", "trunk", "HTTP 502"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to contain %q", err, want)
+			}
+		}
+	})
+}
+
+// While apply refuses to write the environment, a key stored there is readable
+// from whatever branches it admits: every branch when it is unrestricted, and
+// whatever its unread policies name when it is restricted. Diff names the
+// prerequisite instead of the command.
+func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *testing.T) {
+	for name, setup := range map[string]func(gh *fakeGH){
+		"absent": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+		},
+		"unrestricted without secrets": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+		},
+		"restricted with a stray policy": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
+			gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":9,"name":"release/*","type":"branch"}]}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := trunkDefaultGH(t)
+			setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
+			if !ok {
+				t.Fatalf("changes = %v, want the missing key reported", changes)
+			}
+			if strings.Contains(c.Want, "gh secret set") {
+				t.Errorf("Want = %q, want the prerequisite rather than the command", c.Want)
+			}
+			for _, want := range []string{"default-branch mismatch is resolved", "limited the environment to one branch"} {
+				if !strings.Contains(c.Want, want) {
+					t.Errorf("Want = %q, want it to contain %q", c.Want, want)
+				}
+			}
+			if c.Got != "(unset)" {
+				t.Errorf("Got = %q, want (unset)", c.Got)
+			}
+		})
+	}
+}
+
+func TestEnvironmentApplyRefusesADefaultBranchOtherThanTheSpecBranch(t *testing.T) {
+	gh := trunkDefaultGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() succeeded, want a refusal naming both branches")
+	}
+	if !strings.Contains(err.Error(), "main") || !strings.Contains(err.Error(), "trunk") {
+		t.Errorf("error = %v, want both branches named", err)
+	}
+	if w := writes(gh, envBase); len(w) != 0 {
+		t.Errorf("environment writes on a default-branch mismatch = %v, want none", w)
+	}
+	// The trailing space keeps the environment's own PATCH paths, which extend
+	// the repository path, out of the match.
+	if i := callIndex(gh, "--method PATCH repos/pedromvgomes/demo "); i >= 0 {
+		t.Errorf("merge settings written before the refusal: %s", gh.calls[i])
+	}
+	for _, path := range []string{"repos/pedromvgomes/demo/rulesets", "/protection"} {
+		if w := writes(gh, path); len(w) != 0 {
+			t.Errorf("protection writes on a default-branch mismatch = %v, want none", w)
+		}
+	}
+}
+
+// trunkSpecGH holds a restricted environment admitting main alone while both
+// the spec's branch and the repository's default branch are trunk.
+func trunkSpecGH(t *testing.T) (*fakeGH, repospec.Spec) {
+	t.Helper()
+	gh := trunkDefaultGH(t)
+	spec := appSpec()
+	spec.Settings.BranchProtection.Branch = "trunk"
+	return gh, spec
+}
+
+// The environment loses its main policy before the ruleset moves off main, so
+// main is never admitted to the key without gt's protection, and a failed
+// delete stops apply before any protection is written.
+func TestEnvironmentApplyNarrowsPoliciesBeforeTheRulesetMoves(t *testing.T) {
+	t.Run("delete fails", func(t *testing.T) {
+		gh, spec := trunkSpecGH(t)
+		gh.errors["--method DELETE "+envSelf+"/deployment-branch-policies/7"] = errors.New("gh: HTTP 502")
+		if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err == nil {
+			t.Fatal("SettingsApply() error = nil, want the failed delete reported")
+		}
+		if w := writes(gh, "repos/pedromvgomes/demo/rulesets"); len(w) != 0 {
+			t.Errorf("ruleset writes after a failed policy delete = %v, want none", w)
+		}
+	})
+	t.Run("delete succeeds", func(t *testing.T) {
+		fake, spec := trunkSpecGH(t)
+		gh := &deletingGH{fake}
+		if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsApply() error = %v", err)
+		}
+		deleteMain := "--method DELETE " + envSelf + "/deployment-branch-policies/7"
+		if n := len(writes(fake, deleteMain)); n != 1 {
+			t.Errorf("main policy deleted %d times, want once", n)
+		}
+		del := callIndex(fake, deleteMain)
+		rulesets := writes(fake, "repos/pedromvgomes/demo/rulesets")
+		if del < 0 || len(rulesets) == 0 {
+			t.Fatalf("policy delete at %d, ruleset writes %v, want both", del, rulesets)
+		}
+		ruleset := callIndex(fake, rulesets[0])
+		if del > ruleset {
+			t.Errorf("main policy deleted at call %d, after the ruleset write at call %d", del, ruleset)
+		}
+		added := false
+		for i := ruleset + 1; i < len(fake.calls); i++ {
+			if strings.Contains(fake.calls[i], "--method POST "+envSelf+"/deployment-branch-policies") &&
+				strings.Contains(string(fake.inputs[i]), `"trunk"`) {
+				added = true
+			}
+		}
+		if !added {
+			t.Errorf("calls = %v, want a trunk policy added after the ruleset write", fake.calls)
+		}
+	})
+}
+
+// Narrowing the policies before the ruleset write needs only the environment
+// and its policies; the variables and secrets are read once, by the write that
+// follows the ruleset.
+func TestEnvironmentApplyNarrowsWithoutReadingVariablesOrSecrets(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	rulesets := writes(fake, "repos/pedromvgomes/demo/rulesets")
+	if len(rulesets) == 0 {
+		t.Fatal("no ruleset write")
+	}
+	ruleset := callIndex(fake, rulesets[0])
+	for _, c := range fake.calls[:ruleset] {
+		if strings.Contains(c, envSelf+"/variables") || strings.Contains(c, envSelf+"/secrets") {
+			t.Errorf("read before the ruleset write: %s", c)
+		}
+	}
+}
+
+// The key's command is offered only once the environment admits the protected
+// branch alone; in any other state a key stored now is readable from whatever
+// else the environment admits, so diff names the prerequisite.
+func TestEnvironmentDiffOffersTheKeyCommandOnlyOnceConverged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(gh *fakeGH)
+		command bool
+	}{
+		{
+			name: "absent",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+			},
+		},
+		{
+			name: "unrestricted",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+			},
+		},
+		{
+			name: "restricted with a stray policy",
+			setup: func(gh *fakeGH) {
+				gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[
+				  {"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]}`
+			},
+		},
+		{name: "converged", setup: func(*fakeGH) {}, command: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+			tc.setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
+			if !ok {
+				t.Fatalf("changes = %v, want the missing key reported", changes)
+			}
+			if got := strings.Contains(c.Want, "gh secret set"); got != tc.command {
+				t.Errorf("Want = %q, command offered = %t, want %t", c.Want, got, tc.command)
+			}
+			if !tc.command && !strings.Contains(c.Want, "limited the environment to main alone") {
+				t.Errorf("Want = %q, want the prerequisite naming main", c.Want)
+			}
+		})
+	}
+}
+
+// postedPolicy reports whether a deployment branch policy for branch was added.
+func postedPolicy(gh *fakeGH, branch string) bool {
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method POST "+envSelf+"/deployment-branch-policies") &&
+			strings.Contains(string(gh.inputs[i]), `"`+branch+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// The environment is converged before the Lydite relay is written: by then the
+// old branch's policy is gone, and a relay failure ahead of the environment
+// would leave it admitting no branch at all.
+func TestEnvironmentApplyAddsTheBranchPolicyBeforeTheLyditeRelay(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.responses["repos/pedromvgomes/demo/actions/variables"] = lyditeRelayVarJSON("https://stale.example.org")
+	fake.errors["--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar] = errors.New("rate limited")
+	err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("SettingsApply() error = %v, want the relay failure", err)
+	}
+	if !postedPolicy(fake, "trunk") {
+		t.Errorf("calls = %v, want a trunk policy added before the relay failed", fake.calls)
+	}
+}
+
+// A narrowed environment gets its branch policy before its variables and
+// secrets are read, so a failed read does not leave it admitting no branch.
+func TestEnvironmentApplyAddsTheBranchPolicyBeforeReadingVariables(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.errors[envSelf+"/variables?per_page"] = errors.New("gh: HTTP 502")
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo"); err == nil {
+		t.Fatal("SettingsApply() error = nil, want the failed variables listing reported")
+	}
+	if !postedPolicy(fake, "trunk") {
+		t.Errorf("calls = %v, want a trunk policy added before the variables listing", fake.calls)
+	}
+}
+
+// A listing stops paging at the page holding the entry it looks for, however
+// many entries total_count says remain.
+func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
+	t.Run("environments", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, func(i int) string {
+			if i == 0 {
+				return `{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
+			}
+			return otherEnvironments(i)
+		})
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
+			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if callIndex(gh, envBase+"?per_page=100&page=1") < 0 {
+			t.Errorf("calls = %v, want environments page 1 requested", gh.calls)
+		}
+		if i := callIndex(gh, envBase+"?per_page=100&page=2"); i >= 0 {
+			t.Errorf("environments page 2 requested after the match: %s", gh.calls[i])
+		}
+		for _, c := range changes {
+			if c.Field == "environment "+repospec.AutoMergeEnvironment && c.Got == "(absent)" {
+				t.Errorf("changes = %v, want the environment on page 1 found", changes)
+			}
+		}
+	})
+	t.Run("variables", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envSelf+"/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+			if i == 0 {
+				return `{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}`
+			}
+			return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+		})
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
+			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if callIndex(gh, envSelf+"/variables?per_page=100&page=1") < 0 {
+			t.Errorf("calls = %v, want variables page 1 requested", gh.calls)
+		}
+		if i := callIndex(gh, envSelf+"/variables?per_page=100&page=2"); i >= 0 {
+			t.Errorf("variables page 2 requested after the match: %s", gh.calls[i])
+		}
+		if c, ok := envChange(changes, "environment dependabot-merge variable APP_CLIENT_ID"); ok {
+			t.Errorf("change = %v, want the client id on page 1 found", c)
+		}
+	})
+}
+
+// A rejected client-id write does not stop the Lydite relay from being written,
+// and both failures are returned.
+func TestEnvironmentApplyWritesTheLyditeRelayWhenTheClientIDWriteFails(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"Iv-stale"}]}`
+	gh.errors["--method PATCH "+envSelf+"/variables/"+repogov.AutoMergeClientIDVar] = errors.New("client id rejected")
+	gh.responses["repos/pedromvgomes/demo/actions/variables"] = lyditeRelayVarJSON("https://stale.example.org")
+	gh.errors["--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar] = errors.New("relay rate limited")
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want both failures")
+	}
+	for _, want := range []string{"client id rejected", "relay rate limited"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+	if w := writes(gh, "--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar); len(w) != 1 {
+		t.Errorf("relay PATCHes = %v, want one after the failed client-id write", w)
+	}
+}
+
+// A failed delete of a superseded ruleset comes after the environment holds its
+// branch policy, so the new branch is not left without one.
+func TestSettingsApplyAddsTheBranchPolicyBeforeRemovingSupersededRulesets(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.responses["repos/pedromvgomes/demo/rulesets"] = rulesetListJSON(repogov.RulesetName, "trunk protection")
+	fake.responses["repos/pedromvgomes/demo/rulesets/101"] = `{"id":101,"name":"trunk protection","target":"branch","enforcement":"active","rules":[{"type":"deletion"}]}`
+	fake.errors["--method DELETE repos/pedromvgomes/demo/rulesets/101"] = errors.New("ruleset delete refused")
+	err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "ruleset delete refused") {
+		t.Fatalf("SettingsApply() error = %v, want the failed ruleset delete", err)
+	}
+	policy, del := -1, -1
+	for i, c := range fake.calls {
+		switch {
+		case strings.Contains(c, "--method POST "+envSelf+"/deployment-branch-policies") &&
+			strings.Contains(string(fake.inputs[i]), `"trunk"`):
+			policy = i
+		case strings.Contains(c, "--method DELETE repos/pedromvgomes/demo/rulesets/101"):
+			del = i
+		}
+	}
+	if policy < 0 || del < 0 || policy > del {
+		t.Errorf("calls = %v, want the trunk policy POST (index %d) before the ruleset DELETE (index %d)", fake.calls, policy, del)
+	}
+}
+
+// A failed delete of a superseded ruleset is returned alongside a failed
+// environment write, neither hiding the other.
+func TestSettingsApplyReturnsBothASupersededRulesetAndAnEnvironmentFailure(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses["repos/pedromvgomes/demo/rulesets"] = rulesetListJSON(repogov.RulesetName, "main protection")
+	gh.responses["repos/pedromvgomes/demo/rulesets/101"] = `{"id":101,"name":"main protection","target":"branch","enforcement":"active","rules":[{"type":"deletion"}]}`
+	gh.errors["--method DELETE repos/pedromvgomes/demo/rulesets/101"] = errors.New("ruleset delete refused")
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"Iv-stale"}]}`
+	gh.errors["--method PATCH "+envSelf+"/variables/"+repogov.AutoMergeClientIDVar] = errors.New("client id rejected")
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want both failures")
+	}
+	for _, want := range []string{"client id rejected", "ruleset delete refused"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+// On a plan without rulesets a failed merge-settings write is returned, and
+// nothing after it is written.
+func TestSettingsApplyReturnsAFailedMergeSettingsWriteWithoutRulesets(t *testing.T) {
+	gh := &fakeGH{
+		responses: map[string]string{
+			"repos/pedromvgomes/demo":                   compliantRepoJSON,
+			"repos/pedromvgomes/demo/actions/variables": lyditeRelayVarJSON("https://stale.example.org"),
+		},
+		errors: map[string]error{
+			"rulesets": errPlanLimit{},
+			"--method PATCH repos/pedromvgomes/demo -F": errors.New("gh: HTTP 502"),
+		},
+	}
+	err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("SettingsApply() error = %v, want the failed merge-settings write", err)
+	}
+	if w := writes(gh, "actions/variables"); len(w) != 0 {
+		t.Errorf("relay writes after a failed merge-settings write = %v, want none", w)
 	}
 }

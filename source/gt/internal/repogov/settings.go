@@ -71,6 +71,9 @@ type repoSettings struct {
 	DeleteBranchOnMerge      bool   `json:"delete_branch_on_merge"`
 	SquashMergeCommitTitle   string `json:"squash_merge_commit_title"`
 	SquashMergeCommitMessage string `json:"squash_merge_commit_message"`
+	// DefaultBranch is read, never written: it is checked against the spec's
+	// branch-protection branch before the auto-merge environment is touched.
+	DefaultBranch string `json:"default_branch"`
 }
 
 // githubSquashTitle and githubSquashMessage translate the spec's lowercase
@@ -382,37 +385,36 @@ const (
 // and whether its value is the one gt wants, returning the live value so a diff
 // can name what it would replace.
 //
-// It lists and searches rather than fetching the variable by name: the GH
+// It lists and filters rather than fetching the variable by name: the GH
 // implementation collapses every non-zero gh exit into one error string, so a
 // missing variable and a broken token are the same value here, and reading
 // "absent" out of that would make a credential failure look like a repository
-// that just needs writing to.
+// that just needs writing to. Every page is read until the variable is found,
+// so a repository with many variables does not report gt's own as absent and
+// get it re-created.
 func findLyditeRelayVar(ctx context.Context, gh GH, owner, name string) (relayVarState, string, error) {
-	// per_page beyond the 30-entry default page, so a repository with many
-	// variables does not report gt's own as absent and get it re-created.
-	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/actions/variables?per_page=100", owner, name))
+	var found *listedVariable
+	err := listPages(ctx, gh, fmt.Sprintf("repos/%s/%s/actions/variables", owner, name), "variables",
+		func(page []listedVariable) bool {
+			for i := range page {
+				if page[i].Name == LyditeRelayVar {
+					found = &page[i]
+					return true
+				}
+			}
+			return false
+		})
 	if err != nil {
 		return relayVarAbsent, "", fmt.Errorf("list actions variables: %w", err)
 	}
-	var listed struct {
-		Variables []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
-		} `json:"variables"`
+	switch {
+	case found == nil:
+		return relayVarAbsent, "", nil
+	case found.Value == LyditeRelayValue:
+		return relayVarMatches, found.Value, nil
+	default:
+		return relayVarDiffers, found.Value, nil
 	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		return relayVarAbsent, "", fmt.Errorf("parse actions variables: %w", err)
-	}
-	for _, v := range listed.Variables {
-		if v.Name != LyditeRelayVar {
-			continue
-		}
-		if v.Value == LyditeRelayValue {
-			return relayVarMatches, v.Value, nil
-		}
-		return relayVarDiffers, v.Value, nil
-	}
-	return relayVarAbsent, "", nil
 }
 
 // setLyditeRelayVar writes LyditeRelayValue, creating the variable or updating
@@ -649,17 +651,70 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 	if owner == "" || name == "" {
 		return nil, fmt.Errorf("could not determine the GitHub repository from origin")
 	}
-	var changes []SettingChange
 
-	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s", owner, name))
+	live, err := readRepoSettings(ctx, gh, owner, name)
 	if err != nil {
 		return nil, err
 	}
-	var live repoSettings
-	if err := json.Unmarshal(raw, &live); err != nil {
-		return nil, fmt.Errorf("parse repository settings: %w", err)
+	changes := mergeSettingsChanges(spec, live)
+
+	bp := spec.Settings.BranchProtection
+	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
+	rulesets := !errors.Is(err, ErrRulesetsUnavailable)
+	if err != nil && rulesets {
+		return nil, err
+	}
+	if rulesets {
+		changes = append(changes, rulesetChanges(spec, mine)...)
+	}
+	changes = append(changes, otherRulesetChanges(others)...)
+
+	// Classic protection, which gt does not write, is reported and never
+	// removed, for the same reason as another ruleset (see otherRulesetChanges).
+	// A plan without rulesets has no classic protection either.
+	if _, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/branches/%s/protection", owner, name, bp.Branch)); rulesets && err == nil {
+		changes = append(changes, SettingChange{
+			Field: "classic branch protection", Want: "removed; gt uses a ruleset", Got: "present",
+		})
 	}
 
+	relay, err := lyditeRelayChanges(ctx, gh, spec, owner, name)
+	if err != nil {
+		return nil, err
+	}
+	changes = append(changes, relay...)
+
+	// A plan without rulesets has no environments with branch policies either,
+	// so the auto-merge environment is skipped there like branch protection;
+	// reporting it would leave a diff no apply on that plan can converge.
+	if rulesets && wantsAutoMergeEnvironment(spec) {
+		env, err := autoMergeEnvironmentDiff(ctx, gh, spec, owner, name, live.DefaultBranch)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, env...)
+	}
+
+	return changes, nil
+}
+
+// readRepoSettings reads the repository object's settings.
+func readRepoSettings(ctx context.Context, gh GH, owner, name string) (repoSettings, error) {
+	var live repoSettings
+	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s", owner, name))
+	if err != nil {
+		return live, err
+	}
+	if err := json.Unmarshal(raw, &live); err != nil {
+		return live, fmt.Errorf("parse repository settings: %w", err)
+	}
+	return live, nil
+}
+
+// mergeSettingsChanges reports how the repository's merge settings differ from
+// the spec's.
+func mergeSettingsChanges(spec repospec.Spec, live repoSettings) []SettingChange {
+	var changes []SettingChange
 	m := spec.Settings.Merge
 	for _, c := range []struct {
 		field string
@@ -689,22 +744,17 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 			changes = append(changes, SettingChange{Field: c.field, Want: c.want, Got: c.got})
 		}
 	}
+	return changes
+}
 
-	bp := spec.Settings.BranchProtection
-	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
-	rulesets := !errors.Is(err, ErrRulesetsUnavailable)
-	if err != nil && rulesets {
-		return nil, err
-	}
-	if rulesets {
-		changes = append(changes, rulesetChanges(spec, mine)...)
-	}
-
-	// Reported, never removed. A second ruleset on the same branch is somebody's
-	// deliberate decision, and gt deleting it would be exactly the kind of
-	// surprise this subsystem is supposed to prevent — but leaving it unmentioned
-	// would let gt claim a repository matches while something else also governs
-	// the branch.
+// otherRulesetChanges reports the rulesets other than gt's on the protected
+// branch. They are reported, never removed. A second ruleset on the same
+// branch is somebody's deliberate decision, and gt deleting it would be exactly
+// the kind of surprise this subsystem is supposed to prevent — but leaving it
+// unmentioned would let gt claim a repository matches while something else also
+// governs the branch.
+func otherRulesetChanges(others []liveRuleset) []SettingChange {
+	var changes []SettingChange
 	for _, o := range others {
 		want := "removed (fully covered by the " + RulesetName + " ruleset)"
 		if o.Enforcement != "active" {
@@ -723,52 +773,58 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 		}
 		changes = append(changes, SettingChange{Field: "ruleset " + o.Name, Want: want, Got: got})
 	}
+	return changes
+}
 
-	// Same reasoning for classic protection, which gt no longer writes. A plan
-	// without rulesets has no classic protection either.
-	if _, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/branches/%s/protection", owner, name, bp.Branch)); rulesets && err == nil {
-		changes = append(changes, SettingChange{
-			Field: "classic branch protection", Want: "removed; gt uses a ruleset", Got: "present",
-		})
+// lyditeRelayChanges reports a lydite-enabled repository's live Actions
+// variable whenever it would need writing to reach LyditeRelayValue.
+// relayVarMatches is not drift and reports nothing.
+func lyditeRelayChanges(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) ([]SettingChange, error) {
+	if !wantsLyditeRelay(spec) {
+		return nil, nil
 	}
-
-	// Reported whenever a lydite-enabled repository's live Actions variable
-	// would need writing to reach LyditeRelayValue. relayVarMatches is not
-	// drift and gets nothing appended.
-	if wantsLyditeRelay(spec) {
-		state, got, err := findLyditeRelayVar(ctx, gh, owner, name)
-		if err != nil {
-			return nil, err
-		}
-		if state != relayVarMatches {
-			if got == "" {
-				got = "(unset)"
-			}
-			changes = append(changes, SettingChange{Field: LyditeRelayVar, Want: LyditeRelayValue, Got: got})
-		}
+	state, got, err := findLyditeRelayVar(ctx, gh, owner, name)
+	if err != nil {
+		return nil, err
 	}
-
-	// A plan without rulesets has no environments with branch policies either,
-	// so the auto-merge environment is skipped there like branch protection;
-	// reporting it would leave a diff no apply on that plan can converge.
-	if rulesets && wantsAutoMergeEnvironment(spec) {
-		env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
-		if err != nil {
-			return nil, err
-		}
-		changes = append(changes, environmentChanges(spec, env)...)
+	if state == relayVarMatches {
+		return nil, nil
 	}
+	if got == "" {
+		got = "(unset)"
+	}
+	return []SettingChange{{Field: LyditeRelayVar, Want: LyditeRelayValue, Got: got}}, nil
+}
 
-	return changes, nil
+// autoMergeEnvironmentDiff reads the auto-merge environment and reports how it
+// differs from the spec. Under a default-branch mismatch the policies are left
+// unread, as no entry reported then depends on them, and a failed read still
+// names both branches.
+func autoMergeEnvironmentDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name, liveDefault string) ([]SettingChange, error) {
+	mismatch := defaultBranchMismatch(spec, liveDefault)
+	env, err := readAutoMergeEnvironment(ctx, gh, owner, name, !mismatch)
+	if err != nil && mismatch {
+		return nil, fmt.Errorf("default branch is %s but the spec's branch is %s; reading environment %s: %w",
+			liveDefault, spec.Settings.BranchProtection.Branch, repospec.AutoMergeEnvironment, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return environmentChanges(spec, env, liveDefault), nil
 }
 
 // applyRepoExtras writes the settings that live outside the repository object
-// and the ruleset: lydite's relay variable and the auto-merge environment.
+// and the ruleset: the auto-merge environment and lydite's relay variable. The
+// environment goes first: narrowAutoMergeEnvironment has already removed every
+// policy but the spec branch's, so a relay failure ahead of it would strand the
+// narrowed environment without its branch policy. The relay is written whether
+// or not the environment converged, and both failures are returned: the two
+// are independent, so a rejected client-id write does not leave the relay
+// stale as well.
 func applyRepoExtras(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
-	if err := applyLyditeRelay(ctx, gh, spec, owner, name); err != nil {
-		return err
-	}
-	return applyAutoMergeEnvironment(ctx, gh, spec, owner, name)
+	envErr := applyAutoMergeEnvironment(ctx, gh, spec, owner, name)
+	relayErr := applyLyditeRelay(ctx, gh, spec, owner, name)
+	return errors.Join(envErr, relayErr)
 }
 
 // SettingsApply pushes the desired merge settings and gt's ruleset.
@@ -777,8 +833,45 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 		return fmt.Errorf("could not determine the GitHub repository from origin")
 	}
 
+	repoArgs := mergeSettingsArgs(spec, owner, name)
+	mine, others, err := findRuleset(ctx, gh, owner, name, spec.Settings.BranchProtection.Branch)
+	if errors.Is(err, ErrRulesetsUnavailable) {
+		// The auto-merge environment needs the same plan rulesets do; writing
+		// it here would fail after the merge settings are already applied.
+		if _, err := gh.Run(ctx, repoArgs...); err != nil {
+			return err
+		}
+		return applyLyditeRelay(ctx, gh, spec, owner, name)
+	}
+	if err != nil {
+		return err
+	}
+	// A refusal comes before the merge settings are written, so a refused
+	// apply leaves the repository as it found it.
+	if err := checkAutoMergeDefaultBranch(ctx, gh, spec, owner, name); err != nil {
+		return err
+	}
+	if _, err := gh.Run(ctx, repoArgs...); err != nil {
+		return err
+	}
+	if err := narrowAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
+		return err
+	}
+	if err := writeRuleset(ctx, gh, spec, owner, name, mine, others); err != nil {
+		return err
+	}
+	// The environment gets its branch policy before the superseded rulesets are
+	// deleted, so a failed delete does not leave the narrowed environment
+	// admitting no branch. A failed ruleset write returns before either runs.
+	extrasErr := applyRepoExtras(ctx, gh, spec, owner, name)
+	return errors.Join(extrasErr, removeSupersededRulesets(ctx, gh, owner, name, others))
+}
+
+// mergeSettingsArgs is the gh invocation that PATCHes the repository's merge
+// settings to the spec's.
+func mergeSettingsArgs(spec repospec.Spec, owner, name string) []string {
 	m := spec.Settings.Merge
-	repoArgs := []string{
+	return []string{
 		"api", "--method", "PATCH", fmt.Sprintf("repos/%s/%s", owner, name),
 		"-F", fmt.Sprintf("allow_squash_merge=%t", m.Squash),
 		"-F", fmt.Sprintf("allow_merge_commit=%t", m.MergeCommit),
@@ -787,76 +880,19 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 		"-f", fmt.Sprintf("squash_merge_commit_title=%s", githubSquashTitle[m.SquashTitle]),
 		"-f", fmt.Sprintf("squash_merge_commit_message=%s", githubSquashMessage[m.SquashMessage]),
 	}
-	if _, err := gh.Run(ctx, repoArgs...); err != nil {
-		return err
-	}
+}
 
-	bp := spec.Settings.BranchProtection
-	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
-	if errors.Is(err, ErrRulesetsUnavailable) {
-		// The auto-merge environment needs the same plan rulesets do; writing
-		// it here fails after the merge settings above are already applied.
-		return applyLyditeRelay(ctx, gh, spec, owner, name)
-	}
+// writeRuleset creates gt's ruleset, or replaces it when mine exists, carrying
+// over what gt does not model from mine and from the others it absorbs.
+func writeRuleset(ctx context.Context, gh GH, spec repospec.Spec, owner, name string, mine *liveRuleset, others []liveRuleset) error {
+	payload := desiredRuleset(spec)
+
+	carried, bypass := carriedFromRulesets(mine, others)
+	rules, err := withCarriedRules(payload["rules"].([]map[string]any), carried)
 	if err != nil {
 		return err
 	}
-
-	payload := desiredRuleset(spec)
-
-	// Carry through everything gt does not model, from gt's own ruleset and
-	// from the ones it is about to absorb: rule types gt has no opinion about,
-	// and the bypass actors, which are facts about people rather than policy.
-	// Dropping either would mean apply quietly removed a protection or an
-	// exemption that nobody asked it to touch.
-	sources := append([]liveRuleset(nil), others...)
-	if mine != nil {
-		sources = append([]liveRuleset{*mine}, sources...)
-	}
-	carried := map[string]json.RawMessage{}
-	var bypass []json.RawMessage
-	for i, src := range sources {
-		// sources[0] is gt's own ruleset when it exists; its absorbed rules
-		// survive even while it is paused. See unmanagedRulesOf.
-		rules := unmanagedRules(src)
-		if i == 0 && mine != nil {
-			rules = unmanagedRulesOf(src)
-		}
-		for _, r := range rules {
-			if _, seen := carried[r.Type]; !seen {
-				carried[r.Type] = r.raw
-			}
-		}
-		// gt's own ruleset keeps its actors while paused, because apply
-		// re-activates it and always writes the list: taking them only from an
-		// active source would replace a paused ruleset's exemptions with the
-		// Admin entry alone. Another ruleset's actors count only while it is
-		// active, the same gate its absorbed rules pass through.
-		own := i == 0 && mine != nil
-		if len(bypass) == 0 && (own || src.Enforcement == "active") {
-			bypass = src.BypassActors
-		}
-	}
-	if len(carried) > 0 {
-		types := make([]string, 0, len(carried))
-		for t := range carried {
-			types = append(types, t)
-		}
-		sort.Strings(types)
-		rules := payload["rules"].([]map[string]any)
-		raw := make([]json.RawMessage, 0, len(rules)+len(types))
-		for _, r := range rules {
-			b, err := json.Marshal(r)
-			if err != nil {
-				return fmt.Errorf("encode rule: %w", err)
-			}
-			raw = append(raw, b)
-		}
-		for _, t := range types {
-			raw = append(raw, carried[t])
-		}
-		payload["rules"] = raw
-	}
+	payload["rules"] = rules
 	// Always written, empty included: a PUT that omits the field would leave an
 	// Admin bypass in place when the spec asks for none.
 	payload["bypass_actors"] = withAdminBypass(bypass, spec)
@@ -871,25 +907,85 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 		method = "PUT"
 		path = fmt.Sprintf("repos/%s/%s/rulesets/%d", owner, name, mine.ID)
 	}
-	if _, err := gh.RunWithInput(ctx, body,
+	_, err = gh.RunWithInput(ctx, body,
 		"api", "--method", method, path,
 		"--input", "-",
 		"--header", "Accept: application/vnd.github+json",
-	); err != nil {
-		return err
-	}
+	)
+	return err
+}
 
-	// Remove what gt just replaced. Safe now that anything gt does not model was
-	// copied into the ruleset above: leaving them would put two objects on one
-	// branch, which is the problem this subsystem exists to remove.
+// carriedFromRulesets collects everything gt does not model, from gt's own
+// ruleset and from the ones it is about to absorb: rule types gt has no
+// opinion about, keyed by type, and the bypass actors, which are facts about
+// people rather than policy. Dropping either would mean apply quietly removed
+// a protection or an exemption that nobody asked it to touch.
+func carriedFromRulesets(mine *liveRuleset, others []liveRuleset) (map[string]json.RawMessage, []json.RawMessage) {
+	sources := append([]liveRuleset(nil), others...)
+	if mine != nil {
+		sources = append([]liveRuleset{*mine}, sources...)
+	}
+	carried := map[string]json.RawMessage{}
+	var bypass []json.RawMessage
+	for i, src := range sources {
+		// sources[0] is gt's own ruleset when it exists; its absorbed rules
+		// survive even while it is paused. See unmanagedRulesOf.
+		own := i == 0 && mine != nil
+		rules := unmanagedRules(src)
+		if own {
+			rules = unmanagedRulesOf(src)
+		}
+		for _, r := range rules {
+			if _, seen := carried[r.Type]; !seen {
+				carried[r.Type] = r.raw
+			}
+		}
+		// gt's own ruleset keeps its actors while paused, because apply
+		// re-activates it and always writes the list: taking them only from an
+		// active source would replace a paused ruleset's exemptions with the
+		// Admin entry alone. Another ruleset's actors count only while it is
+		// active, the same gate its absorbed rules pass through.
+		if len(bypass) == 0 && (own || src.Enforcement == "active") {
+			bypass = src.BypassActors
+		}
+	}
+	return carried, bypass
+}
+
+// withCarriedRules encodes gt's rules and appends the carried ones after them,
+// sorted by type so the payload is stable from one apply to the next.
+func withCarriedRules(rules []map[string]any, carried map[string]json.RawMessage) ([]json.RawMessage, error) {
+	types := make([]string, 0, len(carried))
+	for t := range carried {
+		types = append(types, t)
+	}
+	sort.Strings(types)
+	raw := make([]json.RawMessage, 0, len(rules)+len(types))
+	for _, r := range rules {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return nil, fmt.Errorf("encode rule: %w", err)
+		}
+		raw = append(raw, b)
+	}
+	for _, t := range types {
+		raw = append(raw, carried[t])
+	}
+	return raw, nil
+}
+
+// removeSupersededRulesets deletes the rulesets gt's own has just replaced.
+// Safe once anything gt does not model was copied into gt's ruleset: leaving
+// them would put two objects on one branch, which is the problem this
+// subsystem exists to remove.
+func removeSupersededRulesets(ctx context.Context, gh GH, owner, name string, others []liveRuleset) error {
 	for _, o := range others {
 		if _, err := gh.Run(ctx, "api", "--method", "DELETE",
 			fmt.Sprintf("repos/%s/%s/rulesets/%d", owner, name, o.ID)); err != nil {
 			return fmt.Errorf("remove superseded ruleset %q: %w", o.Name, err)
 		}
 	}
-
-	return applyRepoExtras(ctx, gh, spec, owner, name)
+	return nil
 }
 
 func sameStrings(a, b []string) bool {

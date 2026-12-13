@@ -149,15 +149,58 @@ type listedSecret struct {
 	Name string `json:"name"`
 }
 
-// readAutoMergeEnvironment lists and filters rather than fetching the
-// environment by name: a missing environment and a failed call must not look
-// the same, and GH collapses every non-zero gh exit into one error string.
-func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (liveEnvironment, error) {
+// readAutoMergeEnvironment reads the environment with its client-id variable
+// and secret names. withPolicies false leaves a restricted environment's
+// policies unread, for a caller that reports nothing they govern.
+func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string, withPolicies bool) (liveEnvironment, error) {
+	env, err := readEnvironmentPolicy(ctx, gh, owner, name, withPolicies)
+	if err != nil || !env.exists {
+		return env, err
+	}
+	return readEnvironmentContents(ctx, gh, owner, name, env)
+}
+
+// readEnvironmentContents fills in the client-id variable and the secret names
+// of an environment readEnvironmentPolicy found.
+func readEnvironmentContents(ctx context.Context, gh GH, owner, name string, env liveEnvironment) (liveEnvironment, error) {
+	err := listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
+		for _, v := range page {
+			if v.Name == AutoMergeClientIDVar {
+				env.clientID, env.clientIDExists = v.Value, true
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return env, fmt.Errorf("list environment variables: %w", err)
+	}
+
+	// Names only: the API never returns a secret's value.
+	err = listPages(ctx, gh, environmentPath(owner, name, "secrets"), "secrets", func(page []listedSecret) bool {
+		for _, s := range page {
+			env.secrets = append(env.secrets, s.Name)
+		}
+		return false
+	})
+	if err != nil {
+		return env, fmt.Errorf("list environment secrets: %w", err)
+	}
+	return env, nil
+}
+
+// readEnvironmentPolicy reads the environment's listing entry and, when
+// withPolicies is set and it is restricted, its deployment policies; its
+// variables and secrets are left unread. It lists and filters rather than
+// fetching the environment by name: a missing environment and a failed call
+// must not look the same, and GH collapses every non-zero gh exit into one
+// error string.
+func readEnvironmentPolicy(ctx context.Context, gh GH, owner, name string, withPolicies bool) (liveEnvironment, error) {
 	var env liveEnvironment
 	var found *listedEnvironment
 	err := listPages(ctx, gh, environmentPath(owner, name), "environments", func(page []listedEnvironment) bool {
 		for i := range page {
-			if page[i].Name == repospec.AutoMergeEnvironment {
+			if strings.EqualFold(page[i].Name, repospec.AutoMergeEnvironment) {
 				found = &page[i]
 				return true
 			}
@@ -188,34 +231,10 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 	// The policies of an environment without custom policies are not read: the
 	// listing is not assured to answer for one, and they govern nothing until
 	// apply's PUT turns custom policies on, after which apply reads them itself.
-	if env.restricted {
+	if env.restricted && withPolicies {
 		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
 			return env, err
 		}
-	}
-
-	err = listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
-		for _, v := range page {
-			if v.Name == AutoMergeClientIDVar {
-				env.clientID, env.clientIDExists = v.Value, true
-				return true
-			}
-		}
-		return false
-	})
-	if err != nil {
-		return env, fmt.Errorf("list environment variables: %w", err)
-	}
-
-	// Names only: the API never returns a secret's value.
-	err = listPages(ctx, gh, environmentPath(owner, name, "secrets"), "secrets", func(page []listedSecret) bool {
-		for _, s := range page {
-			env.secrets = append(env.secrets, s.Name)
-		}
-		return false
-	})
-	if err != nil {
-		return env, fmt.Errorf("list environment secrets: %w", err)
 	}
 	return env, nil
 }
@@ -251,51 +270,207 @@ func (e liveEnvironment) hasSecret(name string) bool {
 	return false
 }
 
+// blocksRestriction reports whether the environment exists unrestricted and
+// holds secrets. Switching it to custom branch policies changes which refs can
+// read every secret in it, and puts back in force any policy kept from an
+// earlier custom configuration until apply's deletes remove it; a failure in
+// between would leave that ref admitted to the secrets.
+func (e liveEnvironment) blocksRestriction() bool {
+	return e.exists && !e.restricted && len(e.secrets) > 0
+}
+
+// restrictionRemedy is what the operator does to unblock the switch. The key is
+// replaced rather than put back: one read from an unrestricted environment may
+// have been exposed to a ref it admitted. It names no command: until apply has
+// limited the environment to the branch, a key stored there is readable from
+// every branch, and the private-key change offers the command once it is.
+func restrictionRemedy() string {
+	return "after deleting those secrets and re-running settings apply, store a new App private key " +
+		"(settings diff gives the command once the environment is limited to the branch) " +
+		"and revoke the old key in the App's settings"
+}
+
+// mismatchRestrictionRemedy is restrictionRemedy under a default-branch
+// mismatch. It names no command: apply leaves the environment unwritten until
+// the mismatch is resolved, so a key stored before then lands in an
+// environment admitting every branch.
+func mismatchRestrictionRemedy() string {
+	return "after deleting those secrets, resolving the branch mismatch and re-running settings apply, " +
+		"store a new App private key and revoke the old one"
+}
+
+// defaultBranchMismatch reports whether the repository's live default branch
+// differs from the spec's branch-protection branch. The environment admits the
+// spec's branch, the one gt's ruleset protects; the scheduled auto-merge
+// workflow runs on the live default branch, so an environment limited to the
+// spec's branch rejects it. Admitting the live branch instead would release the
+// key to a branch gt does not protect, so a mismatch is reported and the
+// environment is left unwritten. An empty live branch is no mismatch.
+func defaultBranchMismatch(spec repospec.Spec, liveDefault string) bool {
+	return liveDefault != "" && liveDefault != spec.Settings.BranchProtection.Branch
+}
+
+// readDefaultBranch reads the repository's live default branch.
+func readDefaultBranch(ctx context.Context, gh GH, owner, name string) (string, error) {
+	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s", owner, name))
+	if err != nil {
+		return "", fmt.Errorf("read repository: %w", err)
+	}
+	var repo repoSettings
+	if err := json.Unmarshal(raw, &repo); err != nil {
+		return "", fmt.Errorf("parse repository settings: %w", err)
+	}
+	return repo.DefaultBranch, nil
+}
+
 // environmentChanges reports how the live environment differs from the spec.
-// The private key is reported, never repaired: gt does not hold it, so the
-// change names the command that sets it.
-func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange {
+// The private key is reported, never repaired: gt does not hold it. The change
+// names the command that sets it only when the environment is restricted to a
+// single branch policy admitting the spec's branch; in any other state a key
+// stored now is readable from whatever else the environment admits, so the
+// change names the prerequisite instead. When liveDefault differs from the
+// spec's branch, that mismatch is reported in place of every entry that
+// assumes the spec's branch is the one to admit: apply leaves the environment
+// unwritten, so a key stored there is readable from every branch it admits —
+// all of them when it is unrestricted, and whatever its unread policies name
+// when it is not.
+func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault string) []SettingChange {
 	label := "environment " + repospec.AutoMergeEnvironment
 	branch := spec.Settings.BranchProtection.Branch
 	var changes []SettingChange
 
-	clientID := spec.DependabotAutoMerge.GitHubAppClientID
-	wantClientID := clientID
-	if clientID == "" {
+	wantClientID := spec.DependabotAutoMerge.GitHubAppClientID
+	if wantClientID == "" {
 		wantClientID = clientIDHint()
 	}
+	mismatch := defaultBranchMismatch(spec, liveDefault)
+	keyHint := privateKeyWant(env, branch, mismatch)
+	if mismatch {
+		changes = append(changes, SettingChange{
+			Field: label + " branch",
+			Want:  branch + " (the repository default branch)",
+			Got:   liveDefault,
+		})
+	}
 	if !env.exists {
-		return []SettingChange{
-			{Field: label, Want: "created, deployments limited to " + branch, Got: "(absent)"},
-			{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
-			{Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)"},
-		}
+		return append(changes, absentEnvironmentChanges(label, branch, wantClientID, keyHint, mismatch)...)
 	}
 
-	if !env.restricted {
-		changes = append(changes, SettingChange{
+	changes = append(changes, restrictionChanges(label, branch, env, mismatch)...)
+	changes = append(changes, policyChanges(label, branch, env, mismatch)...)
+	return append(changes, credentialChanges(label, spec, env, wantClientID, keyHint)...)
+}
+
+// privateKeyWant is what the private-key entry asks for: the command that sets
+// the key only once the environment is restricted to a single branch policy
+// admitting branch, and the prerequisite in any other state.
+func privateKeyWant(env liveEnvironment, branch string, mismatch bool) string {
+	converged := !mismatch && env.exists && env.restricted &&
+		len(env.policies) == 1 && env.policies[0].admitsBranch(branch)
+	switch {
+	case converged:
+		return privateKeyHint()
+	case mismatch:
+		return "set only after the default-branch mismatch is resolved and settings apply has limited " +
+			"the environment to one branch"
+	default:
+		return "set only after settings apply has limited the environment to " + branch + " alone"
+	}
+}
+
+// absentEnvironmentChanges reports an environment that does not exist. Under a
+// default-branch mismatch apply does not create it, so only its variable and
+// secret are reported.
+func absentEnvironmentChanges(label, branch, wantClientID, keyHint string, mismatch bool) []SettingChange {
+	rows := []SettingChange{
+		{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
+		{Field: label + " secret " + AutoMergePrivateKeyName, Want: keyHint, Got: "(unset)"},
+	}
+	if mismatch {
+		return rows
+	}
+	return append([]SettingChange{
+		{Field: label, Want: "created, deployments limited to " + branch, Got: "(absent)"},
+	}, rows...)
+}
+
+// restrictionChanges reports an existing environment whose deployments are not
+// limited to custom branch policies.
+func restrictionChanges(label, branch string, env liveEnvironment, mismatch bool) []SettingChange {
+	var changes []SettingChange
+	if !mismatch && !env.restricted {
+		change := SettingChange{
 			Field: label + " deployment branches", Want: "only " + branch,
 			Got: "any branch, or protected branches",
-		})
-	}
-	// Exactly one policy, admitting the default branch and nothing else. An
-	// unrestricted environment's policies are unread, so the deployment-branches
-	// change above stands for them.
-	if env.restricted && (len(env.policies) != 1 || !env.policies[0].admitsBranch(branch)) {
-		got := "(none)"
-		if len(env.policies) > 0 {
-			listed := make([]string, len(env.policies))
-			for i, p := range env.policies {
-				listed[i] = p.String()
-			}
-			got = strings.Join(listed, ", ")
 		}
+		if env.blocksRestriction() {
+			change.Got = "unrestricted, holding secrets " + strings.Join(env.secrets, ", ")
+			change.Want = "only " + branch + ", " + restrictionRemedy()
+		}
+		changes = append(changes, change)
+	}
+	// The secrets block the switch whichever branch it limits the environment
+	// to, so the blocker stands through a mismatch, naming no branch.
+	if mismatch && env.blocksRestriction() {
 		changes = append(changes, SettingChange{
-			Field: label + " branch policies", Want: branch, Got: got,
+			Field: label + " deployment branches",
+			Want:  "limited to the default branch, " + mismatchRestrictionRemedy(),
+			Got:   "unrestricted, holding secrets " + strings.Join(env.secrets, ", "),
 		})
 	}
+	return changes
+}
+
+// policyChanges reports a restricted environment's branch policies unless they
+// are exactly one policy, admitting the default branch and nothing else. An
+// unrestricted environment's policies are unread, so the deployment-branches
+// change from restrictionChanges stands for them. A private key the environment
+// already holds was readable from every ref its other policies admit, so the
+// change asks for it to be replaced once apply has removed them.
+func policyChanges(label, branch string, env liveEnvironment, mismatch bool) []SettingChange {
+	if mismatch || !env.restricted || (len(env.policies) == 1 && env.policies[0].admitsBranch(branch)) {
+		return nil
+	}
+	got := "(none)"
+	if len(env.policies) > 0 {
+		got = joinPolicies(env.policies)
+	}
+	want := branch
+	if others := otherPolicies(env.policies, branch); len(others) > 0 && env.hasSecret(AutoMergePrivateKeyName) {
+		want += "; the key was readable from " + joinPolicies(others) +
+			": after apply, store a new App private key and revoke the old one"
+	}
+	return []SettingChange{{Field: label + " branch policies", Want: want, Got: got}}
+}
+
+// otherPolicies is every policy admitting a ref other than branch. A duplicate
+// branch policy for branch is not one: apply removes it, but it admitted
+// nothing the kept one does not.
+func otherPolicies(policies []deploymentPolicy, branch string) []deploymentPolicy {
+	var others []deploymentPolicy
+	for _, p := range policies {
+		if !p.admitsBranch(branch) {
+			others = append(others, p)
+		}
+	}
+	return others
+}
+
+func joinPolicies(policies []deploymentPolicy) string {
+	listed := make([]string, len(policies))
+	for i, p := range policies {
+		listed[i] = p.String()
+	}
+	return strings.Join(listed, ", ")
+}
+
+// credentialChanges reports an existing environment's client-id variable and
+// private-key secret.
+func credentialChanges(label string, spec repospec.Spec, env liveEnvironment, wantClientID, keyHint string) []SettingChange {
+	var changes []SettingChange
 	// An empty client id in the spec is always reported: it is a setting the
 	// spec is missing, whatever the environment happens to hold.
+	clientID := spec.DependabotAutoMerge.GitHubAppClientID
 	if clientID == "" || !env.clientIDExists || env.clientID != clientID {
 		got := env.clientID
 		if !env.clientIDExists {
@@ -307,7 +482,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 	}
 	if !env.hasSecret(AutoMergePrivateKeyName) {
 		changes = append(changes, SettingChange{
-			Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)",
+			Field: label + " secret " + AutoMergePrivateKeyName, Want: keyHint, Got: "(unset)",
 		})
 	}
 	return changes
@@ -322,66 +497,160 @@ func privateKeyHint() string {
 		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
 }
 
-// applyAutoMergeEnvironment converges the environment, its branch policy and
-// the client-id variable. It never writes the private key.
-func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
-	if !wantsAutoMergeEnvironment(spec) {
-		return nil
-	}
-	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
-	if err != nil {
-		return err
-	}
+// defaultBranchMismatchError is the refusal for a live default branch other
+// than the spec's branch-protection branch.
+func defaultBranchMismatchError(spec repospec.Spec, liveDefault string) error {
 	branch := spec.Settings.BranchProtection.Branch
+	return fmt.Errorf("environment %s is not written: the spec's branch-protection branch is %s "+
+		"but the repository's default branch is %s; set settings.branch_protection.branch in %s "+
+		"to %s, or switch the default branch back to %s",
+		repospec.AutoMergeEnvironment, branch, liveDefault, repospec.FileName, liveDefault, branch)
+}
 
-	if !env.exists || !env.restricted {
-		payload := map[string]any{
-			"wait_timer":          env.waitTimer,
-			"prevent_self_review": env.preventSelf,
-			"deployment_branch_policy": map[string]any{
-				"protected_branches":     false,
-				"custom_branch_policies": true,
-			},
-		}
-		if len(env.reviewers) > 0 {
-			payload["reviewers"] = env.reviewers
-		}
-		if err := sendJSON(ctx, gh, "PUT", environmentPath(owner, name)+"/"+repospec.AutoMergeEnvironment, payload); err != nil {
-			return fmt.Errorf("create environment %s: %w", repospec.AutoMergeEnvironment, err)
-		}
-		// Read with custom policies on, so the listing answers and still holds
-		// any policy kept from an earlier custom configuration, which the PUT
-		// has just put back in force.
-		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
-			return err
-		}
-	}
-
-	// Every policy other than one branch policy for the default branch is
-	// removed, by its own ID: one that admits another branch, or a tag of any
-	// name, is the hole this environment exists to close.
+// removeOtherPolicies deletes every policy other than one branch policy for
+// branch, each by its own ID: one that admits another branch, or a tag of any
+// name, is the hole this environment exists to close. It reports whether a
+// branch policy for branch remains.
+func removeOtherPolicies(ctx context.Context, gh GH, owner, name string, policies []deploymentPolicy, branch string) (bool, error) {
 	haveBranch := false
-	for _, p := range env.policies {
+	for _, p := range policies {
 		if !haveBranch && p.admitsBranch(branch) {
 			haveBranch = true
 			continue
 		}
 		path := environmentPath(owner, name, "deployment-branch-policies", fmt.Sprint(p.id))
 		if _, err := gh.Run(ctx, "api", "--method", "DELETE", path); err != nil {
-			return fmt.Errorf("remove deployment policy %q: %w", p.String(), err)
+			return haveBranch, fmt.Errorf("remove deployment policy %q: %w", p.String(), err)
 		}
 	}
-	if !haveBranch {
-		if err := sendJSON(ctx, gh, "POST", environmentPath(owner, name, "deployment-branch-policies"),
-			map[string]string{"name": branch, "type": "branch"}); err != nil {
-			return fmt.Errorf("add deployment branch policy %q: %w", branch, err)
-		}
+	return haveBranch, nil
+}
+
+// checkAutoMergeDefaultBranch runs before any write. A live default branch
+// other than the spec's branch is refused here, so a stale spec cannot move the
+// ruleset off the branch the environment admits, and apply stops before it has
+// changed anything.
+func checkAutoMergeDefaultBranch(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
+	if !wantsAutoMergeEnvironment(spec) {
+		return nil
+	}
+	liveDefault, err := readDefaultBranch(ctx, gh, owner, name)
+	if err != nil {
+		return err
+	}
+	if defaultBranchMismatch(spec, liveDefault) {
+		return defaultBranchMismatchError(spec, liveDefault)
+	}
+	return nil
+}
+
+// narrowAutoMergeEnvironment runs before gt's ruleset is written, after
+// checkAutoMergeDefaultBranch. A restricted environment is narrowed to the
+// spec's branch: once the ruleset moves to that branch, a policy still
+// admitting the old one would release the key to a branch gt no longer
+// protects, and a failed delete stops apply before any protection moves. An
+// absent or unrestricted environment is left to applyAutoMergeEnvironment.
+func narrowAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
+	if !wantsAutoMergeEnvironment(spec) {
+		return nil
+	}
+	env, err := readEnvironmentPolicy(ctx, gh, owner, name, true)
+	if err != nil {
+		return err
+	}
+	if !env.exists || !env.restricted {
+		return nil
+	}
+	_, err = removeOtherPolicies(ctx, gh, owner, name, env.policies, spec.Settings.BranchProtection.Branch)
+	return err
+}
+
+// applyAutoMergeEnvironment converges the environment, its branch policy and
+// the client-id variable. It never writes the private key. A restricted
+// environment's policies are converged before its variables and secrets are
+// read, so a failed read cannot leave it without its branch policy after
+// narrowAutoMergeEnvironment has removed the old one.
+func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
+	if !wantsAutoMergeEnvironment(spec) {
+		return nil
+	}
+	branch := spec.Settings.BranchProtection.Branch
+	liveDefault, err := readDefaultBranch(ctx, gh, owner, name)
+	if err != nil {
+		return err
+	}
+	if defaultBranchMismatch(spec, liveDefault) {
+		return defaultBranchMismatchError(spec, liveDefault)
+	}
+	env, err := readEnvironmentPolicy(ctx, gh, owner, name, true)
+	if err != nil {
+		return err
 	}
 
-	// With no client id in the spec the variable is left as it is. An empty
-	// value would read as unset to the auto-merge job anyway, and failing here
-	// would withhold the environment and branch policy that make the private
-	// key safe to store; settings diff keeps reporting the missing id.
+	if env.exists && env.restricted {
+		if err := convergeBranchPolicy(ctx, gh, owner, name, env.policies, branch); err != nil {
+			return err
+		}
+		env, err = readEnvironmentContents(ctx, gh, owner, name, env)
+	} else {
+		env, err = restrictAutoMergeEnvironment(ctx, gh, owner, name, env, branch)
+	}
+	if err != nil {
+		return err
+	}
+	return setAutoMergeClientID(ctx, gh, spec, owner, name, env)
+}
+
+// restrictAutoMergeEnvironment creates an absent environment, or switches an
+// unrestricted one to custom branch policies, and leaves it a single branch
+// policy for branch. It returns env with its variables and secrets read.
+func restrictAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string, env liveEnvironment, branch string) (liveEnvironment, error) {
+	var err error
+	if env.exists {
+		if env, err = readEnvironmentContents(ctx, gh, owner, name, env); err != nil {
+			return env, err
+		}
+	}
+	// Turning custom policies on puts back in force any policy kept from an
+	// earlier custom configuration until the calls below delete it, and a
+	// failure in between would leave it admitting its ref to the key.
+	if env.blocksRestriction() {
+		return env, fmt.Errorf("environment %s is unrestricted and holds secrets %s, so it cannot be limited to %s %s",
+			repospec.AutoMergeEnvironment, strings.Join(env.secrets, ", "), branch, restrictionRemedy())
+	}
+	payload := map[string]any{
+		"wait_timer": env.waitTimer,
+		"deployment_branch_policy": map[string]any{
+			"protected_branches":     false,
+			"custom_branch_policies": true,
+		},
+	}
+	// GitHub answers 422 to prevent_self_review, even false, on an environment
+	// with no required reviewers, so it travels only with them.
+	if len(env.reviewers) > 0 {
+		payload["reviewers"] = env.reviewers
+		payload["prevent_self_review"] = env.preventSelf
+	}
+	if err := sendJSON(ctx, gh, "PUT", environmentPath(owner, name)+"/"+repospec.AutoMergeEnvironment, payload); err != nil {
+		return env, fmt.Errorf("create environment %s: %w", repospec.AutoMergeEnvironment, err)
+	}
+	// Read with custom policies on, so the listing answers and still holds
+	// any policy kept from an earlier custom configuration, which the PUT
+	// has just put back in force.
+	if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
+		return env, err
+	}
+	return env, convergeBranchPolicy(ctx, gh, owner, name, env.policies, branch)
+}
+
+// setAutoMergeClientID writes the spec's client id to the environment's
+// variable when it differs from what env holds. With no client id in the spec
+// the variable is left as it is. An empty value would read as unset to the
+// auto-merge job anyway, and failing here would withhold the environment and
+// branch policy that make the private key safe to store; settings diff keeps
+// reporting the missing id.
+func setAutoMergeClientID(ctx context.Context, gh GH, spec repospec.Spec, owner, name string, env liveEnvironment) error {
+	var err error
 	clientID := spec.DependabotAutoMerge.GitHubAppClientID
 	switch {
 	case clientID == "":
@@ -394,6 +663,23 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	}
 	if err != nil {
 		return fmt.Errorf("set %s: %w", AutoMergeClientIDVar, err)
+	}
+	return nil
+}
+
+// convergeBranchPolicy leaves exactly one branch policy, for branch: every
+// other policy is deleted, and the branch policy is added when none remains.
+func convergeBranchPolicy(ctx context.Context, gh GH, owner, name string, policies []deploymentPolicy, branch string) error {
+	haveBranch, err := removeOtherPolicies(ctx, gh, owner, name, policies, branch)
+	if err != nil {
+		return err
+	}
+	if haveBranch {
+		return nil
+	}
+	if err := sendJSON(ctx, gh, "POST", environmentPath(owner, name, "deployment-branch-policies"),
+		map[string]string{"name": branch, "type": "branch"}); err != nil {
+		return fmt.Errorf("add deployment branch policy %q: %w", branch, err)
 	}
 	return nil
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -328,6 +330,53 @@ func TestSettingsAbsorbsRulesGtDoesNotModel(t *testing.T) {
 	}
 	if !deleted {
 		t.Error("the absorbed ruleset was left behind, so the branch still has two")
+	}
+}
+
+// Carried rules follow gt's own, sorted by type, however many there are. A
+// payload ordered by map iteration would differ on every apply, and a fleet of
+// repositories would show a spurious ruleset change on each sync.
+func TestSettingsWritesCarriedRulesAfterGtsOwnSortedByType(t *testing.T) {
+	types := []string{
+		"zz_rule", "mm_rule", "bb_rule", "kk_rule", "aa_rule", "tt_rule",
+		"dd_rule", "qq_rule", "ff_rule", "xx_rule", "cc_rule", "pp_rule",
+	}
+	var live []string
+	for _, ty := range types {
+		live = append(live, `{"type":"`+ty+`"}`)
+	}
+	gh := alignedGH(t)
+	gh.responses["repos/pedromvgomes/demo/rulesets"] = rulesetListJSON(repogov.RulesetName, "extras")
+	gh.responses["repos/pedromvgomes/demo/rulesets/101"] = `{"id":101,"name":"extras","target":"branch","enforcement":"active","rules":[` + strings.Join(live, ",") + `]}`
+
+	if err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+
+	var rules []struct {
+		Type string `json:"type"`
+	}
+	for _, in := range gh.inputs {
+		var payload struct {
+			Rules []struct {
+				Type string `json:"type"`
+			} `json:"rules"`
+		}
+		if in != nil && json.Unmarshal(in, &payload) == nil && payload.Rules != nil {
+			rules = payload.Rules
+		}
+	}
+	if len(rules) <= len(types) {
+		t.Fatalf("written rules = %v, want gt's own rules followed by the carried ones", rules)
+	}
+	var got []string
+	for _, r := range rules[len(rules)-len(types):] {
+		got = append(got, r.Type)
+	}
+	want := append([]string(nil), types...)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("carried rules = %v, want %v", got, want)
 	}
 }
 
@@ -1267,6 +1316,64 @@ func TestSettingsApplyLeavesAMatchingLyditeRelayVarAlone(t *testing.T) {
 		if strings.Contains(c, "actions/variables") && (strings.Contains(c, "POST") || strings.Contains(c, "PATCH")) {
 			t.Errorf("apply wrote to an already-matching %s: %s", repogov.LyditeRelayVar, c)
 		}
+	}
+}
+
+// A matching variable listed after the first page reads as present: neither
+// diff nor apply treats it as absent and creates it again.
+func TestLyditeRelayVarOnALaterPageIsFound(t *testing.T) {
+	gh := alignedGH(t)
+	delete(gh.responses, "repos/pedromvgomes/demo/actions/variables")
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+		return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+	})
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=2"] =
+		`{"total_count":101,"variables":[{"name":"` + repogov.LyditeRelayVar + `","value":"` + repogov.LyditeRelayValue + `"}]}`
+
+	changes, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "actions/variables"); len(w) != 0 {
+		t.Errorf("relay writes = %v, want none", w)
+	}
+}
+
+// A relay variable found on a full first page ends the listing: the next page
+// is never requested.
+func TestLyditeRelayVarFoundOnAFullPageStopsTheListing(t *testing.T) {
+	gh := alignedGH(t)
+	delete(gh.responses, "repos/pedromvgomes/demo/actions/variables")
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+		if i == 0 {
+			return `{"name":"` + repogov.LyditeRelayVar + `","value":"` + repogov.LyditeRelayValue + `"}`
+		}
+		return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+	})
+
+	if _, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, c := range gh.calls {
+		if strings.Contains(c, "actions/variables?per_page=100&page=2") {
+			t.Errorf("requested the next page after finding the variable: %q", c)
+		}
+	}
+}
+
+// A failed listing is an error naming the listing, never an absent variable.
+func TestLyditeRelayVarListingFailureIsAnError(t *testing.T) {
+	gh := alignedGH(t)
+	gh.errors["repos/pedromvgomes/demo/actions/variables?per_page"] = errors.New("gh: HTTP 502")
+	_, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "list actions variables") {
+		t.Fatalf("SettingsDiff() error = %v, want the failed listing named", err)
 	}
 }
 
