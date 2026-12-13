@@ -147,7 +147,7 @@ jobs:
             --author app/dependabot \
             --state open \
             --limit 200 \
-            --json number,title,mergeable,mergeStateStatus,isDraft,baseRefName \
+            --json number,title,mergeable,mergeStateStatus,isDraft,baseRefName,headRefOid \
             > prs.json
 
           echo "Found $(jq 'length' prs.json) open Dependabot PR(s); max bump: ${MAX_BUMP}."
@@ -156,7 +156,7 @@ jobs:
           # Fed via process substitution, NOT a pipe, so the loop runs in this
           # shell and `failed` survives past `done`.
           failed=0
-          updated=0
+          update_queue=""
 
           while read -r pr; do
             number=$(jq -r '.number' <<<"$pr")
@@ -165,6 +165,7 @@ jobs:
             state=$(jq -r '.mergeStateStatus' <<<"$pr")
             draft=$(jq -r '.isDraft' <<<"$pr")
             base=$(jq -r '.baseRefName' <<<"$pr")
+            head=$(jq -r '.headRefOid' <<<"$pr")
 
             echo ""
             echo "── PR #${number}: ${title}"
@@ -259,8 +260,9 @@ jobs:
 
             # BEHIND = mergeable, but strict required checks refuse a PR that is
             # not up to date with its base. Every merge to the base leaves the
-            # other open PRs here. Merge the base into the PR branch; the list
-            # only holds Dependabot PRs.
+            # other open PRs here. The PR is queued and its branch updated from
+            # the base after the loop, once this run's merges have settled the
+            # base; the list only holds Dependabot PRs.
             #
             # Dependabot honours `@dependabot rebase` only from a user with push
             # access, and a GitHub App bot has no repository role whatever its
@@ -272,11 +274,6 @@ jobs:
             # This comes after the bump check: an update adds a commit, and
             # Dependabot stops rebasing a branch that carries one, so a PR this
             # job will never merge is left under Dependabot's control.
-            #
-            # One update per run. Each merge to a strict base leaves every other
-            # PR behind again, so updating the whole backlog starts CI for PRs
-            # that fall behind before they can merge, and the backlog drains at
-            # one merge per run either way.
             if [[ "$state" == "BEHIND" ]]; then
               if [[ -z "$APP_TOKEN" ]]; then
                 echo "   → skip: behind the base branch; a branch update pushed with"
@@ -284,16 +281,8 @@ jobs:
                 echo "     so the update is made as the App, or update it by hand."
                 continue
               fi
-              if [[ "$updated" -ne 0 ]]; then
-                echo "   → skip: behind the base branch; one branch update per run"
-                continue
-              fi
-              echo "   → behind the base branch; updating it from the base"
-              updated=1
-              if ! GH_TOKEN="$APP_TOKEN" timeout 120 gh pr update-branch "$number" --repo "$REPO"; then
-                echo "   → FAILED to update #${number}; continuing with the rest"
-                failed=1
-              fi
+              echo "   → behind the base branch; queued for a branch update after the merges"
+              update_queue+="${number} ${head}"$'\n'
               continue
             fi
             # UNSTABLE = required checks passed but optional ones failed.
@@ -322,7 +311,8 @@ jobs:
             if echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
               # MERGEABLE at list time can go stale by merge time. Dependabot
               # rebases conflicted PRs; a later run picks it up.
-              echo "   → skip: merge conflict — Dependabot will rebase; picked up next run"
+              echo "   → skip: merge conflict — Dependabot rebases it unless a branch update left a"
+              echo "     commit on it; if it keeps conflicting, comment '@dependabot recreate'"
             elif echo "$out" | grep -qi "without .workflows. permission"; then
               if [[ "$USING_APP" == "true" ]]; then
                 # The App is configured but its installation lacks the
@@ -342,8 +332,35 @@ jobs:
             fi
           done < <(jq -c '.[]' prs.json)
 
+          # Update one behind PR, after the merges above have advanced the base:
+          # each merge to a strict base leaves the other PRs behind again, so
+          # updating the whole backlog only multiplies CI runs, and the backlog
+          # drains at one merge per run either way. A rejected update fails the
+          # job but lets the next candidate use the slot, up to three attempts,
+          # so one PR a rule keeps rejecting cannot starve the rest. The update
+          # is bound to the head the job classified, so a branch that changed
+          # since is refused rather than updated unseen.
+          attempts=0
+          while read -r number head; do
+            [[ -n "$number" ]] || continue
+            if (( attempts >= 3 )); then
+              echo "   → skip: three branch updates failed this run"
+              break
+            fi
+            attempts=$(( attempts + 1 ))
+            echo ""
+            echo "── updating #${number} from its base"
+            if GH_TOKEN="$APP_TOKEN" timeout 60 gh api -X PUT "repos/${REPO}/pulls/${number}/update-branch" \
+              -f expected_head_sha="$head" --silent; then
+              echo "   → updated"
+              break
+            fi
+            echo "   → FAILED to update #${number}"
+            failed=1
+          done <<<"$update_queue"
+
           if [[ "$failed" -ne 0 ]]; then
             echo ""
-            echo "::error::one or more eligible PRs failed to merge — see log above"
+            echo "::error::one or more eligible PRs failed to merge or update — see log above"
             exit 1
           fi

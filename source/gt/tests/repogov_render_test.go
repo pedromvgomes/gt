@@ -874,8 +874,9 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 
 // runMergeStep executes the rendered merge step against a stub gh that serves
 // the given PR list and records every call, so the test asserts what a behind
-// PR actually reaches rather than what the script's text contains.
-func runMergeStep(t *testing.T, prs, appToken, updateExit, maxBump string) (string, string, error) {
+// PR actually reaches rather than what the script's text contains. failUpdates
+// lists the PR numbers whose branch update the stub rejects.
+func runMergeStep(t *testing.T, prs, appToken, failUpdates, maxBump string) (string, string, error) {
 	t.Helper()
 	var wf struct {
 		Jobs map[string]struct {
@@ -901,11 +902,15 @@ func runMergeStep(t *testing.T, prs, appToken, updateExit, maxBump string) (stri
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	stub := "#!/bin/bash\n" +
-		"case \"$1 $2\" in\n" +
-		"  \"pr list\") printf '%s' \"$FAKE_PRS\" ;;\n" +
-		"  \"pr update-branch\") echo \"update-branch $3 token=$GH_TOKEN\" >> \"$FAKE_CALLS\"; exit \"$FAKE_UPDATE_EXIT\" ;;\n" +
-		"  \"pr merge\") echo \"merge $3\" >> \"$FAKE_CALLS\" ;;\n" +
-		"  \"pr comment\") echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"case \"$1\" in\n" +
+		"  pr) case \"$2\" in\n" +
+		"    list) printf '%s' \"$FAKE_PRS\" ;;\n" +
+		"    merge) echo \"merge $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
+		"  esac ;;\n" +
+		"  api) n=${4#repos/o/r/pulls/}; n=${n%%/*}\n" +
+		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
+		"    case \" $FAKE_FAIL_UPDATES \" in *\" $n \"*) exit 1 ;; esac ;;\n" +
 		"esac\n"
 	timeout := "#!/bin/bash\nshift\nexec \"$@\"\n"
 	for name, body := range map[string]string{"gh": stub, "timeout": timeout} {
@@ -913,12 +918,11 @@ func runMergeStep(t *testing.T, prs, appToken, updateExit, maxBump string) (stri
 			t.Fatal(err)
 		}
 	}
-	work := t.TempDir()
 	cmd := exec.Command("bash", "-c", run)
-	cmd.Dir = work
+	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(),
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"FAKE_PRS="+prs, "FAKE_CALLS="+calls, "FAKE_UPDATE_EXIT="+updateExit,
+		"FAKE_PRS="+prs, "FAKE_CALLS="+calls, "FAKE_FAIL_UPDATES="+failUpdates,
 		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
 		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true")
 	out, err := cmd.CombinedOutput()
@@ -926,46 +930,52 @@ func runMergeStep(t *testing.T, prs, appToken, updateExit, maxBump string) (stri
 	return string(recorded), string(out), err
 }
 
-func behindPR(number int, title string) string {
-	return fmt.Sprintf(`{"number":%d,"title":%q,"mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","isDraft":false,"baseRefName":"main"}`, number, title)
+func prInState(number int, title, state string) string {
+	return fmt.Sprintf(`{"number":%d,"title":%q,"mergeable":"MERGEABLE","mergeStateStatus":%q,"isDraft":false,"baseRefName":"main","headRefOid":"sha%d"}`, number, title, state, number)
 }
 
 // A behind PR is brought up to date with the App token, because a push made
 // with GITHUB_TOKEN starts no workflow runs and Dependabot refuses a rebase
-// comment from any bot. Only one PR is updated per run, and a PR whose bump
-// the job would never merge is left alone: an update adds a commit, after which
-// Dependabot stops maintaining the branch.
+// comment from any bot. The update is bound to the head the job classified,
+// runs after the batch's merges, and covers one PR: a PR whose bump the job
+// would never merge is left alone, since an update adds a commit and Dependabot
+// then stops maintaining the branch.
 func TestAutoMergeUpdatesOneBehindPRWithTheAppToken(t *testing.T) {
-	prs := "[" + behindPR(1, "bump foo from 1.2.3 to 1.2.4") + "," +
-		behindPR(2, "bump bar from 1.0.0 to 2.0.0") + "," +
-		behindPR(3, "bump baz from 1.0.0 to 1.0.1") + "]"
+	prs := "[" + prInState(1, "bump bar from 1.0.0 to 2.0.0", "BEHIND") + "," +
+		prInState(2, "bump foo from 1.2.3 to 1.2.4", "BEHIND") + "," +
+		prInState(3, "bump baz from 1.0.0 to 1.0.1", "CLEAN") + "," +
+		prInState(4, "bump qux from 1.0.0 to 1.0.1", "BEHIND") + "]"
 
-	calls, out, err := runMergeStep(t, prs, "app-token", "0", "minor")
+	calls, out, err := runMergeStep(t, prs, "app-token", "", "minor")
 	if err != nil {
 		t.Fatalf("merge step: %v\n%s", err, out)
 	}
-	if want := "update-branch 1 token=app-token\n"; calls != want {
-		t.Errorf("calls = %q, want %q (one update, no major bump, no comment)\n%s", calls, want, out)
+	if want := "merge 3\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"; calls != want {
+		t.Errorf("calls = %q, want %q (merge first, then one update; no major bump, no comment)\n%s", calls, want, out)
 	}
 
-	calls, out, err = runMergeStep(t, prs, "", "0", "minor")
+	calls, out, err = runMergeStep(t, prs, "", "", "minor")
 	if err != nil {
 		t.Fatalf("merge step without an App: %v\n%s", err, out)
 	}
-	if calls != "" {
-		t.Errorf("without an App the job made calls %q, want none\n%s", calls, out)
+	if want := "merge 3\n"; calls != want {
+		t.Errorf("without an App the calls are %q, want %q\n%s", calls, want, out)
 	}
 }
 
 // A rejected branch update fails the job rather than looking like a healthy
-// run, while the rest of the batch is still processed.
+// run, without dropping the merges in the batch, and the next candidate still
+// gets an update so one PR a rule keeps rejecting does not starve the rest.
 func TestAutoMergeFailsWhenABranchUpdateIsRejected(t *testing.T) {
-	prs := "[" + behindPR(1, "bump foo from 1.2.3 to 1.2.4") + "]"
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BEHIND") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "BEHIND") + "," +
+		prInState(3, "bump baz from 1.0.0 to 1.0.1", "CLEAN") + "]"
 	calls, out, err := runMergeStep(t, prs, "app-token", "1", "minor")
 	if err == nil {
 		t.Errorf("merge step succeeded after a rejected update\n%s", out)
 	}
-	if want := "update-branch 1 token=app-token\n"; calls != want {
+	want := "merge 3\nupdate-branch 1 expected_head_sha=sha1 token=app-token\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
+	if calls != want {
 		t.Errorf("calls = %q, want %q", calls, want)
 	}
 }

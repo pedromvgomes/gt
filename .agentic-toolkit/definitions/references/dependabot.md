@@ -81,14 +81,20 @@ What does shape the merge is strict required checks, which every governed
 repository with a gate has. Each merge to the base leaves every other open
 Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
-base branch" and skipped, and the path brings it up to date: the workflow
-merges the base into the PR branch with `gh pr update-branch` for the first
-`BEHIND` PR of a run whose bump `max_bump` allows (a rejected update fails the
-job after the rest of the batch is processed; the 120-second limit on the call
-keeps one stalled update from consuming the job's budget), `merge-pending` comments
-exactly `@dependabot rebase` only with `--merge` (`repogov.RequestRebase`, which
-runs as you). Only Dependabot PRs are ever listed, so no other author's PR is
-touched.
+base branch" and skipped, and the path brings it up to date. The workflow queues
+each `BEHIND` PR whose bump `max_bump` allows and, once the batch's merges have
+advanced the base, updates one of them with `gh api -X PUT
+.../update-branch`, bound to the head SHA it classified, so a branch that changed
+since is refused rather than updated unseen. The call runs under a 60-second
+limit; a rejected or timed-out update fails the job, after the rest of the batch
+is processed, but the next queued PR still gets the slot, up to three attempts, so
+one PR a rule keeps rejecting cannot starve the others. One update per run
+because each merge to a strict base leaves the others behind again, so updating
+the whole backlog only multiplies CI runs. `gt repo fleet merge-pending` lists
+only PRs that touch workflow files, and with `--merge` comments exactly
+`@dependabot rebase` on those that are behind (`repogov.RequestRebase`, which
+runs as you); any other behind PR is updated by the workflow or by hand. Only
+Dependabot PRs are ever listed, so no other author's PR is touched.
 
 **Who acts matters.** Dependabot answers `@dependabot rebase` from anyone
 without push access with "only users with push access can use that command" and
@@ -101,9 +107,7 @@ without an App the job skips the PR and says why. Updating the branch adds a
 commit, after which Dependabot no longer rebases or force-pushes that PR itself,
 so a later conflict with the base needs a person: update the branch by hand, or
 comment `@dependabot recreate` to have it rebuilt. For that reason a PR the job
-would never merge (a bump above `max_bump`) is not updated, and only one PR is
-updated per run: each merge to a strict base leaves the others behind again, so
-updating the whole backlog only multiplies CI runs.
+would never merge (a bump above `max_bump`) is not updated.
 
 ## The workflow-scope gap
 
