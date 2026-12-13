@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -645,25 +646,57 @@ func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
 	}
 }
 
-// Every action in the rendered job is one the pin manifest holds, by the same
-// SHA, so a Dependabot bump of the manifest reaches the rendered file and a
-// pin edited by hand in the template cannot drift from it.
+// Each action in the rendered job is written exactly as the pin manifest holds
+// it, SHA and version comment included, and the job uses exactly the actions it
+// needs: a pin resolved to the wrong action, or stripped of its comment, shows
+// as a difference here.
 func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
-	manifest, err := os.ReadFile(filepath.Join("..", "internal", "repogov", "templates", "pins", "action.yml"))
+	raw, err := os.ReadFile(filepath.Join("..", "internal", "repogov", "templates", "pins", "action.yml"))
 	if err != nil {
 		t.Fatalf("pin manifest not readable: %v", err)
 	}
-	for _, repo := range []struct{ owner, name string }{{"o", "r"}, {repogov.Upstream[:strings.Index(repogov.Upstream, "/")], repogov.Upstream[strings.Index(repogov.Upstream, "/")+1:]}} {
-		content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, repo.owner, repo.name)
-		job := parseAutoMerge(t, content)
-		for _, step := range job.Steps {
-			if step.Uses == "" {
+	usesRef := func(line string) (action, ref string, ok bool) {
+		_, rest, found := strings.Cut(line, "uses: ")
+		if !found || !strings.Contains(rest, "@") {
+			return "", "", false
+		}
+		rest = strings.TrimSpace(rest)
+		return rest[:strings.Index(rest, "@")], rest, true
+	}
+	manifest := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if action, ref, ok := usesRef(line); ok {
+			manifest[action] = ref
+		}
+	}
+	if len(manifest) != 4 {
+		t.Fatalf("pin manifest holds %d actions, want 4: %v", len(manifest), manifest)
+	}
+
+	owner, name, _ := strings.Cut(repogov.Upstream, "/")
+	cases := []struct {
+		owner, name string
+		want        []string
+	}{
+		{"o", "r", []string{"actions/checkout", "actions/create-github-app-token", "step-security/harden-runner"}},
+		{owner, name, []string{"actions/checkout", "actions/create-github-app-token", "actions/setup-go", "step-security/harden-runner"}},
+	}
+	for _, tc := range cases {
+		content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, tc.owner, tc.name)
+		var got []string
+		for _, line := range strings.Split(string(content), "\n") {
+			action, ref, ok := usesRef(line)
+			if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
-			ref := step.Uses[:strings.Index(step.Uses, "@")+41]
-			if !strings.Contains(string(manifest), ref) {
-				t.Errorf("%s/%s: step %q uses %q, which the pin manifest does not hold", repo.owner, repo.name, step.Name, ref)
+			got = append(got, action)
+			if want := manifest[action]; ref != want {
+				t.Errorf("%s/%s: %q is written as %q, the manifest holds %q", tc.owner, tc.name, action, ref, want)
 			}
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s/%s: job uses %v, want %v", tc.owner, tc.name, got, tc.want)
 		}
 	}
 }
