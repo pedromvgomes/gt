@@ -23,6 +23,27 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 25
+    # gt pins the actions in these workflows itself and ships bumps in its
+    # releases, so a Dependabot bump here would only be drift.
+    exclude-paths:
+      - ".github/workflows/dependabot-auto-merge.yml"
+
+  # The SHAs gt writes into the workflows it renders live in this manifest, so
+  # Dependabot tracks each pin once, here.
+  - package-ecosystem: "github-actions"
+    directory: "/source/gt/internal/repogov/templates/pins"
+    schedule:
+      interval: "weekly"
+    # Dependabot's commit message is also its PR title, and PRs are
+    # squash-merged, so the prefix is what keeps dependency updates inside
+    # Conventional Commits. `include: scope` appends the dependency scope,
+    # producing e.g. `ci(deps): bump …`.
+    commit-message:
+      prefix: "ci"
+      include: scope
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 25
 
   - package-ecosystem: "gomod"
     directory: "/source/gt"

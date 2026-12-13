@@ -1,0 +1,12 @@
+name: gt action pins
+description: >-
+  The SHA-pinned actions gt writes into the workflows it renders. This file is
+  never run. It is here so Dependabot tracks each pin once, in gt's repository,
+  and the renderer reads them from it.
+runs:
+  using: composite
+  steps:
+    - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+    - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
