@@ -328,7 +328,7 @@ Every key is optional; the defaults below are what `gt repo config` resolves.
 |---|---|---|
 | `gt_version` | — | The gt release that last ran `sync`; `check` warns when the running gt is newer. Written by gt, not by hand. |
 | `dependabot[]` | none | One entry per `ecosystem` (`github-actions`, `gomod`, `npm`, `pip`, `docker`, `terraform`, `cargo`) and `directory`. Optional `note` (emitted as a comment), `groups[]` (`name`, `patterns`, `note`, `applies_to: version-updates\|security-updates`) to move lockstep dependencies in one PR, and `allow[]` (`dependency_name`, `dependency_type`: `direct`, `indirect`, `all`, `production`, `development`) to include dependencies Dependabot skips by default. |
-| `dependabot_auto_merge` | `enabled: true`, `schedule: "0 1 * * *"`, `max_bump: minor`, `delete_branch: true`, `github_app: false` | Nightly auto-merge of eligible Dependabot PRs. `github_app` (with `github_app_client_id`) mints the merge token from a GitHub App, so PRs touching `.github/workflows/**` can merge and `@dependabot rebase` requests are honoured. The key lives in the `dependabot-merge` environment, limited to the default branch; see [Dependabot](.agentic-toolkit/definitions/references/dependabot.md). |
+| `dependabot_auto_merge` | `enabled: true`, `schedule: "0 1 * * *"`, `max_bump: minor`, `delete_branch: true`, `github_app: false` | Nightly auto-merge of eligible Dependabot PRs. `github_app` (with `github_app_client_id`) mints the merge token from a GitHub App, so PRs touching `.github/workflows/**` can merge and behind PRs are updated from the base with CI re-run. The key lives in the `dependabot-merge` environment, limited to the default branch; see [Dependabot](.agentic-toolkit/definitions/references/dependabot.md). |
 | `lydite` | `enabled: true`, `coverage: true`, `exempt_dependency_bumps: true` | The lydite gate. `dir` scopes it to a subdirectory, `relay` overrides the comment relay identity, `exemptions[]` adds entries to `.lydite/exemptions.yml`. |
 | `pipeline.ci` | `enabled: true`, `stages: [preflight, build, test, end2end]` | Stages rendered into `ci-orchestration.yml`. `stage_permissions` widens one stage's token scopes; `independent_stages` names stages that need not wait for `build`. |
 | `pipeline.cd` | `enabled: true`, `stages: [preflight, publish, deploy, verify]`, `tags: ["v*.*.*"]` | Stages rendered into `cd-orchestration.yml`, run on a push of a matching tag. `stage_permissions` and `independent_stages` as for CI. |
@@ -472,8 +472,8 @@ from the ruleset it owns — see
 [ADR 0002](docs/adr/0002-always-strict-freshness-instead-of-a-merge-queue.md).
 The cost is that somebody updates a behind pull request before it merges;
 for Dependabot, a pull request that falls behind is reported as behind the base
-branch, skipped by the nightly auto-merge, and sent an `@dependabot rebase`
-comment so the next run finds it current.
+branch, skipped by the nightly auto-merge, and updated from the base branch
+(with the GitHub App) so the next run finds it current.
 
 ### What CI cannot do, and why
 

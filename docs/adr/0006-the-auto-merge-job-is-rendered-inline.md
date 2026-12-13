@@ -15,7 +15,7 @@ behaviour observed, not a statement of the documented rule, and it is what the
 design had to work with. The App's private key, kept only in a
 default-branch-restricted environment, was therefore unreachable, and a
 repository that had configured the App ran the job with no way to merge a
-workflow-touching bump or to make `@dependabot rebase` effective.
+workflow-touching bump or to update a behind PR with CI running on the result.
 
 Rendering the job inline puts the secret and the job in the same place. No
 secret crosses a workflow boundary, and the environment's branch policy is what

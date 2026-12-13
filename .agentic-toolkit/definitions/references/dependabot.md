@@ -81,17 +81,37 @@ What does shape the merge is strict required checks, which every governed
 repository with a gate has. Each merge to the base leaves every other open
 Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
-base branch" and skipped, and the path asks Dependabot to rebase it by
-commenting exactly `@dependabot rebase`: the workflow once per `BEHIND` PR per
-run (a failed comment does not fail the job), `merge-pending` only with
-`--merge` (`repogov.RequestRebase`, which runs as you). Only Dependabot PRs are
-ever listed, so no other author's PR is commented on.
+base branch" and skipped, and the path brings it up to date. The workflow queues
+each `BEHIND` PR whose bump `max_bump` allows and, once the batch's merges have
+advanced the base, updates one of them with `gh api -X PUT
+.../update-branch`, bound to the head SHA it classified, so a branch that changed
+since is refused rather than updated unseen. The call runs under a 60-second
+limit; a failed update fails the job, after the rest of the batch is processed. An
+HTTP error response means GitHub refused the write, so the next queued PR gets the
+slot, up to three attempts, and one PR a rule keeps rejecting cannot starve the
+others; a timeout or dropped connection may follow an accepted write, so it ends
+the run's updates. Each merge is bound to the classified head with
+`--match-head-commit`, and a branch that moved is skipped for the next run. The
+workflow runs under a concurrency group, so a manual run waits for the scheduled one. One update per run
+because each merge to a strict base leaves the others behind again, so updating
+the whole backlog only multiplies CI runs. `gt repo fleet merge-pending` lists
+only PRs that touch workflow files, and with `--merge` comments exactly
+`@dependabot rebase` on those that are behind (`repogov.RequestRebase`, which
+runs as you); any other behind PR is updated by the workflow or by hand. Only
+Dependabot PRs are ever listed, so no other author's PR is touched.
 
-**The comment's author matters.** Dependabot answers a comment authored by
-`GITHUB_TOKEN` (`github-actions[bot]`) with "only users with push access can use
-that command" and does nothing. So the workflow posts it with the App token, and
-without an App it skips the comment and says why instead of posting a request
-that can never work.
+**Who acts matters.** Dependabot answers `@dependabot rebase` from anyone
+without push access with "only users with push access can use that command" and
+does nothing. A GitHub App bot has no repository role, so it is refused whatever
+permissions its installation holds, as is `github-actions[bot]`. The workflow
+therefore does not comment: it updates the branch through the API with the App
+token. The App token is required because a push made with `GITHUB_TOKEN` starts
+no workflow runs, so the required checks would never run on the updated branch;
+without an App the job skips the PR and says why. Updating the branch adds a
+commit, after which Dependabot no longer rebases or force-pushes that PR itself,
+so a later conflict with the base needs a person: update the branch by hand, or
+comment `@dependabot recreate` to have it rebuilt. For that reason a PR the job
+would never merge (a bump above `max_bump`) is not updated.
 
 ## The workflow-scope gap
 
@@ -106,7 +126,7 @@ and no `permissions:` key grants the scope. So:
 Two escapes, and no long-lived token anywhere:
 
 - `dependabot_auto_merge.github_app: true` mints a token from a GitHub App. It
-  also makes `@dependabot rebase` effective (see above). Opting in without the
+  also lets the job update a `BEHIND` PR with CI running on the result (see above). Opting in without the
   credentials **fails the run** rather than degrading — falling back to
   `GITHUB_TOKEN` would look green while doing exactly what the opt-in was meant
   to stop. App permissions: contents and pull requests write; workflows write

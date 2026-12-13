@@ -378,7 +378,7 @@ together, each one after the first waits for an update and a fresh run.
 Dependabot's pull requests are the case worth knowing about. The nightly
 auto-merge job merges only `CLEAN`, `HAS_HOOKS` and `UNSTABLE` pull requests, so
 one that falls `BEHIND` is skipped as "checks not green" — not failed — until
-it is updated.
+it is updated. The job updates it from the base when a GitHub App is configured.
 
 
 ## The preflight contract
