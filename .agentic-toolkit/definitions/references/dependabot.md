@@ -165,8 +165,9 @@ so a job on any other ref is refused before a step runs.
   environment (diff reports the mismatch): the scheduled job runs on the live
   default, but the ruleset protects the spec's branch, so admitting the live
   one would release the key to a branch gt does not protect. Apply checks the
-  default branch before any protection write, and narrows a restricted
-  environment's policies to the spec's branch before the ruleset moves.
+  default branch before any protection write, narrows a restricted
+  environment's policies to the spec's branch before the ruleset moves, and
+  adds that branch's policy before it writes the Lydite relay variable.
   During a mismatch diff still reports the secrets blocker of an unrestricted
   environment, and names the key's prerequisite instead of the
   `gh secret set` command whatever the environment's state.
@@ -180,9 +181,10 @@ so a job on any other ref is refused before a step runs.
   secret, and a placeholder would pass the presence check and then fail inside
   `create-github-app-token` with a misleading error. `settings diff`
   reports `APP_PRIVATE_KEY` as unset with the command that sets
-  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, and
-  the rule that the key is a new one never also stored as a repository or
-  organisation secret.
+  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, only
+  once the environment is restricted to one branch policy admitting the spec's
+  branch (the prerequisite otherwise), and with the rule that the key is a new
+  one never also stored as a repository or organisation secret.
 - On a plan without rulesets (a private repository on a free plan) there are no
   environments with branch policies either, so `settings apply` skips the
   environment, `settings diff` does not report it, and the warning says the App

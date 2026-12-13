@@ -780,8 +780,9 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 }
 
 // An unrestricted environment that already holds the private key is refused
-// before any write: the PUT would put a retained policy back in force over the
-// key, and a failure in the deletes that follow would leave it there.
+// before any environment write: the PUT would put a retained policy back in
+// force over the key, and a failure in the deletes that follow would leave it
+// there.
 func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
@@ -792,9 +793,6 @@ func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testin
 	}
 	if w := writes(gh, envSelf); len(w) != 0 {
 		t.Errorf("environment writes = %v, want none", w)
-	}
-	if w := writes(gh, "/repos/"); len(w) != 0 {
-		t.Errorf("writes before the refusal = %v, want none", w)
 	}
 }
 
@@ -973,6 +971,11 @@ func TestEnvironmentDiffReportsTheBlockedSwitchUnderADefaultBranchMismatch(t *te
 	}
 	if strings.Contains(c.Want, "main") || strings.Contains(c.Want, "trunk") {
 		t.Errorf("Want = %q, want no branch named while the mismatch stands", c.Want)
+	}
+	for _, change := range changes {
+		if strings.Contains(change.Want, "gh secret set") {
+			t.Errorf("change %+v names the key command while the mismatch stands", change)
+		}
 	}
 }
 
@@ -1154,5 +1157,156 @@ func TestEnvironmentApplyNarrowsWithoutReadingVariablesOrSecrets(t *testing.T) {
 		if strings.Contains(c, envSelf+"/variables") || strings.Contains(c, envSelf+"/secrets") {
 			t.Errorf("read before the ruleset write: %s", c)
 		}
+	}
+}
+
+// The key's command is offered only once the environment admits the protected
+// branch alone; in any other state a key stored now is readable from whatever
+// else the environment admits, so diff names the prerequisite.
+func TestEnvironmentDiffOffersTheKeyCommandOnlyOnceConverged(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(gh *fakeGH)
+		command bool
+	}{
+		{
+			name: "absent",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+			},
+		},
+		{
+			name: "unrestricted",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+			},
+		},
+		{
+			name: "restricted with a stray policy",
+			setup: func(gh *fakeGH) {
+				gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[
+				  {"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]}`
+			},
+		},
+		{name: "converged", setup: func(*fakeGH) {}, command: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+			tc.setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
+			if !ok {
+				t.Fatalf("changes = %v, want the missing key reported", changes)
+			}
+			if got := strings.Contains(c.Want, "gh secret set"); got != tc.command {
+				t.Errorf("Want = %q, command offered = %t, want %t", c.Want, got, tc.command)
+			}
+			if !tc.command && !strings.Contains(c.Want, "limited the environment to main alone") {
+				t.Errorf("Want = %q, want the prerequisite naming main", c.Want)
+			}
+		})
+	}
+}
+
+// postedPolicy reports whether a deployment branch policy for branch was added.
+func postedPolicy(gh *fakeGH, branch string) bool {
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method POST "+envSelf+"/deployment-branch-policies") &&
+			strings.Contains(string(gh.inputs[i]), `"`+branch+`"`) {
+			return true
+		}
+	}
+	return false
+}
+
+// The environment is converged before the Lydite relay is written: by then the
+// old branch's policy is gone, and a relay failure ahead of the environment
+// would leave it admitting no branch at all.
+func TestEnvironmentApplyAddsTheBranchPolicyBeforeTheLyditeRelay(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.responses["repos/pedromvgomes/demo/actions/variables"] = lyditeRelayVarJSON("https://stale.example.org")
+	fake.errors["--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar] = errors.New("rate limited")
+	err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "rate limited") {
+		t.Fatalf("SettingsApply() error = %v, want the relay failure", err)
+	}
+	if !postedPolicy(fake, "trunk") {
+		t.Errorf("calls = %v, want a trunk policy added before the relay failed", fake.calls)
+	}
+}
+
+// A narrowed environment gets its branch policy before its variables and
+// secrets are read, so a failed read does not leave it admitting no branch.
+func TestEnvironmentApplyAddsTheBranchPolicyBeforeReadingVariables(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.errors[envSelf+"/variables?per_page"] = errors.New("gh: HTTP 502")
+	if err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo"); err == nil {
+		t.Fatal("SettingsApply() error = nil, want the failed variables listing reported")
+	}
+	if !postedPolicy(fake, "trunk") {
+		t.Errorf("calls = %v, want a trunk policy added before the variables listing", fake.calls)
+	}
+}
+
+// A listing stops paging at the page holding the entry it looks for, however
+// many entries total_count says remain.
+func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
+	t.Run("environments", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, func(i int) string {
+			if i == 0 {
+				return `{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
+			}
+			return otherEnvironments(i)
+		})
+		if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if i := callIndex(gh, envBase+"?per_page=100&page=2"); i >= 0 {
+			t.Errorf("environments page 2 requested after the match: %s", gh.calls[i])
+		}
+	})
+	t.Run("variables", func(t *testing.T) {
+		gh := environmentGH(t)
+		gh.responses[envSelf+"/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+			if i == 0 {
+				return `{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}`
+			}
+			return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+		})
+		if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if i := callIndex(gh, envSelf+"/variables?per_page=100&page=2"); i >= 0 {
+			t.Errorf("variables page 2 requested after the match: %s", gh.calls[i])
+		}
+	})
+}
+
+// On a plan without rulesets a failed merge-settings write is returned, and
+// nothing after it is written.
+func TestSettingsApplyReturnsAFailedMergeSettingsWriteWithoutRulesets(t *testing.T) {
+	gh := &fakeGH{
+		responses: map[string]string{
+			"repos/pedromvgomes/demo":                   compliantRepoJSON,
+			"repos/pedromvgomes/demo/actions/variables": lyditeRelayVarJSON("https://stale.example.org"),
+		},
+		errors: map[string]error{
+			"rulesets": errPlanLimit{},
+			"--method PATCH repos/pedromvgomes/demo -F": errors.New("gh: HTTP 502"),
+		},
+	}
+	err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("SettingsApply() error = %v, want the failed merge-settings write", err)
+	}
+	if w := writes(gh, "actions/variables"); len(w) != 0 {
+		t.Errorf("relay writes after a failed merge-settings write = %v, want none", w)
 	}
 }

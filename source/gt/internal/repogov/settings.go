@@ -773,12 +773,15 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 }
 
 // applyRepoExtras writes the settings that live outside the repository object
-// and the ruleset: lydite's relay variable and the auto-merge environment.
+// and the ruleset: the auto-merge environment and lydite's relay variable. The
+// environment goes first: narrowAutoMergeEnvironment has already removed every
+// policy but the spec branch's, so a relay failure ahead of it would strand the
+// narrowed environment without its branch policy.
 func applyRepoExtras(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
-	if err := applyLyditeRelay(ctx, gh, spec, owner, name); err != nil {
+	if err := applyAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
 		return err
 	}
-	return applyAutoMergeEnvironment(ctx, gh, spec, owner, name)
+	return applyLyditeRelay(ctx, gh, spec, owner, name)
 }
 
 // SettingsApply pushes the desired merge settings and gt's ruleset.

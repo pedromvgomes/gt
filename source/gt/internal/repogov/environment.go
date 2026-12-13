@@ -157,8 +157,13 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string, wi
 	if err != nil || !env.exists {
 		return env, err
 	}
+	return readEnvironmentContents(ctx, gh, owner, name, env)
+}
 
-	err = listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
+// readEnvironmentContents fills in the client-id variable and the secret names
+// of an environment readEnvironmentPolicy found.
+func readEnvironmentContents(ctx context.Context, gh GH, owner, name string, env liveEnvironment) (liveEnvironment, error) {
+	err := listPages(ctx, gh, environmentPath(owner, name, "variables"), "variables", func(page []listedVariable) bool {
 		for _, v := range page {
 			if v.Name == AutoMergeClientIDVar {
 				env.clientID, env.clientIDExists = v.Value, true
@@ -283,6 +288,15 @@ func restrictionRemedy() string {
 		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
 }
 
+// mismatchRestrictionRemedy is restrictionRemedy under a default-branch
+// mismatch. It names no command: apply leaves the environment unwritten until
+// the mismatch is resolved, so a key stored before then lands in an
+// environment admitting every branch.
+func mismatchRestrictionRemedy() string {
+	return "after deleting those secrets, resolving the branch mismatch and re-running settings apply, " +
+		"store a new App private key and revoke the old one"
+}
+
 // defaultBranchMismatch reports whether the repository's live default branch
 // differs from the spec's branch-protection branch. The environment admits the
 // spec's branch, the one gt's ruleset protects; the scheduled auto-merge
@@ -308,13 +322,16 @@ func readDefaultBranch(ctx context.Context, gh GH, owner, name string) (string, 
 }
 
 // environmentChanges reports how the live environment differs from the spec.
-// The private key is reported, never repaired: gt does not hold it, so the
-// change names the command that sets it. When liveDefault differs from the
+// The private key is reported, never repaired: gt does not hold it. The change
+// names the command that sets it only when the environment is restricted to a
+// single branch policy admitting the spec's branch; in any other state a key
+// stored now is readable from whatever else the environment admits, so the
+// change names the prerequisite instead. When liveDefault differs from the
 // spec's branch, that mismatch is reported in place of every entry that
-// assumes the spec's branch is the one to admit, and the key's command gives
-// way to its prerequisite: apply leaves the environment unwritten, so a key
-// stored there is readable from every branch it admits — all of them when it
-// is unrestricted, and whatever its unread policies name when it is not.
+// assumes the spec's branch is the one to admit: apply leaves the environment
+// unwritten, so a key stored there is readable from every branch it admits —
+// all of them when it is unrestricted, and whatever its unread policies name
+// when it is not.
 func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault string) []SettingChange {
 	label := "environment " + repospec.AutoMergeEnvironment
 	branch := spec.Settings.BranchProtection.Branch
@@ -326,10 +343,17 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 		wantClientID = clientIDHint()
 	}
 	mismatch := defaultBranchMismatch(spec, liveDefault)
-	keyHint := privateKeyHint()
-	if mismatch {
+	converged := !mismatch && env.exists && env.restricted &&
+		len(env.policies) == 1 && env.policies[0].admitsBranch(branch)
+	var keyHint string
+	switch {
+	case converged:
+		keyHint = privateKeyHint()
+	case mismatch:
 		keyHint = "set only after the default-branch mismatch is resolved and settings apply has limited " +
 			"the environment to one branch"
+	default:
+		keyHint = "set only after settings apply has limited the environment to " + branch + " alone"
 	}
 	if mismatch {
 		changes = append(changes, SettingChange{
@@ -348,7 +372,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 		return []SettingChange{
 			{Field: label, Want: "created, deployments limited to " + branch, Got: "(absent)"},
 			{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
-			{Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)"},
+			{Field: label + " secret " + AutoMergePrivateKeyName, Want: keyHint, Got: "(unset)"},
 		}
 	}
 
@@ -368,7 +392,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 	if mismatch && env.blocksRestriction() {
 		changes = append(changes, SettingChange{
 			Field: label + " deployment branches",
-			Want:  "limited to the default branch once the branch mismatch is resolved, " + restrictionRemedy(),
+			Want:  "limited to the default branch, " + mismatchRestrictionRemedy(),
 			Got:   "unrestricted, holding secrets " + strings.Join(env.secrets, ", "),
 		})
 	}
@@ -485,7 +509,10 @@ func narrowAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, 
 }
 
 // applyAutoMergeEnvironment converges the environment, its branch policy and
-// the client-id variable. It never writes the private key.
+// the client-id variable. It never writes the private key. A restricted
+// environment's policies are converged before its variables and secrets are
+// read, so a failed read cannot leave it without its branch policy after
+// narrowAutoMergeEnvironment has removed the old one.
 func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
 	if !wantsAutoMergeEnvironment(spec) {
 		return nil
@@ -498,12 +525,24 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	if defaultBranchMismatch(spec, liveDefault) {
 		return defaultBranchMismatchError(spec, liveDefault)
 	}
-	env, err := readAutoMergeEnvironment(ctx, gh, owner, name, true)
+	env, err := readEnvironmentPolicy(ctx, gh, owner, name, true)
 	if err != nil {
 		return err
 	}
 
-	if !env.exists || !env.restricted {
+	if env.exists && env.restricted {
+		if err := convergeBranchPolicy(ctx, gh, owner, name, env.policies, branch); err != nil {
+			return err
+		}
+		if env, err = readEnvironmentContents(ctx, gh, owner, name, env); err != nil {
+			return err
+		}
+	} else {
+		if env.exists {
+			if env, err = readEnvironmentContents(ctx, gh, owner, name, env); err != nil {
+				return err
+			}
+		}
 		// Turning custom policies on puts back in force any policy kept from an
 		// earlier custom configuration until the calls below delete it, and a
 		// failure in between would leave it admitting its ref to the key.
@@ -533,16 +572,8 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
 			return err
 		}
-	}
-
-	haveBranch, err := removeOtherPolicies(ctx, gh, owner, name, env.policies, branch)
-	if err != nil {
-		return err
-	}
-	if !haveBranch {
-		if err := sendJSON(ctx, gh, "POST", environmentPath(owner, name, "deployment-branch-policies"),
-			map[string]string{"name": branch, "type": "branch"}); err != nil {
-			return fmt.Errorf("add deployment branch policy %q: %w", branch, err)
+		if err := convergeBranchPolicy(ctx, gh, owner, name, env.policies, branch); err != nil {
+			return err
 		}
 	}
 
@@ -562,6 +593,23 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	}
 	if err != nil {
 		return fmt.Errorf("set %s: %w", AutoMergeClientIDVar, err)
+	}
+	return nil
+}
+
+// convergeBranchPolicy leaves exactly one branch policy, for branch: every
+// other policy is deleted, and the branch policy is added when none remains.
+func convergeBranchPolicy(ctx context.Context, gh GH, owner, name string, policies []deploymentPolicy, branch string) error {
+	haveBranch, err := removeOtherPolicies(ctx, gh, owner, name, policies, branch)
+	if err != nil {
+		return err
+	}
+	if haveBranch {
+		return nil
+	}
+	if err := sendJSON(ctx, gh, "POST", environmentPath(owner, name, "deployment-branch-policies"),
+		map[string]string{"name": branch, "type": "branch"}); err != nil {
+		return fmt.Errorf("add deployment branch policy %q: %w", branch, err)
 	}
 	return nil
 }
