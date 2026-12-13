@@ -755,6 +755,61 @@ func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testin
 	}
 }
 
+// Any secret in an unrestricted environment blocks the switch, not only the
+// private key: the switch changes which refs can read every secret in it.
+func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingAnySecret(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "RELEASE_SIGNING_TOKEN") {
+		t.Fatalf("SettingsApply() error = %v, want one naming RELEASE_SIGNING_TOKEN", err)
+	}
+	if w := writes(gh, envSelf); len(w) != 0 {
+		t.Errorf("environment writes = %v, want none", w)
+	}
+}
+
+// The refusal tells the operator to generate a new key and revoke the old one:
+// a key read from an unrestricted environment may have reached a ref it admitted.
+func TestEnvironmentApplyRefusalAsksForANewKeyAndRevocation(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want a refusal")
+	}
+	for _, want := range []string{"new App private key", "revoke the old"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+// settings diff reports the blocker, so the switch is not offered as something
+// apply can do.
+func TestEnvironmentDiffReportsTheBlockedSwitchToCustomPolicies(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "deployment branches")
+	if !ok {
+		t.Fatalf("changes = %v, want a deployment branches change", changes)
+	}
+	if !strings.Contains(c.Got, "APP_PRIVATE_KEY") {
+		t.Errorf("Got = %q, want it to name the secret", c.Got)
+	}
+	if !strings.Contains(c.Want, "deleting") || !strings.Contains(c.Want, "revoke the old") {
+		t.Errorf("Want = %q, want the prerequisite", c.Want)
+	}
+}
+
 // A listing whose first page is full and already holds total_count entries is
 // complete: no further page is requested.
 func TestEnvironmentListingStopsOnceTotalCountIsSeen(t *testing.T) {

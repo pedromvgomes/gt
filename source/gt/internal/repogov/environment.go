@@ -251,6 +251,24 @@ func (e liveEnvironment) hasSecret(name string) bool {
 	return false
 }
 
+// blocksRestriction reports whether the environment exists unrestricted and
+// holds secrets. Switching it to custom branch policies changes which refs can
+// read every secret in it, and puts back in force any policy kept from an
+// earlier custom configuration until apply's deletes remove it; a failure in
+// between would leave that ref admitted to the secrets.
+func (e liveEnvironment) blocksRestriction() bool {
+	return e.exists && !e.restricted && len(e.secrets) > 0
+}
+
+// restrictionRemedy is what the operator does to unblock the switch. The key is
+// replaced rather than put back: one read from an unrestricted environment may
+// have been exposed to a ref it admitted.
+func restrictionRemedy() string {
+	return fmt.Sprintf("after deleting those secrets and re-running settings apply, "+
+		"then store a new App private key with: gh secret set %s --env %s, and revoke the old key in the App's settings",
+		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
+}
+
 // environmentChanges reports how the live environment differs from the spec.
 // The private key is reported, never repaired: gt does not hold it, so the
 // change names the command that sets it.
@@ -273,10 +291,15 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 	}
 
 	if !env.restricted {
-		changes = append(changes, SettingChange{
+		change := SettingChange{
 			Field: label + " deployment branches", Want: "only " + branch,
 			Got: "any branch, or protected branches",
-		})
+		}
+		if env.blocksRestriction() {
+			change.Got = "unrestricted, holding secrets " + strings.Join(env.secrets, ", ")
+			change.Want = "only " + branch + ", " + restrictionRemedy()
+		}
+		changes = append(changes, change)
 	}
 	// Exactly one policy, admitting the default branch and nothing else. An
 	// unrestricted environment's policies are unread, so the deployment-branches
@@ -338,10 +361,9 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 		// Turning custom policies on puts back in force any policy kept from an
 		// earlier custom configuration until the calls below delete it, and a
 		// failure in between would leave it admitting its ref to the key.
-		if env.exists && env.hasSecret(AutoMergePrivateKeyName) {
-			return fmt.Errorf("environment %s is not restricted to custom branch policies and already holds %s: "+
-				"delete the %s secret from it, re-run settings apply, then set the key again",
-				repospec.AutoMergeEnvironment, AutoMergePrivateKeyName, AutoMergePrivateKeyName)
+		if env.blocksRestriction() {
+			return fmt.Errorf("environment %s is unrestricted and holds secrets %s, so it cannot be limited to %s %s",
+				repospec.AutoMergeEnvironment, strings.Join(env.secrets, ", "), branch, restrictionRemedy())
 		}
 		payload := map[string]any{
 			"wait_timer": env.waitTimer,
