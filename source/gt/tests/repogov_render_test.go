@@ -611,10 +611,13 @@ func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
 	if !checked {
 		t.Error("no credentials check step rendered")
 	}
-	// The rebase request must be made as the App: Dependabot refuses a comment
-	// authored by GITHUB_TOKEN.
-	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr comment`) {
-		t.Error("the rebase request is not made with the App token")
+	// A behind PR is updated as the App: a push made with GITHUB_TOKEN starts no
+	// workflow runs, and Dependabot refuses a rebase comment from any bot.
+	if !strings.Contains(content, `GH_TOKEN="$APP_TOKEN" gh pr update-branch`) {
+		t.Error("the branch update is not made with the App token")
+	}
+	if strings.Contains(content, `--body "@dependabot rebase"`) {
+		t.Error("the job comments @dependabot rebase, which a bot cannot make take effect")
 	}
 	// Match the YAML input, not the word: a comment explains why app-id is not
 	// used, and a substring check would flag its own rationale.

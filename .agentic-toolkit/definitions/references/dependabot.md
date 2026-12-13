@@ -81,17 +81,22 @@ What does shape the merge is strict required checks, which every governed
 repository with a gate has. Each merge to the base leaves every other open
 Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
-base branch" and skipped, and the path asks Dependabot to rebase it by
-commenting exactly `@dependabot rebase`: the workflow once per `BEHIND` PR per
-run (a failed comment does not fail the job), `merge-pending` only with
-`--merge` (`repogov.RequestRebase`, which runs as you). Only Dependabot PRs are
-ever listed, so no other author's PR is commented on.
+base branch" and skipped, and the path brings it up to date: the workflow
+merges the base into the PR branch with `gh pr update-branch` once per `BEHIND`
+PR per run (a failed update does not fail the job), `merge-pending` comments
+exactly `@dependabot rebase` only with `--merge` (`repogov.RequestRebase`, which
+runs as you). Only Dependabot PRs are ever listed, so no other author's PR is
+touched.
 
-**The comment's author matters.** Dependabot answers a comment authored by
-`GITHUB_TOKEN` (`github-actions[bot]`) with "only users with push access can use
-that command" and does nothing. So the workflow posts it with the App token, and
-without an App it skips the comment and says why instead of posting a request
-that can never work.
+**Who acts matters.** Dependabot answers `@dependabot rebase` from anyone
+without push access with "only users with push access can use that command" and
+does nothing. A GitHub App bot has no repository role, so it is refused whatever
+permissions its installation holds, as is `github-actions[bot]`. The workflow
+therefore does not comment: it updates the branch through the API with the App
+token. The App token is required because a push made with `GITHUB_TOKEN` starts
+no workflow runs, so the required checks would never run on the updated branch;
+without an App the job skips the PR and says why. Updating the branch adds a
+merge commit, after which Dependabot no longer rebases that PR itself.
 
 ## The workflow-scope gap
 
@@ -106,7 +111,7 @@ and no `permissions:` key grants the scope. So:
 Two escapes, and no long-lived token anywhere:
 
 - `dependabot_auto_merge.github_app: true` mints a token from a GitHub App. It
-  also makes `@dependabot rebase` effective (see above). Opting in without the
+  also lets the job update a `BEHIND` PR with CI running on the result (see above). Opting in without the
   credentials **fails the run** rather than degrading — falling back to
   `GITHUB_TOKEN` would look green while doing exactly what the opt-in was meant
   to stop. App permissions: contents and pull requests write; workflows write

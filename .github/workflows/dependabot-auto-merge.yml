@@ -206,24 +206,25 @@ jobs:
             fi
             # BEHIND = mergeable, but strict required checks refuse a PR that is
             # not up to date with its base. Every merge to the base leaves the
-            # other open PRs here. Ask Dependabot to rebase it, once per run;
-            # the list only holds Dependabot PRs.
+            # other open PRs here. Merge the base into the PR branch, once per
+            # run; the list only holds Dependabot PRs.
             #
-            # Dependabot answers "only users with push access can use that
-            # command" to a comment authored by GITHUB_TOKEN (github-actions[bot]),
-            # so the request is made as the GitHub App, whose installation has
-            # write access. Without an App the comment can never take effect, and
-            # posting it anyway only adds a refused request to the PR every run.
+            # Dependabot honours `@dependabot rebase` only from a user with push
+            # access, and a GitHub App bot has no repository role whatever its
+            # installation permissions, so no token available here can make the
+            # comment take effect. The branch is updated through the API instead.
+            # The App token is required: a push made with GITHUB_TOKEN starts no
+            # workflow runs, so the required checks would never run on the update.
             if [[ "$state" == "BEHIND" ]]; then
               if [[ -z "$APP_TOKEN" ]]; then
-                echo "   → skip: behind the base branch; Dependabot ignores rebase requests"
-                echo "     from GITHUB_TOKEN. Set dependabot_auto_merge.github_app so the"
-                echo "     request is made as the App, or rebase it by hand."
+                echo "   → skip: behind the base branch; a branch update pushed with"
+                echo "     GITHUB_TOKEN starts no CI run. Set dependabot_auto_merge.github_app"
+                echo "     so the update is made as the App, or update it by hand."
                 continue
               fi
-              echo "   → skip: behind the base branch; asking Dependabot to rebase"
-              if ! GH_TOKEN="$APP_TOKEN" gh pr comment "$number" --repo "$REPO" --body "@dependabot rebase"; then
-                echo "   → could not comment on #${number}; continuing with the rest"
+              echo "   → skip: behind the base branch; updating it from the base"
+              if ! GH_TOKEN="$APP_TOKEN" gh pr update-branch "$number" --repo "$REPO"; then
+                echo "   → could not update #${number}; continuing with the rest"
               fi
               continue
             fi

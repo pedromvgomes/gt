@@ -120,10 +120,9 @@ type DependabotAutoMerge struct {
 	// without the `workflows` permission, and that permission is not grantable
 	// — there is no `workflows:` key for a workflow's permissions block — so
 	// merging any PR that touches .github/workflows/** is refused outright,
-	// which is every github-actions bump Dependabot ever opens. And Dependabot
-	// ignores `@dependabot rebase` from a comment authored by GITHUB_TOKEN
-	// ("only users with push access can use that command"), so a PR left behind
-	// by strict required checks is never rebased.
+	// which is every github-actions bump Dependabot ever opens. And a push made
+	// with GITHUB_TOKEN starts no workflow runs, so a PR left behind by strict
+	// required checks and updated with it would never have its checks re-run.
 	//
 	// The credentials live in the AutoMergeEnvironment environment, whose
 	// deployment branches are restricted to the default branch: a job on any
