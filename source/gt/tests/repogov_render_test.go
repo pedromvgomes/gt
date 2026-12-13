@@ -908,7 +908,9 @@ func runMergeStep(t *testing.T, prs, appToken, failUpdates, maxBump string) (str
 		"    merge) echo \"merge $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
-		"  api) n=${4#repos/o/r/pulls/}; n=${n%%/*}\n" +
+		"  api) [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
+		"    case \"$4\" in repos/o/r/pulls/*/update-branch) ;; *) exit 99 ;; esac\n" +
+		"    n=${4#repos/o/r/pulls/}; n=${n%%/*}\n" +
 		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
 		"    case \" $FAKE_FAIL_UPDATES \" in *\" $n \"*) exit 1 ;; esac ;;\n" +
 		"esac\n"
