@@ -167,6 +167,9 @@ so a job on any other ref is refused before a step runs.
   one would release the key to a branch gt does not protect. Apply checks the
   default branch before any protection write, and narrows a restricted
   environment's policies to the spec's branch before the ruleset moves.
+  During a mismatch diff still reports the secrets blocker of an unrestricted
+  environment, and for an absent or unrestricted one names the key's
+  prerequisite instead of the `gh secret set` command.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports

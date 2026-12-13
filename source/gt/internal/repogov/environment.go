@@ -152,7 +152,9 @@ type listedSecret struct {
 // readAutoMergeEnvironment lists and filters rather than fetching the
 // environment by name: a missing environment and a failed call must not look
 // the same, and GH collapses every non-zero gh exit into one error string.
-func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (liveEnvironment, error) {
+// withPolicies false leaves a restricted environment's policies unread, for a
+// caller that reports nothing they govern.
+func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string, withPolicies bool) (liveEnvironment, error) {
 	var env liveEnvironment
 	var found *listedEnvironment
 	err := listPages(ctx, gh, environmentPath(owner, name), "environments", func(page []listedEnvironment) bool {
@@ -188,7 +190,7 @@ func readAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string) (l
 	// The policies of an environment without custom policies are not read: the
 	// listing is not assured to answer for one, and they govern nothing until
 	// apply's PUT turns custom policies on, after which apply reads them itself.
-	if env.restricted {
+	if env.restricted && withPolicies {
 		if env.policies, err = readDeploymentPolicies(ctx, gh, owner, name); err != nil {
 			return env, err
 		}
@@ -297,7 +299,9 @@ func readDefaultBranch(ctx context.Context, gh GH, owner, name string) (string, 
 // The private key is reported, never repaired: gt does not hold it, so the
 // change names the command that sets it. When liveDefault differs from the
 // spec's branch, that mismatch is reported in place of every entry that
-// assumes the spec's branch is the one to admit.
+// assumes the spec's branch is the one to admit, and the key's command gives
+// way to its prerequisite wherever apply would leave the environment
+// unrestricted: a key stored there is readable from every branch.
 func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault string) []SettingChange {
 	label := "environment " + repospec.AutoMergeEnvironment
 	branch := spec.Settings.BranchProtection.Branch
@@ -309,6 +313,11 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 		wantClientID = clientIDHint()
 	}
 	mismatch := defaultBranchMismatch(spec, liveDefault)
+	keyHint := privateKeyHint()
+	if mismatch && (!env.exists || !env.restricted) {
+		keyHint = "set only after the default-branch mismatch is resolved and settings apply has limited " +
+			"the environment to one branch"
+	}
 	if mismatch {
 		changes = append(changes, SettingChange{
 			Field: label + " branch",
@@ -320,7 +329,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 		if mismatch {
 			return append(changes,
 				SettingChange{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
-				SettingChange{Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)"},
+				SettingChange{Field: label + " secret " + AutoMergePrivateKeyName, Want: keyHint, Got: "(unset)"},
 			)
 		}
 		return []SettingChange{
@@ -340,6 +349,15 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 			change.Want = "only " + branch + ", " + restrictionRemedy()
 		}
 		changes = append(changes, change)
+	}
+	// The secrets block the switch whichever branch it limits the environment
+	// to, so the blocker stands through a mismatch, naming no branch.
+	if mismatch && env.blocksRestriction() {
+		changes = append(changes, SettingChange{
+			Field: label + " deployment branches",
+			Want:  "limited to the default branch once the branch mismatch is resolved, " + restrictionRemedy(),
+			Got:   "unrestricted, holding secrets " + strings.Join(env.secrets, ", "),
+		})
 	}
 	// Exactly one policy, admitting the default branch and nothing else. An
 	// unrestricted environment's policies are unread, so the deployment-branches
@@ -370,7 +388,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 	}
 	if !env.hasSecret(AutoMergePrivateKeyName) {
 		changes = append(changes, SettingChange{
-			Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)",
+			Field: label + " secret " + AutoMergePrivateKeyName, Want: keyHint, Got: "(unset)",
 		})
 	}
 	return changes
@@ -433,7 +451,7 @@ func prepareAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec,
 	if defaultBranchMismatch(spec, liveDefault) {
 		return defaultBranchMismatchError(spec, liveDefault)
 	}
-	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
+	env, err := readAutoMergeEnvironment(ctx, gh, owner, name, true)
 	if err != nil {
 		return err
 	}
@@ -458,7 +476,7 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	if defaultBranchMismatch(spec, liveDefault) {
 		return defaultBranchMismatchError(spec, liveDefault)
 	}
-	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
+	env, err := readAutoMergeEnvironment(ctx, gh, owner, name, true)
 	if err != nil {
 		return err
 	}

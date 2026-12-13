@@ -754,8 +754,15 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 	// A plan without rulesets has no environments with branch policies either,
 	// so the auto-merge environment is skipped there like branch protection;
 	// reporting it would leave a diff no apply on that plan can converge.
+	// Under a default-branch mismatch the policies are left unread, as no entry
+	// reported then depends on them, and a failed read still names both branches.
 	if rulesets && wantsAutoMergeEnvironment(spec) {
-		env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
+		mismatch := defaultBranchMismatch(spec, live.DefaultBranch)
+		env, err := readAutoMergeEnvironment(ctx, gh, owner, name, !mismatch)
+		if err != nil && mismatch {
+			return nil, fmt.Errorf("default branch is %s but the spec's branch is %s; reading environment %s: %w",
+				live.DefaultBranch, bp.Branch, repospec.AutoMergeEnvironment, err)
+		}
 		if err != nil {
 			return nil, err
 		}

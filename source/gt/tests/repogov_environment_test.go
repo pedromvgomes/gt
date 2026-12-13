@@ -887,23 +887,157 @@ func trunkDefaultGH(t *testing.T) *fakeGH {
 	return gh
 }
 
+// Each case's environment drifts from main on its own, so its policy entry
+// appears with the default left at main; under the mismatch it is withheld, as
+// it assumes main is the branch to admit.
 func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		drift string // the policy entry the environment produces without a mismatch
+		setup func(gh *fakeGH)
+	}{
+		{
+			name:  "restricted to another branch",
+			drift: "branch policies",
+			setup: func(gh *fakeGH) {
+				gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"release","type":"branch"}]}`
+			},
+		},
+		{
+			name:  "unrestricted without secrets",
+			drift: "deployment branches",
+			setup: func(gh *fakeGH) {
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+				gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := trunkDefaultGH(t)
+			tc.setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "environment dependabot-merge branch")
+			if !ok {
+				t.Fatalf("changes = %v, want the default-branch mismatch reported", changes)
+			}
+			if c.Got != "trunk" || !strings.Contains(c.Want, "main") {
+				t.Errorf("change = %+v, want main wanted and trunk found", c)
+			}
+			for _, field := range []string{"deployment branches", "branch policies"} {
+				if extra, ok := envChange(changes, field); ok {
+					t.Errorf("policy change %+v reported alongside the mismatch", extra)
+				}
+			}
+
+			aligned := environmentGH(t)
+			tc.setup(aligned)
+			changes, err = repogov.SettingsDiff(context.Background(), aligned, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() with the default at main error = %v", err)
+			}
+			if _, ok := envChange(changes, tc.drift); !ok {
+				t.Errorf("changes with the default at main = %v, want a %q change", changes, tc.drift)
+			}
+		})
+	}
+}
+
+// An unrestricted environment holding secrets blocks the switch whichever
+// branch it is limited to, so the blocker is reported alongside the mismatch,
+// naming no branch.
+func TestEnvironmentDiffReportsTheBlockedSwitchUnderADefaultBranchMismatch(t *testing.T) {
 	gh := trunkDefaultGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
 		t.Fatalf("SettingsDiff() error = %v", err)
 	}
-	c, ok := envChange(changes, "environment dependabot-merge branch")
+	if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+		t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
+	}
+	c, ok := envChange(changes, "deployment branches")
 	if !ok {
-		t.Fatalf("changes = %v, want the default-branch mismatch reported", changes)
+		t.Fatalf("changes = %v, want the blocked switch reported", changes)
 	}
-	if c.Got != "trunk" || !strings.Contains(c.Want, "main") {
-		t.Errorf("change = %+v, want main wanted and trunk found", c)
+	if !strings.Contains(c.Got, "RELEASE_SIGNING_TOKEN") {
+		t.Errorf("Got = %q, want it to name the secret", c.Got)
 	}
-	for _, field := range []string{"deployment branches", "branch policies"} {
-		if extra, ok := envChange(changes, field); ok {
-			t.Errorf("policy change %+v reported alongside the mismatch", extra)
+	if !strings.Contains(c.Want, "deleting") || !strings.Contains(c.Want, "revoke the old") {
+		t.Errorf("Want = %q, want the prerequisite", c.Want)
+	}
+	if strings.Contains(c.Want, "main") || strings.Contains(c.Want, "trunk") {
+		t.Errorf("Want = %q, want no branch named while the mismatch stands", c.Want)
+	}
+}
+
+// Under a mismatch the policies govern nothing diff reports, so they are not
+// read, and a failure reading the rest of the environment still names both
+// branches.
+func TestEnvironmentDiffKeepsTheMismatchWhenTheEnvironmentCannotBeRead(t *testing.T) {
+	t.Run("policy listing fails", func(t *testing.T) {
+		gh := trunkDefaultGH(t)
+		gh.errors[envSelf+"/deployment-branch-policies"] = errors.New("gh: HTTP 502")
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
+			t.Fatalf("SettingsDiff() error = %v, want the mismatch reported", err)
 		}
+		if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+			t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
+		}
+		if i := callIndex(gh, envSelf+"/deployment-branch-policies"); i >= 0 {
+			t.Errorf("policies listed under a mismatch: %s", gh.calls[i])
+		}
+	})
+	t.Run("environment listing fails", func(t *testing.T) {
+		gh := trunkDefaultGH(t)
+		gh.errors[envBase+"?per_page"] = errors.New("gh: HTTP 502")
+		_, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err == nil {
+			t.Fatal("SettingsDiff() error = nil, want the failed read reported")
+		}
+		for _, want := range []string{"main", "trunk", "HTTP 502"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to contain %q", err, want)
+			}
+		}
+	})
+}
+
+// While apply refuses to limit the environment, storing the key would leave it
+// readable from any branch, so diff names the prerequisite instead of the
+// command.
+func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *testing.T) {
+	for name, setup := range map[string]func(gh *fakeGH){
+		"absent": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+		},
+		"unrestricted without secrets": func(gh *fakeGH) {
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := trunkDefaultGH(t)
+			setup(gh)
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
+			if !ok {
+				t.Fatalf("changes = %v, want the missing key reported", changes)
+			}
+			if strings.Contains(c.Want, "gh secret set") {
+				t.Errorf("Want = %q, want the prerequisite rather than the command", c.Want)
+			}
+		})
 	}
 }
 
