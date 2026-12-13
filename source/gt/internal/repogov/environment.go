@@ -281,11 +281,13 @@ func (e liveEnvironment) blocksRestriction() bool {
 
 // restrictionRemedy is what the operator does to unblock the switch. The key is
 // replaced rather than put back: one read from an unrestricted environment may
-// have been exposed to a ref it admitted.
+// have been exposed to a ref it admitted. It names no command: until apply has
+// limited the environment to the branch, a key stored there is readable from
+// every branch, and the private-key change offers the command once it is.
 func restrictionRemedy() string {
-	return fmt.Sprintf("after deleting those secrets and re-running settings apply, "+
-		"then store a new App private key with: gh secret set %s --env %s, and revoke the old key in the App's settings",
-		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
+	return "after deleting those secrets and re-running settings apply, store a new App private key " +
+		"(settings diff gives the command once the environment is limited to the branch) " +
+		"and revoke the old key in the App's settings"
 }
 
 // mismatchRestrictionRemedy is restrictionRemedy under a default-branch
@@ -422,20 +424,44 @@ func restrictionChanges(label, branch string, env liveEnvironment, mismatch bool
 // policyChanges reports a restricted environment's branch policies unless they
 // are exactly one policy, admitting the default branch and nothing else. An
 // unrestricted environment's policies are unread, so the deployment-branches
-// change from restrictionChanges stands for them.
+// change from restrictionChanges stands for them. A private key the environment
+// already holds was readable from every ref its other policies admit, so the
+// change asks for it to be replaced once apply has removed them.
 func policyChanges(label, branch string, env liveEnvironment, mismatch bool) []SettingChange {
 	if mismatch || !env.restricted || (len(env.policies) == 1 && env.policies[0].admitsBranch(branch)) {
 		return nil
 	}
 	got := "(none)"
 	if len(env.policies) > 0 {
-		listed := make([]string, len(env.policies))
-		for i, p := range env.policies {
-			listed[i] = p.String()
-		}
-		got = strings.Join(listed, ", ")
+		got = joinPolicies(env.policies)
 	}
-	return []SettingChange{{Field: label + " branch policies", Want: branch, Got: got}}
+	want := branch
+	if others := otherPolicies(env.policies, branch); len(others) > 0 && env.hasSecret(AutoMergePrivateKeyName) {
+		want += "; the key was readable from " + joinPolicies(others) +
+			": after apply, store a new App private key and revoke the old one"
+	}
+	return []SettingChange{{Field: label + " branch policies", Want: want, Got: got}}
+}
+
+// otherPolicies is every policy admitting a ref other than branch. A duplicate
+// branch policy for branch is not one: apply removes it, but it admitted
+// nothing the kept one does not.
+func otherPolicies(policies []deploymentPolicy, branch string) []deploymentPolicy {
+	var others []deploymentPolicy
+	for _, p := range policies {
+		if !p.admitsBranch(branch) {
+			others = append(others, p)
+		}
+	}
+	return others
+}
+
+func joinPolicies(policies []deploymentPolicy) string {
+	listed := make([]string, len(policies))
+	for i, p := range policies {
+		listed[i] = p.String()
+	}
+	return strings.Join(listed, ", ")
 }
 
 // credentialChanges reports an existing environment's client-id variable and

@@ -849,6 +849,78 @@ func TestEnvironmentDiffReportsTheBlockedSwitchToCustomPolicies(t *testing.T) {
 	if !strings.Contains(c.Want, "deleting") || !strings.Contains(c.Want, "revoke the old") {
 		t.Errorf("Want = %q, want the prerequisite", c.Want)
 	}
+	// The environment still admits every branch, so a key stored now is readable
+	// from all of them: no change offers the command that stores it.
+	for _, c := range changes {
+		if strings.Contains(c.Want, "gh secret set") {
+			t.Errorf("%s: Want = %q, want no key command while the environment is unrestricted", c.Field, c.Want)
+		}
+	}
+}
+
+// A key held by an environment whose policies admit more than the spec's branch
+// was readable from those refs, so the policy drift asks for a new key once
+// apply has removed them.
+func TestEnvironmentDiffAsksToRotateAKeyReadableFromAnotherPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		policies string
+		secrets  string
+		rotate   bool
+	}{
+		{
+			name:     "key held with a stray policy",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+			rotate:   true,
+		},
+		{
+			name:     "no key with a stray policy",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"release/*","type":"branch"}]`,
+			secrets:  `[]`,
+		},
+		{
+			name:     "key held with a duplicate policy for the branch",
+			policies: `[{"id":7,"name":"main","type":"branch"},{"id":8,"name":"main","type":"branch"}]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+		},
+		{
+			name:     "key held with no policy at all",
+			policies: `[]`,
+			secrets:  `[{"name":"APP_PRIVATE_KEY"}]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := environmentGH(t)
+			gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":` + tc.policies + `}`
+			gh.responses[envSelf+"/secrets"] = `{"secrets":` + tc.secrets + `}`
+			changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+			if err != nil {
+				t.Fatalf("SettingsDiff() error = %v", err)
+			}
+			c, ok := envChange(changes, "branch policies")
+			if !ok {
+				t.Fatalf("changes = %v, want a branch policies change", changes)
+			}
+			if got := strings.Contains(c.Want, "readable from"); got != tc.rotate {
+				t.Errorf("Want = %q, rotation asked = %t, want %t", c.Want, got, tc.rotate)
+			}
+			if !tc.rotate {
+				if c.Want != "main" {
+					t.Errorf("Want = %q, want main alone", c.Want)
+				}
+				return
+			}
+			for _, want := range []string{"readable from release/*", "store a new App private key", "revoke the old one"} {
+				if !strings.Contains(c.Want, want) {
+					t.Errorf("Want = %q, want it to contain %q", c.Want, want)
+				}
+			}
+			if strings.Contains(c.Want, "readable from main") {
+				t.Errorf("Want = %q, names the spec's own branch policy as a stray", c.Want)
+			}
+		})
+	}
 }
 
 // A listing whose first page is full and already holds total_count entries is
@@ -1265,11 +1337,20 @@ func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
 			}
 			return otherEnvironments(i)
 		})
-		if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
 			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if callIndex(gh, envBase+"?per_page=100&page=1") < 0 {
+			t.Errorf("calls = %v, want environments page 1 requested", gh.calls)
 		}
 		if i := callIndex(gh, envBase+"?per_page=100&page=2"); i >= 0 {
 			t.Errorf("environments page 2 requested after the match: %s", gh.calls[i])
+		}
+		for _, c := range changes {
+			if c.Field == "environment "+repospec.AutoMergeEnvironment && c.Got == "(absent)" {
+				t.Errorf("changes = %v, want the environment on page 1 found", changes)
+			}
 		}
 	})
 	t.Run("variables", func(t *testing.T) {
@@ -1280,13 +1361,78 @@ func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
 			}
 			return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
 		})
-		if _, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
+		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+		if err != nil {
 			t.Fatalf("SettingsDiff() error = %v", err)
+		}
+		if callIndex(gh, envSelf+"/variables?per_page=100&page=1") < 0 {
+			t.Errorf("calls = %v, want variables page 1 requested", gh.calls)
 		}
 		if i := callIndex(gh, envSelf+"/variables?per_page=100&page=2"); i >= 0 {
 			t.Errorf("variables page 2 requested after the match: %s", gh.calls[i])
 		}
+		if c, ok := envChange(changes, "environment dependabot-merge variable APP_CLIENT_ID"); ok {
+			t.Errorf("change = %v, want the client id on page 1 found", c)
+		}
 	})
+}
+
+// A rejected client-id write does not stop the Lydite relay from being written,
+// and both failures are returned.
+func TestEnvironmentApplyWritesTheLyditeRelayWhenTheClientIDWriteFails(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"Iv-stale"}]}`
+	gh.errors["--method PATCH "+envSelf+"/variables/"+repogov.AutoMergeClientIDVar] = errors.New("client id rejected")
+	gh.responses["repos/pedromvgomes/demo/actions/variables"] = lyditeRelayVarJSON("https://stale.example.org")
+	gh.errors["--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar] = errors.New("relay rate limited")
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want both failures")
+	}
+	for _, want := range []string{"client id rejected", "relay rate limited"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+	if w := writes(gh, "--method PATCH repos/pedromvgomes/demo/actions/variables/"+repogov.LyditeRelayVar); len(w) != 1 {
+		t.Errorf("relay PATCHes = %v, want one after the failed client-id write", w)
+	}
+}
+
+// A failed delete of a superseded ruleset comes after the environment holds its
+// branch policy, so the new branch is not left without one.
+func TestSettingsApplyAddsTheBranchPolicyBeforeRemovingSupersededRulesets(t *testing.T) {
+	fake, spec := trunkSpecGH(t)
+	fake.responses["repos/pedromvgomes/demo/rulesets"] = rulesetListJSON(repogov.RulesetName, "trunk protection")
+	fake.responses["repos/pedromvgomes/demo/rulesets/101"] = `{"id":101,"name":"trunk protection","target":"branch","enforcement":"active","rules":[{"type":"deletion"}]}`
+	fake.errors["--method DELETE repos/pedromvgomes/demo/rulesets/101"] = errors.New("ruleset delete refused")
+	err := repogov.SettingsApply(context.Background(), &deletingGH{fake}, spec, "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "ruleset delete refused") {
+		t.Fatalf("SettingsApply() error = %v, want the failed ruleset delete", err)
+	}
+	if !postedPolicy(fake, "trunk") {
+		t.Errorf("calls = %v, want a trunk policy added before the ruleset delete failed", fake.calls)
+	}
+}
+
+// A failed delete of a superseded ruleset is returned alongside a failed
+// environment write, neither hiding the other.
+func TestSettingsApplyReturnsBothASupersededRulesetAndAnEnvironmentFailure(t *testing.T) {
+	gh := environmentGH(t)
+	gh.responses["repos/pedromvgomes/demo/rulesets"] = rulesetListJSON(repogov.RulesetName, "main protection")
+	gh.responses["repos/pedromvgomes/demo/rulesets/101"] = `{"id":101,"name":"main protection","target":"branch","enforcement":"active","rules":[{"type":"deletion"}]}`
+	gh.errors["--method DELETE repos/pedromvgomes/demo/rulesets/101"] = errors.New("ruleset delete refused")
+	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"Iv-stale"}]}`
+	gh.errors["--method PATCH "+envSelf+"/variables/"+repogov.AutoMergeClientIDVar] = errors.New("client id rejected")
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() error = nil, want both failures")
+	}
+	for _, want := range []string{"client id rejected", "ruleset delete refused"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
 }
 
 // On a plan without rulesets a failed merge-settings write is returned, and

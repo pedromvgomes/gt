@@ -385,37 +385,36 @@ const (
 // and whether its value is the one gt wants, returning the live value so a diff
 // can name what it would replace.
 //
-// It lists and searches rather than fetching the variable by name: the GH
+// It lists and filters rather than fetching the variable by name: the GH
 // implementation collapses every non-zero gh exit into one error string, so a
 // missing variable and a broken token are the same value here, and reading
 // "absent" out of that would make a credential failure look like a repository
-// that just needs writing to.
+// that just needs writing to. Every page is read until the variable is found,
+// so a repository with many variables does not report gt's own as absent and
+// get it re-created.
 func findLyditeRelayVar(ctx context.Context, gh GH, owner, name string) (relayVarState, string, error) {
-	// per_page beyond the 30-entry default page, so a repository with many
-	// variables does not report gt's own as absent and get it re-created.
-	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s/actions/variables?per_page=100", owner, name))
+	var found *listedVariable
+	err := listPages(ctx, gh, fmt.Sprintf("repos/%s/%s/actions/variables", owner, name), "variables",
+		func(page []listedVariable) bool {
+			for i := range page {
+				if page[i].Name == LyditeRelayVar {
+					found = &page[i]
+					return true
+				}
+			}
+			return false
+		})
 	if err != nil {
 		return relayVarAbsent, "", fmt.Errorf("list actions variables: %w", err)
 	}
-	var listed struct {
-		Variables []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
-		} `json:"variables"`
+	switch {
+	case found == nil:
+		return relayVarAbsent, "", nil
+	case found.Value == LyditeRelayValue:
+		return relayVarMatches, found.Value, nil
+	default:
+		return relayVarDiffers, found.Value, nil
 	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		return relayVarAbsent, "", fmt.Errorf("parse actions variables: %w", err)
-	}
-	for _, v := range listed.Variables {
-		if v.Name != LyditeRelayVar {
-			continue
-		}
-		if v.Value == LyditeRelayValue {
-			return relayVarMatches, v.Value, nil
-		}
-		return relayVarDiffers, v.Value, nil
-	}
-	return relayVarAbsent, "", nil
 }
 
 // setLyditeRelayVar writes LyditeRelayValue, creating the variable or updating
@@ -818,12 +817,14 @@ func autoMergeEnvironmentDiff(ctx context.Context, gh GH, spec repospec.Spec, ow
 // and the ruleset: the auto-merge environment and lydite's relay variable. The
 // environment goes first: narrowAutoMergeEnvironment has already removed every
 // policy but the spec branch's, so a relay failure ahead of it would strand the
-// narrowed environment without its branch policy.
+// narrowed environment without its branch policy. The relay is written whether
+// or not the environment converged, and both failures are returned: the two
+// are independent, so a rejected client-id write does not leave the relay
+// stale as well.
 func applyRepoExtras(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) error {
-	if err := applyAutoMergeEnvironment(ctx, gh, spec, owner, name); err != nil {
-		return err
-	}
-	return applyLyditeRelay(ctx, gh, spec, owner, name)
+	envErr := applyAutoMergeEnvironment(ctx, gh, spec, owner, name)
+	relayErr := applyLyditeRelay(ctx, gh, spec, owner, name)
+	return errors.Join(envErr, relayErr)
 }
 
 // SettingsApply pushes the desired merge settings and gt's ruleset.
@@ -859,10 +860,11 @@ func SettingsApply(ctx context.Context, gh GH, spec repospec.Spec, owner, name s
 	if err := writeRuleset(ctx, gh, spec, owner, name, mine, others); err != nil {
 		return err
 	}
-	if err := removeSupersededRulesets(ctx, gh, owner, name, others); err != nil {
-		return err
-	}
-	return applyRepoExtras(ctx, gh, spec, owner, name)
+	// The environment gets its branch policy before the superseded rulesets are
+	// deleted, so a failed delete does not leave the narrowed environment
+	// admitting no branch. A failed ruleset write returns before either runs.
+	extrasErr := applyRepoExtras(ctx, gh, spec, owner, name)
+	return errors.Join(extrasErr, removeSupersededRulesets(ctx, gh, owner, name, others))
 }
 
 // mergeSettingsArgs is the gh invocation that PATCHes the repository's merge

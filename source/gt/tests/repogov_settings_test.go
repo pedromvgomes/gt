@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -1315,6 +1316,42 @@ func TestSettingsApplyLeavesAMatchingLyditeRelayVarAlone(t *testing.T) {
 		if strings.Contains(c, "actions/variables") && (strings.Contains(c, "POST") || strings.Contains(c, "PATCH")) {
 			t.Errorf("apply wrote to an already-matching %s: %s", repogov.LyditeRelayVar, c)
 		}
+	}
+}
+
+// A matching variable listed after the first page reads as present: neither
+// diff nor apply treats it as absent and creates it again.
+func TestLyditeRelayVarOnALaterPageIsFound(t *testing.T) {
+	gh := alignedGH(t)
+	delete(gh.responses, "repos/pedromvgomes/demo/actions/variables")
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=1"] = fullPage("variables", 101, func(i int) string {
+		return fmt.Sprintf(`{"name":"VAR_%d","value":"x"}`, i)
+	})
+	gh.responses["repos/pedromvgomes/demo/actions/variables?per_page=100&page=2"] =
+		`{"total_count":101,"variables":[{"name":"` + repogov.LyditeRelayVar + `","value":"` + repogov.LyditeRelayValue + `"}]}`
+
+	changes, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("SettingsDiff() = %v, want none", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	if w := writes(gh, "actions/variables"); len(w) != 0 {
+		t.Errorf("relay writes = %v, want none", w)
+	}
+}
+
+// A failed listing is an error naming the listing, never an absent variable.
+func TestLyditeRelayVarListingFailureIsAnError(t *testing.T) {
+	gh := alignedGH(t)
+	gh.errors["repos/pedromvgomes/demo/actions/variables?per_page"] = errors.New("gh: HTTP 502")
+	_, err := repogov.SettingsDiff(context.Background(), gh, repospec.Default(), "pedromvgomes", "demo")
+	if err == nil || !strings.Contains(err.Error(), "list actions variables") {
+		t.Fatalf("SettingsDiff() error = %v, want the failed listing named", err)
 	}
 }
 
