@@ -269,10 +269,36 @@ func restrictionRemedy() string {
 		AutoMergePrivateKeyName, repospec.AutoMergeEnvironment)
 }
 
+// defaultBranchMismatch reports whether the repository's live default branch
+// differs from the spec's branch-protection branch. The environment admits the
+// spec's branch, the one gt's ruleset protects; the scheduled auto-merge
+// workflow runs on the live default branch, so an environment limited to the
+// spec's branch rejects it. Admitting the live branch instead would release the
+// key to a branch gt does not protect, so a mismatch is reported and the
+// environment is left unwritten. An empty live branch is no mismatch.
+func defaultBranchMismatch(spec repospec.Spec, liveDefault string) bool {
+	return liveDefault != "" && liveDefault != spec.Settings.BranchProtection.Branch
+}
+
+// readDefaultBranch reads the repository's live default branch.
+func readDefaultBranch(ctx context.Context, gh GH, owner, name string) (string, error) {
+	raw, err := gh.Run(ctx, "api", fmt.Sprintf("repos/%s/%s", owner, name))
+	if err != nil {
+		return "", fmt.Errorf("read repository: %w", err)
+	}
+	var repo repoSettings
+	if err := json.Unmarshal(raw, &repo); err != nil {
+		return "", fmt.Errorf("parse repository settings: %w", err)
+	}
+	return repo.DefaultBranch, nil
+}
+
 // environmentChanges reports how the live environment differs from the spec.
 // The private key is reported, never repaired: gt does not hold it, so the
-// change names the command that sets it.
-func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange {
+// change names the command that sets it. When liveDefault differs from the
+// spec's branch, that mismatch is reported in place of every entry that
+// assumes the spec's branch is the one to admit.
+func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault string) []SettingChange {
 	label := "environment " + repospec.AutoMergeEnvironment
 	branch := spec.Settings.BranchProtection.Branch
 	var changes []SettingChange
@@ -282,7 +308,21 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 	if clientID == "" {
 		wantClientID = clientIDHint()
 	}
+	mismatch := defaultBranchMismatch(spec, liveDefault)
+	if mismatch {
+		changes = append(changes, SettingChange{
+			Field: label + " branch",
+			Want:  branch + " (the repository default branch)",
+			Got:   liveDefault,
+		})
+	}
 	if !env.exists {
+		if mismatch {
+			return append(changes,
+				SettingChange{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
+				SettingChange{Field: label + " secret " + AutoMergePrivateKeyName, Want: privateKeyHint(), Got: "(unset)"},
+			)
+		}
 		return []SettingChange{
 			{Field: label, Want: "created, deployments limited to " + branch, Got: "(absent)"},
 			{Field: label + " variable " + AutoMergeClientIDVar, Want: wantClientID, Got: "(unset)"},
@@ -290,7 +330,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 		}
 	}
 
-	if !env.restricted {
+	if !mismatch && !env.restricted {
 		change := SettingChange{
 			Field: label + " deployment branches", Want: "only " + branch,
 			Got: "any branch, or protected branches",
@@ -304,7 +344,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment) []SettingChange
 	// Exactly one policy, admitting the default branch and nothing else. An
 	// unrestricted environment's policies are unread, so the deployment-branches
 	// change above stands for them.
-	if env.restricted && (len(env.policies) != 1 || !env.policies[0].admitsBranch(branch)) {
+	if !mismatch && env.restricted && (len(env.policies) != 1 || !env.policies[0].admitsBranch(branch)) {
 		got := "(none)"
 		if len(env.policies) > 0 {
 			listed := make([]string, len(env.policies))
@@ -351,11 +391,21 @@ func applyAutoMergeEnvironment(ctx context.Context, gh GH, spec repospec.Spec, o
 	if !wantsAutoMergeEnvironment(spec) {
 		return nil
 	}
+	branch := spec.Settings.BranchProtection.Branch
+	liveDefault, err := readDefaultBranch(ctx, gh, owner, name)
+	if err != nil {
+		return err
+	}
+	if defaultBranchMismatch(spec, liveDefault) {
+		return fmt.Errorf("environment %s is not written: the spec's branch-protection branch is %s "+
+			"but the repository's default branch is %s; set settings.branch_protection.branch in %s "+
+			"to %s, or switch the default branch back to %s",
+			repospec.AutoMergeEnvironment, branch, liveDefault, repospec.FileName, liveDefault, branch)
+	}
 	env, err := readAutoMergeEnvironment(ctx, gh, owner, name)
 	if err != nil {
 		return err
 	}
-	branch := spec.Settings.BranchProtection.Branch
 
 	if !env.exists || !env.restricted {
 		// Turning custom policies on puts back in force any policy kept from an

@@ -833,3 +833,48 @@ func TestEnvironmentListingStopsOnceTotalCountIsSeen(t *testing.T) {
 		t.Errorf("policies page 2 requested: %s", gh.calls[i])
 	}
 }
+
+// trunkDefaultGH is environmentGH with the repository's default branch switched
+// to trunk while the spec still protects main.
+func trunkDefaultGH(t *testing.T) *fakeGH {
+	t.Helper()
+	gh := environmentGH(t)
+	gh.responses["repos/pedromvgomes/demo"] = strings.Replace(compliantRepoJSON,
+		`"allow_squash_merge": true,`, `"allow_squash_merge": true, "default_branch": "trunk",`, 1)
+	return gh
+}
+
+func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T) {
+	gh := trunkDefaultGH(t)
+	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	c, ok := envChange(changes, "environment dependabot-merge branch")
+	if !ok {
+		t.Fatalf("changes = %v, want the default-branch mismatch reported", changes)
+	}
+	if c.Got != "trunk" || !strings.Contains(c.Want, "main") {
+		t.Errorf("change = %+v, want main wanted and trunk found", c)
+	}
+	for _, field := range []string{"deployment branches", "branch policies"} {
+		if extra, ok := envChange(changes, field); ok {
+			t.Errorf("policy change %+v reported alongside the mismatch", extra)
+		}
+	}
+}
+
+func TestEnvironmentApplyRefusesADefaultBranchOtherThanTheSpecBranch(t *testing.T) {
+	gh := trunkDefaultGH(t)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
+	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
+	if err == nil {
+		t.Fatal("SettingsApply() succeeded, want a refusal naming both branches")
+	}
+	if !strings.Contains(err.Error(), "main") || !strings.Contains(err.Error(), "trunk") {
+		t.Errorf("error = %v, want both branches named", err)
+	}
+	if w := writes(gh, envBase); len(w) != 0 {
+		t.Errorf("environment writes on a default-branch mismatch = %v, want none", w)
+	}
+}

@@ -71,6 +71,9 @@ type repoSettings struct {
 	DeleteBranchOnMerge      bool   `json:"delete_branch_on_merge"`
 	SquashMergeCommitTitle   string `json:"squash_merge_commit_title"`
 	SquashMergeCommitMessage string `json:"squash_merge_commit_message"`
+	// DefaultBranch is read, never written: it is checked against the spec's
+	// branch-protection branch before the auto-merge environment is touched.
+	DefaultBranch string `json:"default_branch"`
 }
 
 // githubSquashTitle and githubSquashMessage translate the spec's lowercase
@@ -756,7 +759,7 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 		if err != nil {
 			return nil, err
 		}
-		changes = append(changes, environmentChanges(spec, env)...)
+		changes = append(changes, environmentChanges(spec, env, live.DefaultBranch)...)
 	}
 
 	return changes, nil

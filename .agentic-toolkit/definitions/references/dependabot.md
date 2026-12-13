@@ -160,6 +160,11 @@ so a job on any other ref is refused before a step runs.
   then store a newly generated App private key and revoke the old one in the
   App's settings; a key read from an unrestricted environment may have been
   exposed to a ref it admitted, so it is replaced, not put back.
+- Apply and diff compare the repository's live `default_branch` with the spec's
+  `settings.branch_protection.branch` and, when they differ, refuse to write the
+  environment (diff reports the mismatch): the scheduled job runs on the live
+  default, but the ruleset protects the spec's branch, so admitting the live
+  one would release the key to a branch gt does not protect.
 - A missing `github_app_client_id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports
