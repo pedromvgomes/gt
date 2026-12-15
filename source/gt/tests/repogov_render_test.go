@@ -1087,24 +1087,25 @@ func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 		token, rollup, want string
 		env                 []string
 	}{
-		"only the referral fails":           {"app-token", rollup("", gate, referral), "merge 1 head=sha1 admin\n", nil},
-		"approved":                          {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1 admin\n", nil},
-		"the gate fails too":                {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
-		"the gate never reported":           {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},
-		"the gate is a commit status":       {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), "", nil},
-		"a review is required":              {"app-token", rollup("REVIEW_REQUIRED", gate, referral), "", nil},
-		"without the App's token":           {"", rollup("", gate, referral), "", nil},
-		"another check fails":               {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
-		"changes were requested":            {"app-token", rollup("CHANGES_REQUESTED", gate, referral), "", nil},
-		"a thread is unresolved":            {"app-token", rollup("", gate, referral), "", []string{`FAKE_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false}]}}}}}`}},
-		"the thread query fails":            {"app-token", rollup("", gate, referral), "", []string{"FAKE_THREADS=fail"}},
-		"last-push approval required":       {"app-token", rollup("", gate, referral), "", []string{"LAST_PUSH_APPROVAL=true"}},
-		"the branch is behind":              {"app-token", rollup("", gate, referral), "update-branch 1 expected_head_sha=sha1 token=app-token\n", []string{"FAKE_BEHIND=2"}},
-		"behind is unreadable":              {"app-token", rollup("", gate, referral), "", []string{"FAKE_BEHIND=fail"}},
-		"an unmodelled rule applies":        {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"pull_request"},{"type":"required_deployments"}]`}},
-		"the rules are unreadable":          {"app-token", rollup("", gate, referral), "", []string{"FAKE_RULES=fail"}},
-		"a required context never reported": {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]`}},
-		"the base moved before the merge":   {"app-token", rollup("", gate, referral), "", []string{"FAKE_BASE_TIP=tip2"}},
+		"only the referral fails":                       {"app-token", rollup("", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"approved":                                      {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"the gate fails too":                            {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
+		"the gate never reported":                       {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},
+		"the gate is a commit status":                   {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), "", nil},
+		"a review is required":                          {"app-token", rollup("REVIEW_REQUIRED", gate, referral), "", nil},
+		"without the App's token":                       {"", rollup("", gate, referral), "", nil},
+		"another check fails":                           {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
+		"changes were requested":                        {"app-token", rollup("CHANGES_REQUESTED", gate, referral), "", nil},
+		"a thread is unresolved":                        {"app-token", rollup("", gate, referral), "", []string{`FAKE_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false}]}}}}}`}},
+		"the thread query fails":                        {"app-token", rollup("", gate, referral), "", []string{"FAKE_THREADS=fail"}},
+		"last-push approval required":                   {"app-token", rollup("", gate, referral), "", []string{"LAST_PUSH_APPROVAL=true"}},
+		"the branch is behind":                          {"app-token", rollup("", gate, referral), "update-branch 1 expected_head_sha=sha1 token=app-token\n", []string{"FAKE_BEHIND=2"}},
+		"behind is unreadable":                          {"app-token", rollup("", gate, referral), "", []string{"FAKE_BEHIND=fail"}},
+		"an unmodelled rule applies":                    {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"pull_request"},{"type":"required_deployments"}]`}},
+		"the rules are unreadable":                      {"app-token", rollup("", gate, referral), "", []string{"FAKE_RULES=fail"}},
+		"a required context never reported":             {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]`}},
+		"the base moved before the merge":               {"app-token", rollup("", gate, referral), "", []string{"FAKE_BASE_TIP=tip2"}},
+		"a required status is pinned to an integration": {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"build","conclusion":"SUCCESS"}`), "", []string{`FAKE_RULES=[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build","integration_id":15368}]}}]`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls, out, err := runMergeStep(t, prs, tc.token, "minor", append([]string{"FAKE_ROLLUP=" + tc.rollup}, tc.env...)...)
@@ -1151,11 +1152,12 @@ func TestAutoMergeClassifiesAPolicyRefusalByWhetherItWasABypass(t *testing.T) {
 	refusal := "FAKE_MERGE_ERROR=X Pull request is not mergeable: the base branch policy prohibits the merge."
 	rollup := `{"statusCheckRollup":[{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
 	blocked := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
-	if _, out, err := runMergeStep(t, blocked, "app-token", "minor", "FAKE_ROLLUP="+rollup, refusal); err == nil {
-		t.Errorf("a refused bypass merge did not fail the job\n%s", out)
+	calls, out, err := runMergeStep(t, blocked, "app-token", "minor", "FAKE_ROLLUP="+rollup, refusal)
+	if err == nil || calls != "merge 1 head=sha1 admin\n" || !strings.Contains(out, "the ruleset refused the bypass merge") {
+		t.Errorf("a refused bypass merge: err = %v, calls = %q\n%s", err, calls, out)
 	}
 	clean := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "]"
-	if _, out, err := runMergeStep(t, clean, "app-token", "minor", refusal); err != nil {
-		t.Errorf("a refused ordinary merge failed the job: %v\n%s", err, out)
+	if _, out, err := runMergeStep(t, clean, "app-token", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || strings.Contains(out, "merge conflict") {
+		t.Errorf("a refused ordinary merge: err = %v\n%s", err, out)
 	}
 }

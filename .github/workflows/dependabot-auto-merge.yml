@@ -179,7 +179,8 @@ jobs:
           # accounts for, and every status the ruleset requires has to have
           # reported and passed, lydite/referral excepted: a required status that
           # never reported is not in the rollup, so the rollup alone cannot show
-          # it is missing.
+          # it is missing. A required status pinned to an integration is never
+          # treated as met, because the rollup does not say who published an entry.
           only_referral_blocks() {
             local rules rollup
             [[ "$LAST_PUSH_APPROVAL" != "true" ]] && threads_resolved "$1" || return 1
@@ -193,6 +194,7 @@ jobs:
                 | (.reviewDecision // "") as $review
                 | [$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] as $required
                 | ($rules | all(.[]; .type | IN("deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks")))
+                  and ([$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id != null)] | length == 0)
                   and ($required | all(.[]; . as $c | . == $ctx or ($others | any(.name == $c and (.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))))
                   and (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
                   and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
@@ -418,6 +420,8 @@ jobs:
               echo "   → FAILED: the ruleset refused the bypass merge; run 'gt repo settings apply'"
               echo "     so the App is a bypass actor, or merge #${number} by hand."
               failed=1
+            elif echo "$out" | grep -qiE 'base branch policy prohibits|rule violation|protected branch'; then
+              echo "   → skip: the ruleset refused the merge (the PR went BLOCKED after it was read); picked up next run"
             elif echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
               # MERGEABLE at list time can go stale by merge time. Dependabot
               # rebases conflicted PRs; a later run picks it up.
