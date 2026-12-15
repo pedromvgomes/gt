@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.0.0 - 2026-12-15
+
+### Breaking changes
+
+- **repospec:** rename the merge environment to gt-bot and move the App to gt_bot_app (#145) (3c1246f)
+
 ## v4.0.1 - 2026-12-13
 
 ### Fixes

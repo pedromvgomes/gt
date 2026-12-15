@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v4/internal/clone"
+	"github.com/pedromvgomes/gt/v5/internal/clone"
 )
 
 // TestMain disables the SSH-config fallback by default so tests don't

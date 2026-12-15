@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v4/internal/git"
-	"github.com/pedromvgomes/gt/v4/internal/repospec"
+	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/repospec"
 )
 
 // FleetResult is one repository's outcome in a fleet run.

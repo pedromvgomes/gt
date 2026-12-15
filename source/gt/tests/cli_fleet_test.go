@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v4/internal/app"
-	gtcli "github.com/pedromvgomes/gt/v4/internal/cli"
-	"github.com/pedromvgomes/gt/v4/internal/git"
-	"github.com/pedromvgomes/gt/v4/internal/repogov"
-	"github.com/pedromvgomes/gt/v4/internal/repospec"
+	"github.com/pedromvgomes/gt/v5/internal/app"
+	gtcli "github.com/pedromvgomes/gt/v5/internal/cli"
+	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/repogov"
+	"github.com/pedromvgomes/gt/v5/internal/repospec"
 	vcli "go.vipengele.org/cli/core"
 )
 
