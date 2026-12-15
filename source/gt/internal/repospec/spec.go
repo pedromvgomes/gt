@@ -135,6 +135,11 @@ type DependabotAutoMerge struct {
 // its branch policy, the client-id variable and the ruleset bypass entry; the
 // private key it never writes.
 //
+// Removing the block while the ruleset still lists the App as a bypass actor
+// leaves that entry in place, because gt recognises it by the id. Disable
+// dependabot_auto_merge and run `gt repo settings apply` first, so the entry is
+// removed, and only then drop the block.
+//
 // Validation requires the block, not its fields: every gt command, the
 // auto-merge job's own `gt repo config` included, loads the spec, so a
 // load-time error over a missing client id would stop all of them. `gt repo

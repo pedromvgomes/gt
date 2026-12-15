@@ -155,7 +155,9 @@ jobs:
           echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env [% .AutoMergeEnvironment %]'"
           echo "from a new private key for the App, never one also stored as a repository or organisation"
           echo "secret, in any repository)."
-          echo "Or remove gt_bot_app and disable dependabot_auto_merge in .gt-repo.yaml."
+          echo "Or disable dependabot_auto_merge in .gt-repo.yaml and run 'gt repo settings apply' while gt_bot_app"
+          echo "still carries its id, which removes the App from the ruleset's bypass actors; only then"
+          echo "remove gt_bot_app. Without its id gt cannot recognise the App's bypass entry."
           exit 1
 
       - name: Mint a merge token from the GitHub App
