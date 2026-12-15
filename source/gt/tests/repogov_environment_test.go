@@ -1507,3 +1507,20 @@ func TestGTBotAppBypassIsDiffedAndApplied(t *testing.T) {
 	}
 	t.Error("no ruleset PUT")
 }
+
+// Apply removes the App's bypass entry whenever auto-merge is off and the id is
+// known, so diff reports that removal rather than letting apply revoke it unseen.
+func TestGTBotAppBypassRemovalIsDiffedWhenAutoMergeIsOff(t *testing.T) {
+	spec := appSpec()
+	spec.DependabotAutoMerge.Enabled = false
+	changes, err := repogov.SettingsDiff(context.Background(), environmentGH(t), spec, "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, c := range changes {
+		if c.Field == "ruleset.bypass.gt_bot_app" && c.Want == "none" && c.Got == "pull_request" {
+			return
+		}
+	}
+	t.Errorf("changes = %v, want the App's bypass removal reported", changes)
+}

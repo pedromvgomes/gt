@@ -192,16 +192,16 @@ type liveRuleset struct {
 			Include []string `json:"include"`
 		} `json:"ref_name"`
 	} `json:"conditions"`
-	// BypassActors is kept as raw JSON. gt owns exactly one entry, the
-	// repository Admin role (see withAdminBypass); every other actor is a fact about
-	// a person or an app, written back untouched, because dropping it on apply
-	// would quietly revoke an exemption somebody relies on.
+	// BypassActors is kept as raw JSON. gt owns two entries, the repository Admin
+	// role and the gt-bot App (see withAdminBypass); every other actor is a fact
+	// about a person or an app, written back untouched, because dropping it on
+	// apply would quietly revoke an exemption somebody relies on.
 	BypassActors []json.RawMessage `json:"bypass_actors"`
 	Rules        []liveRule        `json:"rules"`
 }
 
-// adminRoleID is GitHub's id for the repository Admin role, the only bypass
-// actor gt manages. A personal repository has no bypass actor for an individual
+// adminRoleID is GitHub's id for the repository Admin role, one of the two
+// bypass actors gt manages. A personal repository has no bypass actor for an individual
 // account, so the owner is reached through this role.
 const adminRoleID = 5
 
@@ -603,7 +603,7 @@ func rulesetChanges(spec repospec.Spec, live *liveRuleset) []SettingChange {
 		strings.Join(live.Conditions.RefName.Include, ", "))
 
 	add("ruleset.bypass.admin", wantedAdminBypassMode(spec), adminBypassMode(live.BypassActors))
-	if spec.GTBotApp != nil && wantsAutoMergeEnvironment(spec) {
+	if spec.GTBotApp != nil && (wantsAutoMergeEnvironment(spec) || spec.GTBotApp.ID != 0) {
 		add("ruleset.bypass.gt_bot_app", gtBotBypassModeOrHint(spec), gtBotLiveBypassMode(live.BypassActors, spec))
 	}
 
