@@ -1,5 +1,5 @@
 ---
-about: "the dependabot-merge environment is restricted with a custom branch policy matched on type and name, because tag policies share the branch namespace and 'protected branches only' keys on classic protection"
+about: "the gt-bot environment is restricted with a custom branch policy matched on type and name, because tag policies share the branch namespace and 'protected branches only' keys on classic protection"
 saw:
   - source/gt/internal/repogov/environment.go
   - source/gt/internal/repogov/settings.go
