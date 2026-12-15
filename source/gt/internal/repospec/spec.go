@@ -337,8 +337,10 @@ type BranchProtection struct {
 
 	// Bypass is who may merge a pull request past the ruleset's unmet
 	// requirements. `admin` lets repository admins do so, for pull requests
-	// only: a direct push to the branch stays blocked. `none` lets nobody.
-	// Other bypass actors somebody set on the ruleset are left as they are.
+	// only: a direct push to the branch stays blocked. `none` lets no person.
+	// The gt-bot App, when auto-merge is enabled and gt_bot_app.id is set, is
+	// a bypass actor under either value, for pull requests only. Other bypass
+	// actors somebody set on the ruleset are left as they are.
 	Bypass            string `yaml:"bypass" json:"bypass"`
 	RequiredApprovals int    `yaml:"required_approvals" json:"required_approvals"`
 	// BaseFreshness and RequireUpToDate are retired keys. Neither is
