@@ -258,6 +258,8 @@ type templateData struct {
 	AutoMergeEnvironment string
 	// ReferralContext is the commit status the job may merge past, and only it.
 	ReferralContext string
+	// GateCheck is the check run that must have passed for that merge.
+	GateCheck string
 	// SelfBuild is true where the repository is gt itself, whose auto-merge job
 	// builds gt from its own checkout instead of installing a release.
 	SelfBuild       bool
@@ -349,6 +351,7 @@ func buildData(in Input) templateData {
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
 		ReferralContext:      repospec.LyditeReferralContext,
+		GateCheck:            repospec.GateCheckJob,
 		SelfBuild:            in.RepoOwner+"/"+in.RepoName == Upstream,
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,

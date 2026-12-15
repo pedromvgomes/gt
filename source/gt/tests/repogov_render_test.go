@@ -1065,17 +1065,25 @@ func TestAutoMergeRereadsAPRBeforeMerging(t *testing.T) {
 }
 
 // A BLOCKED PR merges only as the App and only when lydite's referral status is
-// failing and every other check has passed.
+// failing, the gate passed as a check run, every other check has passed and no
+// review is outstanding.
 func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
-	referral := `{"statusCheckRollup":[{"name":"ci-gate","conclusion":"SUCCESS"},{"context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
-	gateFails := `{"statusCheckRollup":[{"name":"ci-gate","conclusion":"FAILURE"},{"context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
+	gate := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"}`
+	referral := `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}`
+	rollup := func(review string, checks ...string) string {
+		return `{"reviewDecision":"` + review + `","statusCheckRollup":[` + strings.Join(checks, ",") + `]}`
+	}
 	for name, tc := range map[string]struct {
 		token, rollup, want string
 	}{
-		"only the referral fails": {"app-token", referral, "merge 1 head=sha1\n"},
-		"the gate fails too":      {"app-token", gateFails, ""},
-		"without the App's token": {"", referral, ""},
+		"only the referral fails":     {"app-token", rollup("", gate, referral), "merge 1 head=sha1\n"},
+		"approved":                    {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1\n"},
+		"the gate fails too":          {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), ""},
+		"the gate never reported":     {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), ""},
+		"the gate is a commit status": {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), ""},
+		"a review is required":        {"app-token", rollup("REVIEW_REQUIRED", gate, referral), ""},
+		"without the App's token":     {"", rollup("", gate, referral), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls, out, err := runMergeStep(t, prs, tc.token, "minor", "FAKE_ROLLUP="+tc.rollup)

@@ -164,18 +164,23 @@ jobs:
           # Fed via process substitution, NOT a pipe, so the loop runs in this
           # shell and `failed` survives past `done`.
           # True when the PR's only unmet check is lydite/referral: that status
-          # is failing and every other check on the head has passed. The App
-          # bypasses the ruleset, so this is the one case the job merges a PR
-          # GitHub reports as BLOCKED; a failing or missing ci-gate, or any other
-          # failing check, never qualifies.
+          # is failing, ci-gate is a check run that passed, every other check on the
+          # head has passed and no review is outstanding. The App bypasses the
+          # ruleset, so this is the one case the job merges a PR GitHub reports
+          # as BLOCKED. A missing ci-gate, one published as a commit status, or any
+          # other failing check never qualifies.
           only_referral_blocks() {
-            gh pr view "$1" --repo "$REPO" --json statusCheckRollup 2>/dev/null |
-              jq -e --arg ctx 'lydite/referral' '
-                [.statusCheckRollup[]? | {name: (.name // .context), result: (.conclusion // .state)}] as $checks
+            gh pr view "$1" --repo "$REPO" --json statusCheckRollup,reviewDecision 2>/dev/null |
+              jq -e --arg ctx 'lydite/referral' --arg gate 'ci-gate' '
+                [.statusCheckRollup[]? | {name: (.name // .context), kind: .__typename, result: (.conclusion // .state)}] as $checks
                 | ($checks | map(select(.name == $ctx))) as $referral
                 | ($checks | map(select(.name != $ctx))) as $others
+                | ($others | map(select(.name == $gate))) as $gates
+                | (.reviewDecision // "") as $review
                 | (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
-                  and (($others | length) > 0 and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))' >/dev/null
+                  and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
+                  and (($gates | length) > 0 and ($gates | all(.kind == "CheckRun" and .result == "SUCCESS")))
+                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' >/dev/null
           }
 
           failed=0
