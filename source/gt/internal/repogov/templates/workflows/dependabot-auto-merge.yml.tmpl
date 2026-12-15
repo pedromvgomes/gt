@@ -233,33 +233,36 @@ jobs:
           # job merges a PR GitHub reports as BLOCKED. A missing [% .GateCheck %], one
           # published as a commit status, any other failing check or an unresolved
           # thread never qualifies. Last-push approval cannot be verified for the
-          # App's merge, so a ruleset that requires it never takes this path, and
-          # neither does a base branch carrying a rule this allow-list does not
-          # account for.
+          # App's merge, so a ruleset that requires it never takes this path.
           threads_resolved() {
             gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$1" \
               -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{isResolved}}}}}' 2>/dev/null |
               jq -e '.data.repository.pullRequest.reviewThreads | .totalCount <= 100 and all(.nodes[]; .isResolved)' >/dev/null
           }
 
-          known_rules_only() {
-            gh api "repos/${REPO}/rules/branches/$1" 2>/dev/null |
-              jq -e 'all(.[]; .type | IN("deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks"))' >/dev/null
-          }
-
+          # Every rule type on the base branch has to be one this allow-list
+          # accounts for, and every status the ruleset requires has to have
+          # reported and passed, [% .ReferralContext %] excepted: a required status that
+          # never reported is not in the rollup, so the rollup alone cannot show
+          # it is missing.
           only_referral_blocks() {
-            [[ "$LAST_PUSH_APPROVAL" != "true" ]] && threads_resolved "$1" && known_rules_only "$2" || return 1
-            gh pr view "$1" --repo "$REPO" --json statusCheckRollup,reviewDecision 2>/dev/null |
-              jq -e --arg ctx '[% .ReferralContext %]' --arg gate '[% .GateCheck %]' '
+            local rules rollup
+            [[ "$LAST_PUSH_APPROVAL" != "true" ]] && threads_resolved "$1" || return 1
+            rules=$(gh api "repos/${REPO}/rules/branches/$2?per_page=100" --paginate 2>/dev/null | jq -s 'add // []') || return 1
+            rollup=$(gh pr view "$1" --repo "$REPO" --json statusCheckRollup,reviewDecision 2>/dev/null) || return 1
+            jq -e --argjson rules "$rules" --arg ctx '[% .ReferralContext %]' --arg gate '[% .GateCheck %]' '
                 [.statusCheckRollup[]? | {name: (.name // .context), kind: .__typename, result: (.conclusion // .state)}] as $checks
                 | ($checks | map(select(.name == $ctx))) as $referral
                 | ($checks | map(select(.name != $ctx))) as $others
                 | ($others | map(select(.name == $gate))) as $gates
                 | (.reviewDecision // "") as $review
-                | (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
+                | [$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] as $required
+                | ($rules | all(.[]; .type | IN("deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks")))
+                  and ($required | all(.[]; . as $c | . == $ctx or ($others | any(.name == $c and (.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))))
+                  and (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
                   and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
                   and (($gates | length) > 0 and ($gates | all(.kind == "CheckRun" and .result == "SUCCESS")))
-                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' >/dev/null
+                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' <<<"$rollup" >/dev/null
           }
 [%- end %]
 
@@ -424,7 +427,9 @@ jobs:
                 # required status as BLOCKED, so the BEHIND branch above never sees
                 # it. The App bypasses the strict up-to-date rule, so the job
                 # checks it here and queues a branch update instead of merging.
-                behind=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq .behind_by 2>/dev/null || echo "")
+                compare=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null || echo "")
+                behind=${compare%%$'\t'*}
+                base_tip=${compare#*$'\t'}
                 if [[ "$behind" != "0" ]]; then
                   if [[ "$behind" =~ ^[0-9]+$ ]]; then
                     echo "   → blocked only by [% .ReferralContext %] but behind the base branch; queued for a branch update"
@@ -460,6 +465,19 @@ jobs:
             fi
 [%- end %]
 
+[%- if .GTBotBypass %]
+            # The merge endpoint pins only the head, and the App bypasses the
+            # server's up-to-date and required-check enforcement, so the base tip
+            # and the rollup are read once more immediately before the merge. No API
+            # can close the seconds that remain after this read.
+            if [[ "$bypass" == "1" ]]; then
+              if [[ "$(gh api "repos/${REPO}/git/ref/heads/${base}" --jq .object.sha 2>/dev/null)" != "$base_tip" ]] || ! only_referral_blocks "$number" "$base"; then
+                echo "   → skip: the base branch or the checks changed since the PR was classified; picked up next run"
+                continue
+              fi
+            fi
+[%- end %]
+
             echo "   → merging (squash) into ${base}"
             if out=$(gh pr merge "$number" --repo "$REPO" "${merge_args[@]}" 2>&1); then
               echo "   → merged"
@@ -470,13 +488,17 @@ jobs:
             # and must not fail the job; anything else is a real problem.
             # shellcheck disable=SC2001 # indenting every line of multi-line output is sed's job, not parameter expansion's
             echo "$out" | sed 's/^/     /'
-            if echo "$out" | grep -qi 'base branch policy prohibits'; then
-              # The ruleset refused the merge although the job classified the PR as
-              # eligible: the App is not a bypass actor on it.
-              echo "   → FAILED: the base branch policy refused the merge; run 'gt repo settings apply'"
+[%- if .GTBotBypass %]
+            if [[ "$bypass" == "1" ]] && echo "$out" | grep -qiE 'base branch policy prohibits|rule violation|protected branch'; then
+              # The ruleset refused a merge made with the bypass: the App is not
+              # a bypass actor on it.
+              echo "   → FAILED: the ruleset refused the bypass merge; run 'gt repo settings apply'"
               echo "     so the App is a bypass actor, or merge #${number} by hand."
               failed=1
             elif echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
+[%- else %]
+            if echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
+[%- end %]
               # MERGEABLE at list time can go stale by merge time. Dependabot
               # rebases conflicted PRs; a later run picks it up.
               echo "   → skip: merge conflict — Dependabot rebases it unless a branch update left a"
