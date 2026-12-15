@@ -260,6 +260,9 @@ type templateData struct {
 	ReferralContext string
 	// GateCheck is the check run that must have passed for that merge.
 	GateCheck string
+	// GTBotBypass is true where the ruleset names the App as a bypass actor, which
+	// is what lets the job merge a PR blocked only by the referral status.
+	GTBotBypass bool
 	// SelfBuild is true where the repository is gt itself, whose auto-merge job
 	// builds gt from its own checkout instead of installing a release.
 	SelfBuild       bool
@@ -352,6 +355,7 @@ func buildData(in Input) templateData {
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
 		ReferralContext:      repospec.LyditeReferralContext,
 		GateCheck:            repospec.GateCheckJob,
+		GTBotBypass:          gtBotBypassMode(in.Spec) != repospec.BypassNone,
 		SelfBuild:            in.RepoOwner+"/"+in.RepoName == Upstream,
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,
