@@ -117,8 +117,8 @@ type DependabotAutoMerge struct {
 
 // GTBotApp is the GitHub App whose installation tokens workflows mint for what
 // GITHUB_TOKEN cannot do. Declaring the block turns the App on, and
-// dependabot_auto_merge cannot be enabled without it. The auto-merge job is its
-// first user.
+// dependabot_auto_merge cannot be enabled without it. The auto-merge job mints
+// its merge token from this App.
 //
 // GITHUB_TOKEN is a GitHub App installation token without the `workflows`
 // permission, and that permission is not grantable — there is no `workflows:`
