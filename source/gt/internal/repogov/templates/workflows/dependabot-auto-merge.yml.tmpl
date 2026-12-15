@@ -360,7 +360,11 @@ jobs:
             fresh=$(gh pr view "$number" --repo "$REPO" \
               --json mergeStateStatus,headRefOid 2>/dev/null || echo '{}')
             state=$(jq -r '.mergeStateStatus // "UNKNOWN"' <<<"$fresh")
-            head=$(jq -r --arg head "$head" '.headRefOid // $head' <<<"$fresh")
+            fresh_head=$(jq -r '.headRefOid // ""' <<<"$fresh")
+            if [[ -n "$fresh_head" && "$fresh_head" != "$head" ]]; then
+              echo "   → skip: the branch changed since it was classified; picked up next run"
+              continue
+            fi
 
             # BEHIND = mergeable, but strict required checks refuse a PR that is
             # not up to date with its base. Every merge to the base leaves the

@@ -880,8 +880,8 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // PR actually reaches rather than what the script's text contains. The stub
 // settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
 // FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
-// refused because the head moved), FAKE_VIEW_STATES (`N=STATE`: what a fresh read
-// of PR N reports) and FAKE_ROLLUP (a PR's status check rollup).
+// refused because the head moved), FAKE_VIEW_STATES (`N=STATE`) and FAKE_VIEW_HEADS (`N=SHA`): what a fresh read
+// of PR N reports and FAKE_ROLLUP (a PR's status check rollup).
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -920,8 +920,9 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"      case \" $FAKE_STALE_MERGES \" in *\" $n \"*) echo 'Head branch was modified' >&2; exit 1 ;; esac ;;\n" +
 		"    view) n=$3; case \"$*\" in\n" +
 		"      *statusCheckRollup*) printf '%s' \"$FAKE_ROLLUP\" ;;\n" +
-		"      *) s=; for kv in $FAKE_VIEW_STATES; do [ \"${kv%%=*}\" = \"$n\" ] && s=${kv#*=}; done\n" +
-		"         jq -c --argjson n \"$n\" --arg s \"$s\" '.[] | select(.number == $n) | if $s != \"\" then .mergeStateStatus = $s else . end' <<<\"$FAKE_PRS\" ;;\n" +
+		"      *) s=; h=; for kv in $FAKE_VIEW_STATES; do [ \"${kv%%=*}\" = \"$n\" ] && s=${kv#*=}; done\n" +
+		"         for kv in $FAKE_VIEW_HEADS; do [ \"${kv%%=*}\" = \"$n\" ] && h=${kv#*=}; done\n" +
+		"         jq -c --argjson n \"$n\" --arg s \"$s\" --arg h \"$h\" '.[] | select(.number == $n) | if $s != \"\" then .mergeStateStatus = $s else . end | if $h != \"\" then .headRefOid = $h else . end' <<<\"$FAKE_PRS\" ;;\n" +
 		"    esac ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
@@ -1094,5 +1095,18 @@ func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 				t.Errorf("calls = %q, want %q\n%s", calls, tc.want, out)
 			}
 		})
+	}
+}
+
+// A branch that moved after the listing was classified from the listed title,
+// so the job leaves it for the next run rather than merging the new head.
+func TestAutoMergeSkipsAPRWhoseHeadMovedSinceTheListing(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_VIEW_HEADS=1=sha1b")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if calls != "" {
+		t.Errorf("calls = %q, want none", calls)
 	}
 }
