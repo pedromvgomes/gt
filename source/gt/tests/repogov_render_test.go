@@ -490,7 +490,8 @@ func renderAutoMerge(t *testing.T, mutate func(*repospec.Spec), owner, name stri
 	t.Helper()
 	spec := repospec.Default()
 	spec.Files = repospec.FileKeys
-	spec.DependabotAutoMerge.GitHubAppClientID = "Iv-test"
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{ClientID: "Iv-test", ID: 4242}
 	if mutate != nil {
 		mutate(&spec)
 	}
@@ -533,7 +534,7 @@ func parseAutoMerge(t *testing.T, content []byte) autoMergeJob {
 // joins, and a caller job cannot join one. It joins the environment only where
 // the spec opts into an App, and nothing is forwarded from anywhere.
 func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
-	on := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
+	on := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, "o", "r"))
 	if on.Uses != "" || on.Secrets != nil || on.With != nil {
 		t.Errorf("auto-merge delegates to another workflow: uses=%q secrets=%#v with=%#v", on.Uses, on.Secrets, on.With)
 	}
@@ -546,7 +547,7 @@ func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
 		}
 	}
 
-	off := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	off := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = nil }, "o", "r"))
 	if off.Environment != "" {
 		t.Errorf("auto-merge joins environment %q without an App", off.Environment)
 	}
@@ -557,7 +558,7 @@ func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
 // GITHUB_TOKEN looks like a green run while doing precisely what the opt-in
 // exists to stop: skipping every workflow-touching bump, forever.
 func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
-	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, "o", "r"))
 	for _, want := range []string{
 		"vars.APP_CLIENT_ID",
 		"secrets.APP_PRIVATE_KEY",
@@ -626,7 +627,7 @@ func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
 // readable from any branch. The file never names the key, and a spec that has
 // opted in since fails the job instead of minting from it.
 func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
-	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = nil }, "o", "r"))
 	for _, banned := range []string{"secrets.APP_PRIVATE_KEY", "create-github-app-token"} {
 		if strings.Contains(content, banned) {
 			t.Errorf("file rendered without an App mentions %q", banned)
@@ -678,7 +679,7 @@ func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
 		{owner, name, []string{"actions/checkout", "actions/create-github-app-token", "actions/setup-go", "step-security/harden-runner"}},
 	}
 	for _, tc := range cases {
-		content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, tc.owner, tc.name)
+		content := renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, tc.owner, tc.name)
 		var got []string
 		for _, line := range strings.Split(string(content), "\n") {
 			action, ref, ok := usesRef(line)
@@ -729,6 +730,8 @@ func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
 // bump landed there is drift `gt repo check` reports.
 func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
 	spec := repospec.Default()
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{}
 	spec.Dependabot = []repospec.DependabotEntry{
 		{Ecosystem: "github-actions", Directory: "/"},
 		{Ecosystem: "gomod", Directory: "/"},
@@ -789,7 +792,7 @@ func TestAutoMergeEligibilityAgreesWithParseBump(t *testing.T) {
 		return content[i : i+1+j]
 	}
 	limit := between(`case "$MAX_BUMP" in`, "esac") + "esac\n"
-	classify := between("            ver='", "            # BEHIND = mergeable")
+	classify := between("            ver='", "            # The state read at list time")
 	script := "set -euo pipefail\nMAX_BUMP=$2\nnumber=1\nbase=main\ntitle=$1\n" +
 		limit + "for _ in 1; do\n" + classify + "\necho WOULD_MERGE\ndone\n"
 
@@ -877,7 +880,8 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // PR actually reaches rather than what the script's text contains. The stub
 // settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
 // FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
-// refused because the head moved).
+// refused because the head moved), FAKE_VIEW_STATES (`N=STATE`) and FAKE_VIEW_HEADS (`N=SHA`): what a fresh read
+// of PR N reports FAKE_ROLLUP (a PR's status check rollup) and FAKE_THREADS (the review threads GraphQL answer, or `fail`).
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -888,7 +892,11 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
-	content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = appToken != "" }, "o", "r")
+	content := renderAutoMerge(t, func(s *repospec.Spec) {
+		if appToken != "" {
+			s.GTBotApp = &repospec.GTBotApp{ID: 4242}
+		}
+	}, "o", "r")
 	if err := yaml.Unmarshal(content, &wf); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
@@ -907,12 +915,25 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"case \"$1\" in\n" +
 		"  pr) case \"$2\" in\n" +
 		"    list) printf '%s' \"$FAKE_PRS\" ;;\n" +
-		"    merge) n=$3; sha=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; shift; done\n" +
-		"      echo \"merge $n head=$sha\" >> \"$FAKE_CALLS\"\n" +
+		"    merge) n=$3; sha=; adm=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; [ \"$1\" = --admin ] && adm=' admin'; shift; done\n" +
+		"      echo \"merge $n head=$sha$adm\" >> \"$FAKE_CALLS\"\n" +
+		"      [ -n \"$FAKE_MERGE_ERROR\" ] && { echo \"$FAKE_MERGE_ERROR\" >&2; exit 1; }\n" +
 		"      case \" $FAKE_STALE_MERGES \" in *\" $n \"*) echo 'Head branch was modified' >&2; exit 1 ;; esac ;;\n" +
+		"    view) n=$3; case \"$*\" in\n" +
+		"      *statusCheckRollup*) printf '%s' \"$FAKE_ROLLUP\" ;;\n" +
+		"      *) s=; h=; for kv in $FAKE_VIEW_STATES; do [ \"${kv%%=*}\" = \"$n\" ] && s=${kv#*=}; done\n" +
+		"         for kv in $FAKE_VIEW_HEADS; do [ \"${kv%%=*}\" = \"$n\" ] && h=${kv#*=}; done\n" +
+		"         jq -c --argjson n \"$n\" --arg s \"$s\" --arg h \"$h\" '.[] | select(.number == $n) | if $s != \"\" then .mergeStateStatus = $s else . end | if $h != \"\" then .headRefOid = $h else . end' <<<\"$FAKE_PRS\" ;;\n" +
+		"    esac ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
-		"  api) [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
+		"  api) case \"$2\" in\n" +
+		"    repos/o/r/compare/*) [ \"$FAKE_BEHIND\" = fail ] && exit 1; printf '%s\\t%s' \"${FAKE_BEHIND:-0}\" \"${FAKE_COMPARE_TIP:-tip1}\"; exit 0 ;;\n" +
+		"    repos/o/r/git/ref/heads/*) printf '%s' \"${FAKE_BASE_TIP:-tip1}\"; exit 0 ;;\n" +
+		"    repos/o/r/rules/branches/*) [ \"$FAKE_RULES\" = fail ] && exit 1; printf '%s' \"${FAKE_RULES:-$FAKE_KNOWN_RULES}\"; exit 0 ;;\n" +
+		"    esac\n" +
+		"    if [ \"$2\" = graphql ]; then [ \"$FAKE_THREADS\" = fail ] && exit 1; printf '%s' \"${FAKE_THREADS:-$FAKE_NO_THREADS}\"; exit 0; fi\n" +
+		"    [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
 		"    [[ \"$4\" =~ ^repos/o/r/pulls/([0-9]+)/update-branch$ ]] || exit 99\n" +
 		"    n=${BASH_REMATCH[1]}\n" +
 		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
@@ -932,7 +953,8 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_PRS="+prs, "FAKE_CALLS="+calls,
 		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
-		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true")
+		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true", "LAST_PUSH_APPROVAL=false", `FAKE_KNOWN_RULES=[{"type":"pull_request"},{"type":"required_status_checks"}]`,
+		`FAKE_NO_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`)
 	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
@@ -1015,5 +1037,134 @@ func TestAutoMergeSkipsAPRWhoseHeadMoved(t *testing.T) {
 	}
 	if want := "merge 1 head=sha1\nmerge 2 head=sha2\n"; calls != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// The App merges as a ruleset bypass actor, so the job re-reads each PR before
+// merging and lets a BLOCKED one through only when lydite's referral status is
+// the one unmet check.
+func TestAutoMergeBypassesOnlyTheReferralStatus(t *testing.T) {
+	content := string(renderAutoMerge(t, nil, "o", "r"))
+	for _, want := range []string{
+		"only_referral_blocks()",
+		"--arg ctx '" + repospec.LyditeReferralContext + "'",
+		`"$state" == "BLOCKED" && -n "$APP_TOKEN"`,
+		"--json mergeStateStatus,headRefOid",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("rendered workflow lacks %q", want)
+		}
+	}
+}
+
+// A merge in the run moves the base, so a PR classified CLEAN at list time can
+// be BEHIND by its turn. The App bypasses the ruleset, so the job re-reads it
+// and queues the update rather than merging a stale branch.
+func TestAutoMergeRereadsAPRBeforeMerging(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "CLEAN") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_VIEW_STATES=2=BEHIND")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	want := "merge 1 head=sha1\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
+	if calls != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A BLOCKED PR merges only as the App and only when lydite's referral status is
+// failing, the gate passed as a check run, every other check has passed and no
+// review is outstanding.
+func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
+	gate := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"}`
+	referral := `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}`
+	rollup := func(review string, checks ...string) string {
+		return `{"reviewDecision":"` + review + `","statusCheckRollup":[` + strings.Join(checks, ",") + `]}`
+	}
+	for name, tc := range map[string]struct {
+		token, rollup, want string
+		env                 []string
+	}{
+		"only the referral fails":                       {"app-token", rollup("", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"approved":                                      {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"the gate fails too":                            {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
+		"the gate never reported":                       {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},
+		"the gate is a commit status":                   {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), "", nil},
+		"a review is required":                          {"app-token", rollup("REVIEW_REQUIRED", gate, referral), "", nil},
+		"without the App's token":                       {"", rollup("", gate, referral), "", nil},
+		"another check fails":                           {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
+		"changes were requested":                        {"app-token", rollup("CHANGES_REQUESTED", gate, referral), "", nil},
+		"a thread is unresolved":                        {"app-token", rollup("", gate, referral), "", []string{`FAKE_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false}]}}}}}`}},
+		"the thread query fails":                        {"app-token", rollup("", gate, referral), "", []string{"FAKE_THREADS=fail"}},
+		"last-push approval required":                   {"app-token", rollup("", gate, referral), "", []string{"LAST_PUSH_APPROVAL=true"}},
+		"the branch is behind":                          {"app-token", rollup("", gate, referral), "update-branch 1 expected_head_sha=sha1 token=app-token\n", []string{"FAKE_BEHIND=2"}},
+		"behind is unreadable":                          {"app-token", rollup("", gate, referral), "", []string{"FAKE_BEHIND=fail"}},
+		"an unmodelled rule applies":                    {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"pull_request"},{"type":"required_deployments"}]`}},
+		"the rules are unreadable":                      {"app-token", rollup("", gate, referral), "", []string{"FAKE_RULES=fail"}},
+		"a required context never reported":             {"app-token", rollup("", gate, referral), "", []string{`FAKE_RULES=[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]`}},
+		"the base moved before the merge":               {"app-token", rollup("", gate, referral), "", []string{"FAKE_BASE_TIP=tip2"}},
+		"a required status is pinned to an integration": {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"build","conclusion":"SUCCESS"}`), "", []string{`FAKE_RULES=[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build","integration_id":15368}]}}]`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, out, err := runMergeStep(t, prs, tc.token, "minor", append([]string{"FAKE_ROLLUP=" + tc.rollup}, tc.env...)...)
+			if err != nil {
+				t.Fatalf("merge step: %v\n%s", err, out)
+			}
+			if calls != tc.want {
+				t.Errorf("calls = %q, want %q\n%s", calls, tc.want, out)
+			}
+		})
+	}
+}
+
+// A branch that moved after the listing was classified from the listed title,
+// so the job leaves it for the next run rather than merging the new head.
+func TestAutoMergeSkipsAPRWhoseHeadMovedSinceTheListing(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_VIEW_HEADS=1=sha1b")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if calls != "" {
+		t.Errorf("calls = %q, want none", calls)
+	}
+}
+
+// The referral bypass is rendered only where the ruleset names the App as a
+// bypass actor, which needs its numeric id; without it a BLOCKED PR is skipped.
+func TestAutoMergeRendersTheReferralBypassOnlyWithTheAppID(t *testing.T) {
+	with := string(renderAutoMerge(t, nil, "o", "r"))
+	without := string(renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp.ID = 0 }, "o", "r"))
+	if !strings.Contains(with, "only_referral_blocks()") || !strings.Contains(with, "merge_args+=(--admin)") {
+		t.Error("the bypass is not rendered although the App id is set")
+	}
+	if strings.Contains(without, "only_referral_blocks") || strings.Contains(without, "--admin") {
+		t.Error("the bypass is rendered although the App id is unset")
+	}
+}
+
+// A merge the ruleset refuses fails the job when it was a bypass merge, and is
+// skipped when it was an ordinary one that went BLOCKED between the read and the
+// merge.
+func TestAutoMergeClassifiesAPolicyRefusalByWhetherItWasABypass(t *testing.T) {
+	refusal := "FAKE_MERGE_ERROR=X Pull request is not mergeable: the base branch policy prohibits the merge."
+	rollup := `{"statusCheckRollup":[{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
+	blocked := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
+	calls, out, err := runMergeStep(t, blocked, "app-token", "minor", "FAKE_ROLLUP="+rollup, refusal)
+	if err == nil || calls != "merge 1 head=sha1 admin\n" || !strings.Contains(out, "the ruleset refused the bypass merge") {
+		t.Errorf("a refused bypass merge: err = %v, calls = %q\n%s", err, calls, out)
+	}
+	clean := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "]"
+	if _, out, err := runMergeStep(t, clean, "", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || !strings.Contains(out, "picked up next run") {
+		t.Errorf("a refused ordinary merge without the App: err = %v\n%s", err, out)
+	}
+	violation := "FAKE_MERGE_ERROR=Repository rule violations found: Cannot delete this protected branch"
+	if _, out, err := runMergeStep(t, clean, "app-token", "minor", violation); err == nil {
+		t.Errorf("an unrelated rule violation did not fail the job\n%s", out)
+	}
+	if _, out, err := runMergeStep(t, clean, "app-token", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || strings.Contains(out, "merge conflict") {
+		t.Errorf("a refused ordinary merge: err = %v\n%s", err, out)
 	}
 }

@@ -12,7 +12,7 @@
 # to be this one.
 #
 # Dependabot PRs touching .github/workflows/** can be merged here only through
-# a GitHub App (`dependabot_auto_merge.github_app`): no permissions: key grants
+# a GitHub App (`gt_bot_app`): no permissions: key grants
 # GITHUB_TOKEN the `workflow` scope. Without one they need a human or
 # `gt repo fleet merge-pending`, which runs with your own credentials.
 #
@@ -43,7 +43,7 @@ jobs:
     # APP_PRIVATE_KEY of this environment, whose deployment branches are limited
     # to the default branch. A run on any other ref is refused before a step
     # runs, so the key is never readable from a branch someone can push.
-    environment: dependabot-merge
+    environment: gt-bot
     # Lifted to job env because `secrets` is NOT a context a step-level `if:`
     # can read — GitHub rejects the whole workflow at parse time for it. `env`
     # is readable there, so the presence checks go through these instead.
@@ -91,7 +91,8 @@ jobs:
             echo "enabled=$(jq -r '.dependabot_auto_merge.enabled' "${RUNNER_TEMP}/spec.json")"
             echo "max_bump=$(jq -r '.dependabot_auto_merge.max_bump' "${RUNNER_TEMP}/spec.json")"
             echo "delete_branch=$(jq -r '.dependabot_auto_merge.delete_branch' "${RUNNER_TEMP}/spec.json")"
-            echo "github_app=$(jq -r '.dependabot_auto_merge.github_app' "${RUNNER_TEMP}/spec.json")"
+            echo "github_app=$(jq -r '.gt_bot_app != null' "${RUNNER_TEMP}/spec.json")"
+            echo "last_push_approval=$(jq -r '.settings.branch_protection.require_last_push_approval' "${RUNNER_TEMP}/spec.json")"
           } >> "$GITHUB_OUTPUT"
 
       # A token that may touch .github/workflows/**, which GITHUB_TOKEN may not
@@ -106,12 +107,14 @@ jobs:
       - name: Check the App credentials are present
         if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && (env.HAS_CLIENT_ID != 'true' || env.HAS_PRIVATE_KEY != 'true')
         run: |
-          echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
-          echo "Environment 'dependabot-merge' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
-          echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge'"
+          echo "::error::gt_bot_app is set but the App credentials are missing."
+          echo "Environment 'gt-bot' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
+          echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env gt-bot'"
           echo "from a new private key for the App, never one also stored as a repository or organisation"
           echo "secret, in any repository)."
-          echo "Or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
+          echo "Or disable dependabot_auto_merge in .gt-repo.yaml and run 'gt repo settings apply' while gt_bot_app"
+          echo "still carries its id, which removes the App from the ruleset's bypass actors; only then"
+          echo "remove gt_bot_app. Without its id gt cannot recognise the App's bypass entry."
           exit 1
 
       - name: Mint a merge token from the GitHub App
@@ -135,6 +138,7 @@ jobs:
           REPO: ${{ github.repository }}
           MAX_BUMP: ${{ steps.policy.outputs.max_bump }}
           DELETE_BRANCH: ${{ steps.policy.outputs.delete_branch }}
+          LAST_PUSH_APPROVAL: ${{ steps.policy.outputs.last_push_approval }}
         run: |
           set -euo pipefail
 
@@ -157,6 +161,47 @@ jobs:
             > prs.json
 
           echo "Found $(jq 'length' prs.json) open Dependabot PR(s); max bump: ${MAX_BUMP}."
+          # True when the PR's only unmet check is lydite/referral: that status
+          # is failing, ci-gate is a check run that passed, every other check on the
+          # head has passed, no review is outstanding and no review thread is
+          # unresolved. The App bypasses the ruleset, so this is the one case the
+          # job merges a PR GitHub reports as BLOCKED. A missing ci-gate, one
+          # published as a commit status, any other failing check or an unresolved
+          # thread never qualifies. Last-push approval cannot be verified for the
+          # App's merge, so a ruleset that requires it never takes this path.
+          threads_resolved() {
+            # shellcheck disable=SC2016 # $owner, $name and $number are GraphQL variables, not shell
+            gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$1" \
+              -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{isResolved}}}}}' 2>/dev/null |
+              jq -e '.data.repository.pullRequest.reviewThreads | .totalCount <= 100 and all(.nodes[]; .isResolved)' >/dev/null
+          }
+
+          # Every rule type on the base branch has to be one this allow-list
+          # accounts for, and every status the ruleset requires has to have
+          # reported and passed, lydite/referral excepted: a required status that
+          # never reported is not in the rollup, so the rollup alone cannot show
+          # it is missing. A required status pinned to an integration is never
+          # treated as met, because the rollup does not say who published an entry.
+          only_referral_blocks() {
+            local rules rollup
+            [[ "$LAST_PUSH_APPROVAL" != "true" ]] && threads_resolved "$1" || return 1
+            rules=$(gh api "repos/${REPO}/rules/branches/$2?per_page=100" --paginate 2>/dev/null | jq -s 'add // []') || return 1
+            rollup=$(gh pr view "$1" --repo "$REPO" --json statusCheckRollup,reviewDecision 2>/dev/null) || return 1
+            jq -e --argjson rules "$rules" --arg ctx 'lydite/referral' --arg gate 'ci-gate' '
+                [.statusCheckRollup[]? | {name: (.name // .context), kind: .__typename, result: (.conclusion // .state)}] as $checks
+                | ($checks | map(select(.name == $ctx))) as $referral
+                | ($checks | map(select(.name != $ctx))) as $others
+                | ($others | map(select(.name == $gate))) as $gates
+                | (.reviewDecision // "") as $review
+                | [$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] as $required
+                | ($rules | all(.[]; .type | IN("deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks")))
+                  and ([$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id != null)] | length == 0)
+                  and ($required | all(.[]; . as $c | . == $ctx or ($others | any(.name == $c and (.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))))
+                  and (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
+                  and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
+                  and (($gates | length) > 0 and ($gates | all(.kind == "CheckRun" and .result == "SUCCESS")))
+                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' <<<"$rollup" >/dev/null
+          }
 
           # Track failures so one bad PR does not abort the batch under `set -e`.
           # Fed via process substitution, NOT a pipe, so the loop runs in this
@@ -265,6 +310,22 @@ jobs:
               continue
             fi
 
+            # The state read at list time is stale once an earlier merge in this
+            # run has moved the base. The App merges as a ruleset bypass actor, and
+            # GitHub does not refuse a bypass actor's merge whose required checks
+            # are unmet or whose branch is behind: this job is what holds that
+            # line, and it classifies the PR on a read taken just before the merge. A read that
+            # fails or has not settled leaves UNKNOWN, which is skipped below and
+            # picked up by the next run.
+            fresh=$(gh pr view "$number" --repo "$REPO" \
+              --json mergeStateStatus,headRefOid 2>/dev/null || echo '{}')
+            state=$(jq -r '.mergeStateStatus // "UNKNOWN"' <<<"$fresh")
+            fresh_head=$(jq -r '.headRefOid // ""' <<<"$fresh")
+            if [[ -n "$fresh_head" && "$fresh_head" != "$head" ]]; then
+              echo "   → skip: the branch changed since it was classified; picked up next run"
+              continue
+            fi
+
             # BEHIND = mergeable, but strict required checks refuse a PR that is
             # not up to date with its base. Every merge to the base leaves the
             # other open PRs here. The PR is queued and its branch updated from
@@ -284,7 +345,7 @@ jobs:
             if [[ "$state" == "BEHIND" ]]; then
               if [[ -z "$APP_TOKEN" ]]; then
                 echo "   → skip: behind the base branch; a branch update pushed with"
-                echo "     GITHUB_TOKEN starts no CI run. Set dependabot_auto_merge.github_app"
+                echo "     GITHUB_TOKEN starts no CI run. Set gt_bot_app"
                 echo "     so the update is made as the App, or update it by hand."
                 continue
               fi
@@ -292,12 +353,34 @@ jobs:
               update_queue+="${number} ${head}"$'\n'
               continue
             fi
-            # UNSTABLE = required checks passed but optional ones failed.
-            # Branch protection already enforces the required set, so this is
-            # eligible.
+            # UNSTABLE = required checks passed but optional ones failed, so it is
+            # eligible. Every other state is a PR whose required checks this job
+            # does not see green.
+            bypass=0
             if [[ "$state" != "CLEAN" && "$state" != "HAS_HOOKS" && "$state" != "UNSTABLE" ]]; then
-              echo "   → skip: mergeStateStatus=${state} (checks not green)"
-              continue
+              if [[ "$state" == "BLOCKED" && -n "$APP_TOKEN" ]] && only_referral_blocks "$number" "$base"; then
+                # GitHub reports a PR that is both behind its base and failing a
+                # required status as BLOCKED, so the BEHIND branch above never sees
+                # it. The App bypasses the strict up-to-date rule, so the job
+                # checks it here and queues a branch update instead of merging.
+                compare=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null || echo "")
+                behind=${compare%%$'\t'*}
+                base_tip=${compare#*$'\t'}
+                if [[ "$behind" != "0" ]]; then
+                  if [[ "$behind" =~ ^[0-9]+$ ]]; then
+                    echo "   → blocked only by lydite/referral but behind the base branch; queued for a branch update"
+                    update_queue+="${number} ${head}"$'\n'
+                  else
+                    echo "   → skip: could not tell whether the branch is behind its base; picked up next run"
+                  fi
+                  continue
+                fi
+                bypass=1
+                echo "   → blocked only by lydite/referral; merging as the App"
+              else
+                echo "   → skip: mergeStateStatus=${state} (checks not green)"
+                continue
+              fi
             fi
 
             # Bound to the head that was classified, so a branch that moved since
@@ -305,6 +388,21 @@ jobs:
             merge_args=(--squash --match-head-commit "$head")
             if [[ "$DELETE_BRANCH" == "true" ]]; then
               merge_args+=(--delete-branch)
+            fi
+            # gh refuses a BLOCKED PR on the client side unless it is told to use
+            # the bypass the App holds; only the referral path ever sets it.
+            if [[ "$bypass" == "1" ]]; then
+              merge_args+=(--admin)
+            fi
+            # The merge endpoint pins only the head, and the App bypasses the
+            # server's up-to-date and required-check enforcement, so the base tip
+            # and the rollup are read once more immediately before the merge. No API
+            # can close the seconds that remain after this read.
+            if [[ "$bypass" == "1" ]]; then
+              if [[ "$(gh api "repos/${REPO}/git/ref/heads/${base}" --jq .object.sha 2>/dev/null)" != "$base_tip" ]] || ! only_referral_blocks "$number" "$base"; then
+                echo "   → skip: the base branch or the checks changed since the PR was classified; picked up next run"
+                continue
+              fi
             fi
 
             echo "   → merging (squash) into ${base}"
@@ -317,7 +415,15 @@ jobs:
             # and must not fail the job; anything else is a real problem.
             # shellcheck disable=SC2001 # indenting every line of multi-line output is sed's job, not parameter expansion's
             echo "$out" | sed 's/^/     /'
-            if echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
+            if [[ "$bypass" == "1" ]] && echo "$out" | grep -qiE 'base branch policy prohibits|rule violation|protected branch'; then
+              # The ruleset refused a merge made with the bypass: the App is not
+              # a bypass actor on it.
+              echo "   → FAILED: the ruleset refused the bypass merge; run 'gt repo settings apply'"
+              echo "     so the App is a bypass actor, or merge #${number} by hand."
+              failed=1
+            elif echo "$out" | grep -qi 'base branch policy prohibits'; then
+              echo "   → skip: the ruleset refused the merge (the PR went BLOCKED after it was read); picked up next run"
+            elif echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
               # MERGEABLE at list time can go stale by merge time. Dependabot
               # rebases conflicted PRs; a later run picks it up.
               echo "   → skip: merge conflict — Dependabot rebases it unless a branch update left a"
@@ -334,7 +440,7 @@ jobs:
                 failed=1
               else
                 echo "   → skip: touches a workflow file; GITHUB_TOKEN cannot merge these."
-                echo "     Set dependabot_auto_merge.github_app to merge them here,"
+                echo "     Set gt_bot_app to merge them here,"
                 echo "     or run 'gt repo fleet merge-pending' locally."
               fi
             else

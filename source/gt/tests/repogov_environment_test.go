@@ -20,8 +20,8 @@ const (
 
 func appSpec() repospec.Spec {
 	spec := repospec.Default()
-	spec.DependabotAutoMerge.GitHubApp = true
-	spec.DependabotAutoMerge.GitHubAppClientID = envClientID
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{ClientID: envClientID, ID: 4242}
 	return spec
 }
 
@@ -30,7 +30,10 @@ func appSpec() repospec.Spec {
 func environmentGH(t *testing.T) *fakeGH {
 	t.Helper()
 	gh := alignedGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses["repos/pedromvgomes/demo/rulesets/100"] = strings.Replace(compliantRulesetJSON(t),
+		`"bypass_mode":"pull_request"}]`,
+		`"bypass_mode":"pull_request"},{"actor_id":4242,"actor_type":"Integration","bypass_mode":"pull_request"}]`, 1)
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
 	gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":7,"name":"main","type":"branch"}]}`
 	gh.responses[envSelf+"/variables"] = `{"variables":[{"name":"APP_CLIENT_ID","value":"` + envClientID + `"}]}`
@@ -136,7 +139,7 @@ func TestEnvironmentDiffReportsAnAbsentEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SettingsDiff() error = %v", err)
 	}
-	for _, field := range []string{"environment dependabot-merge", "variable APP_CLIENT_ID", "secret APP_PRIVATE_KEY"} {
+	for _, field := range []string{"environment gt-bot", "variable APP_CLIENT_ID", "secret APP_PRIVATE_KEY"} {
 		if _, ok := envChange(changes, field); !ok {
 			t.Errorf("no change naming %q in %v", field, changes)
 		}
@@ -158,7 +161,7 @@ func TestEnvironmentReportsAMissingPrivateKeyAndNeverWritesIt(t *testing.T) {
 		t.Fatalf("SettingsDiff() error = %v", err)
 	}
 	c, ok := envChange(changes, "secret APP_PRIVATE_KEY")
-	if !ok || !strings.Contains(c.Want, "gh secret set APP_PRIVATE_KEY --env dependabot-merge") {
+	if !ok || !strings.Contains(c.Want, "gh secret set APP_PRIVATE_KEY --env gt-bot") {
 		t.Fatalf("changes = %v, want the key reported with its command", changes)
 	}
 	if !strings.Contains(c.Want, "never also stored as a repository or organisation secret") {
@@ -176,7 +179,7 @@ func TestEnvironmentReportsAMissingPrivateKeyAndNeverWritesIt(t *testing.T) {
 // write, so only a custom policy counts as restricted.
 func TestEnvironmentDiffRejectsProtectedBranchesOnly(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
@@ -350,7 +353,7 @@ func TestEnvironmentPolicyWithoutATypeCountsAsABranch(t *testing.T) {
 func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[
 	    {"type":"wait_timer","wait_timer":5},
@@ -375,7 +378,7 @@ func TestEnvironmentApplyKeepsReviewersAndWaitTimer(t *testing.T) {
 func TestEnvironmentApplyMatchesTheListedNameCaseInsensitively(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"Dependabot-Merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"GT-Bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 	  "protection_rules":[{"type":"wait_timer","wait_timer":5}]}]}`
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
@@ -404,25 +407,32 @@ func TestEnvironmentApplyUpdatesADriftedClientID(t *testing.T) {
 }
 
 // Every gt command loads the spec, the auto-merge job's `gt repo config`
-// included, so a github_app spec without a client id has to load.
-func TestGitHubAppWithoutAClientIDLoads(t *testing.T) {
-	spec := repospec.Default()
-	spec.DependabotAutoMerge.GitHubApp = true
-	if err := repospec.Validate(spec); err != nil {
-		t.Errorf("Validate() error = %v, want none", err)
-	}
-	parsed, err := repospec.Parse([]byte("dependabot_auto_merge:\n  enabled: true\n  github_app: true\n"), repospec.FileName)
+// included, so a gt_bot_app block without a client id has to load.
+func TestGTBotAppWithoutAClientIDLoads(t *testing.T) {
+	parsed, err := repospec.Parse([]byte("dependabot_auto_merge:\n  enabled: true\ngt_bot_app: {}\n"), repospec.FileName)
 	if err != nil {
 		t.Fatalf("Parse() error = %v, want none", err)
 	}
-	if !parsed.DependabotAutoMerge.GitHubApp || parsed.DependabotAutoMerge.GitHubAppClientID != "" {
-		t.Errorf("DependabotAutoMerge = %+v, want github_app on and no client id", parsed.DependabotAutoMerge)
+	if parsed.GTBotApp == nil || parsed.GTBotApp.ClientID != "" {
+		t.Errorf("GTBotApp = %+v, want an empty block", parsed.GTBotApp)
+	}
+}
+
+func TestAutoMergeRequiresTheGTBotApp(t *testing.T) {
+	spec := repospec.Default()
+	spec.DependabotAutoMerge.Enabled = true
+	if err := repospec.Validate(spec); err == nil || !strings.Contains(err.Error(), "gt_bot_app") {
+		t.Errorf("Validate() error = %v, want one naming gt_bot_app", err)
+	}
+	spec.GTBotApp = &repospec.GTBotApp{}
+	if err := repospec.Validate(spec); err != nil {
+		t.Errorf("Validate() with the App error = %v, want none", err)
 	}
 }
 
 func TestEnvironmentDiffNamesTheMissingClientIDSetting(t *testing.T) {
 	spec := appSpec()
-	spec.DependabotAutoMerge.GitHubAppClientID = ""
+	spec.GTBotApp.ClientID = ""
 	absent := alignedGH(t)
 	absent.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	unset := environmentGH(t)
@@ -441,8 +451,8 @@ func TestEnvironmentDiffNamesTheMissingClientIDSetting(t *testing.T) {
 			if !ok {
 				t.Fatalf("changes = %v, want APP_CLIENT_ID reported", changes)
 			}
-			if !strings.Contains(c.Want, "dependabot_auto_merge.github_app_client_id") {
-				t.Errorf("Want = %q, want it to name github_app_client_id", c.Want)
+			if !strings.Contains(c.Want, "gt_bot_app.client_id") {
+				t.Errorf("Want = %q, want it to name client_id", c.Want)
 			}
 		})
 	}
@@ -452,7 +462,7 @@ func TestEnvironmentDiffNamesTheMissingClientIDSetting(t *testing.T) {
 // variable value, empty or otherwise.
 func TestEnvironmentApplyNeverWritesAnEmptyClientID(t *testing.T) {
 	spec := appSpec()
-	spec.DependabotAutoMerge.GitHubAppClientID = ""
+	spec.GTBotApp.ClientID = ""
 	absent := alignedGH(t)
 	absent.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 	for name, gh := range map[string]*fakeGH{
@@ -496,7 +506,7 @@ func TestEnvironmentOnALaterPageIsFound(t *testing.T) {
 	t.Run("aligned", func(t *testing.T) {
 		gh := environmentGH(t)
 		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
-		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"gt-bot",
 		  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
 		changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 		if err != nil {
@@ -516,7 +526,7 @@ func TestEnvironmentOnALaterPageIsFound(t *testing.T) {
 		gh := environmentGH(t)
 		gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
-		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+		gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"gt-bot",
 		  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false},
 		  "protection_rules":[
 		    {"type":"wait_timer","wait_timer":5},
@@ -598,7 +608,7 @@ func TestEnvironmentFailureOnALaterPageIsAnError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gh := environmentGH(t)
 			gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, otherEnvironments)
-			gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"dependabot-merge",
+			gh.responses[envBase+"?per_page=100&page=2"] = `{"total_count":101,"environments":[{"name":"gt-bot",
 			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
 			gh.responses[envSelf+"/deployment-branch-policies?per_page=100&page=1"] = fullPage("branch_policies", 101, func(i int) string {
 				return fmt.Sprintf(`{"id":%d,"name":"main","type":"branch"}`, 7+i)
@@ -642,7 +652,7 @@ func (g *customPoliciesGH) RunWithInput(ctx context.Context, stdin []byte, args 
 func unrestrictedGH(t *testing.T) *customPoliciesGH {
 	t.Helper()
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":null}]}`
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	listing := envSelf + "/deployment-branch-policies?per_page"
@@ -752,7 +762,7 @@ func TestEnvironmentRestrictedWithoutPoliciesReportsNone(t *testing.T) {
 // prevent_self_review, which GitHub rejects with a 422 unless a reviewer exists.
 func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 	if err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo"); err != nil {
@@ -785,7 +795,7 @@ func TestEnvironmentApplyOmitsReviewersWhenThereAreNone(t *testing.T) {
 // there.
 func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err == nil || !strings.Contains(err.Error(), "APP_PRIVATE_KEY") {
@@ -800,7 +810,7 @@ func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingTheKey(t *testin
 // private key: the switch changes which refs can read every secret in it.
 func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingAnySecret(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
 	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
@@ -816,7 +826,7 @@ func TestEnvironmentApplyRefusesAnUnrestrictedEnvironmentHoldingAnySecret(t *tes
 // a key read from an unrestricted environment may have reached a ref it admitted.
 func TestEnvironmentApplyRefusalAsksForANewKeyAndRevocation(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	err := repogov.SettingsApply(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err == nil {
@@ -833,7 +843,7 @@ func TestEnvironmentApplyRefusalAsksForANewKeyAndRevocation(t *testing.T) {
 // apply can do.
 func TestEnvironmentDiffReportsTheBlockedSwitchToCustomPolicies(t *testing.T) {
 	gh := environmentGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
@@ -929,7 +939,7 @@ func TestEnvironmentListingStopsOnceTotalCountIsSeen(t *testing.T) {
 	gh := environmentGH(t)
 	gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 100, func(i int) string {
 		if i == 0 {
-			return `{"name":"dependabot-merge",
+			return `{"name":"gt-bot",
 			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
 		}
 		return otherEnvironments(i)
@@ -977,7 +987,7 @@ func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T
 			name:  "unrestricted without secrets",
 			drift: "deployment branches",
 			setup: func(gh *fakeGH) {
-				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 				gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 			},
@@ -990,7 +1000,7 @@ func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T
 			if err != nil {
 				t.Fatalf("SettingsDiff() error = %v", err)
 			}
-			c, ok := envChange(changes, "environment dependabot-merge branch")
+			c, ok := envChange(changes, "environment gt-bot branch")
 			if !ok {
 				t.Fatalf("changes = %v, want the default-branch mismatch reported", changes)
 			}
@@ -1021,14 +1031,14 @@ func TestEnvironmentDiffReportsADefaultBranchOtherThanTheSpecBranch(t *testing.T
 // naming no branch.
 func TestEnvironmentDiffReportsTheBlockedSwitchUnderADefaultBranchMismatch(t *testing.T) {
 	gh := trunkDefaultGH(t)
-	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+	gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 	  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 	gh.responses[envSelf+"/secrets"] = `{"secrets":[{"name":"RELEASE_SIGNING_TOKEN"}]}`
 	changes, err := repogov.SettingsDiff(context.Background(), gh, appSpec(), "pedromvgomes", "demo")
 	if err != nil {
 		t.Fatalf("SettingsDiff() error = %v", err)
 	}
-	if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+	if _, ok := envChange(changes, "environment gt-bot branch"); !ok {
 		t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
 	}
 	c, ok := envChange(changes, "deployment branches")
@@ -1062,7 +1072,7 @@ func TestEnvironmentDiffKeepsTheMismatchWhenTheEnvironmentCannotBeRead(t *testin
 		if err != nil {
 			t.Fatalf("SettingsDiff() error = %v, want the mismatch reported", err)
 		}
-		if _, ok := envChange(changes, "environment dependabot-merge branch"); !ok {
+		if _, ok := envChange(changes, "environment gt-bot branch"); !ok {
 			t.Errorf("changes = %v, want the default-branch mismatch reported", changes)
 		}
 		if i := callIndex(gh, envSelf+"/deployment-branch-policies"); i >= 0 {
@@ -1094,12 +1104,12 @@ func TestEnvironmentDiffWithholdsTheKeyCommandUnderADefaultBranchMismatch(t *tes
 			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[]}`
 		},
 		"unrestricted without secrets": func(gh *fakeGH) {
-			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 			  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
 		},
 		"restricted with a stray policy": func(gh *fakeGH) {
-			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+			gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 			  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}`
 			gh.responses[envSelf+"/deployment-branch-policies"] = `{"branch_policies":[{"id":9,"name":"release/*","type":"branch"}]}`
 			gh.responses[envSelf+"/secrets"] = `{"secrets":[]}`
@@ -1250,7 +1260,7 @@ func TestEnvironmentDiffOffersTheKeyCommandOnlyOnceConverged(t *testing.T) {
 		{
 			name: "unrestricted",
 			setup: func(gh *fakeGH) {
-				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"dependabot-merge",
+				gh.responses[envBase+"?per_page=100&page=1"] = `{"environments":[{"name":"gt-bot",
 				  "deployment_branch_policy":{"protected_branches":true,"custom_branch_policies":false}}]}`
 			},
 		},
@@ -1332,7 +1342,7 @@ func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
 		gh := environmentGH(t)
 		gh.responses[envBase+"?per_page=100&page=1"] = fullPage("environments", 101, func(i int) string {
 			if i == 0 {
-				return `{"name":"dependabot-merge",
+				return `{"name":"gt-bot",
 				  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}`
 			}
 			return otherEnvironments(i)
@@ -1371,7 +1381,7 @@ func TestEnvironmentListingStopsAtTheMatchingEntry(t *testing.T) {
 		if i := callIndex(gh, envSelf+"/variables?per_page=100&page=2"); i >= 0 {
 			t.Errorf("variables page 2 requested after the match: %s", gh.calls[i])
 		}
-		if c, ok := envChange(changes, "environment dependabot-merge variable APP_CLIENT_ID"); ok {
+		if c, ok := envChange(changes, "environment gt-bot variable APP_CLIENT_ID"); ok {
 			t.Errorf("change = %v, want the client id on page 1 found", c)
 		}
 	})
@@ -1465,4 +1475,52 @@ func TestSettingsApplyReturnsAFailedMergeSettingsWriteWithoutRulesets(t *testing
 	if w := writes(gh, "actions/variables"); len(w) != 0 {
 		t.Errorf("relay writes after a failed merge-settings write = %v, want none", w)
 	}
+}
+
+func TestGTBotAppBypassIsDiffedAndApplied(t *testing.T) {
+	spec := appSpec()
+	gh := environmentGH(t)
+	gh.responses["repos/pedromvgomes/demo/rulesets/100"] = compliantRulesetJSON(t)
+	changes, err := repogov.SettingsDiff(context.Background(), gh, spec, "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	found := false
+	for _, c := range changes {
+		if c.Field == "ruleset.bypass.gt_bot_app" && c.Want == "pull_request" && c.Got == "none" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("changes = %v, want the gt-bot bypass reported missing", changes)
+	}
+	if err := repogov.SettingsApply(context.Background(), gh, spec, "pedromvgomes", "demo"); err != nil {
+		t.Fatalf("SettingsApply() error = %v", err)
+	}
+	for i, c := range gh.calls {
+		if strings.Contains(c, "--method PUT repos/pedromvgomes/demo/rulesets/100") {
+			if got := string(gh.inputs[i]); !strings.Contains(got, `"actor_id":4242`) || !strings.Contains(got, `"actor_type":"Integration"`) {
+				t.Errorf("ruleset PUT = %s, want the gt-bot Integration bypass actor", got)
+			}
+			return
+		}
+	}
+	t.Error("no ruleset PUT")
+}
+
+// Apply removes the App's bypass entry whenever auto-merge is off and the id is
+// known, so diff reports that removal rather than letting apply revoke it unseen.
+func TestGTBotAppBypassRemovalIsDiffedWhenAutoMergeIsOff(t *testing.T) {
+	spec := appSpec()
+	spec.DependabotAutoMerge.Enabled = false
+	changes, err := repogov.SettingsDiff(context.Background(), environmentGH(t), spec, "pedromvgomes", "demo")
+	if err != nil {
+		t.Fatalf("SettingsDiff() error = %v", err)
+	}
+	for _, c := range changes {
+		if c.Field == "ruleset.bypass.gt_bot_app" && c.Want == "none" && c.Got == "pull_request" {
+			return
+		}
+	}
+	t.Errorf("changes = %v, want the App's bypass removal reported", changes)
 }

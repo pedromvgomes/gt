@@ -256,6 +256,13 @@ type templateData struct {
 	// AutoMergeEnvironment is the environment the auto-merge job runs in, empty
 	// where no GitHub App is configured so the job joins none.
 	AutoMergeEnvironment string
+	// ReferralContext is the commit status the job may merge past, and only it.
+	ReferralContext string
+	// GateCheck is the check run that must have passed for that merge.
+	GateCheck string
+	// GTBotBypass is true where the ruleset names the App as a bypass actor, which
+	// is what lets the job merge a PR blocked only by the referral status.
+	GTBotBypass bool
 	// SelfBuild is true where the repository is gt itself, whose auto-merge job
 	// builds gt from its own checkout instead of installing a release.
 	SelfBuild       bool
@@ -346,6 +353,9 @@ func buildData(in Input) templateData {
 		AutoMergeSchedule:    in.Spec.DependabotAutoMerge.Schedule,
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
+		ReferralContext:      repospec.LyditeReferralContext,
+		GateCheck:            repospec.GateCheckJob,
+		GTBotBypass:          gtBotBypassMode(in.Spec) != repospec.BypassNone,
 		SelfBuild:            in.RepoOwner+"/"+in.RepoName == Upstream,
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,
@@ -379,7 +389,7 @@ func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []st
 // autoMergeEnvironment is the environment the auto-merge job joins: the one
 // holding the App credentials when the spec opts into an App, none otherwise.
 func autoMergeEnvironment(spec repospec.Spec) string {
-	if spec.DependabotAutoMerge.Enabled && spec.DependabotAutoMerge.GitHubApp {
+	if spec.DependabotAutoMerge.Enabled && spec.GTBotApp != nil {
 		return repospec.AutoMergeEnvironment
 	}
 	return ""

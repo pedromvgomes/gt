@@ -315,8 +315,8 @@ func TestSpecJSONPreservesExplicitFalse(t *testing.T) {
 			Scope   string   `json:"scope"`
 		} `json:"conventional_commits"`
 		DependabotAutoMerge struct {
-			Enabled      bool `json:"enabled"`
-			DeleteBranch bool `json:"delete_branch"`
+			Schedule     string `json:"schedule"`
+			DeleteBranch bool   `json:"delete_branch"`
 		} `json:"dependabot_auto_merge"`
 		Pipeline struct {
 			CI struct {
@@ -336,8 +336,8 @@ func TestSpecJSONPreservesExplicitFalse(t *testing.T) {
 		t.Error("dependabot_auto_merge.delete_branch came back true after being set to false")
 	}
 	// An untouched sibling keeps its default rather than becoming the zero value.
-	if !got.DependabotAutoMerge.Enabled {
-		t.Error("dependabot_auto_merge.enabled lost its default")
+	if got.DependabotAutoMerge.Schedule == "" {
+		t.Error("dependabot_auto_merge.schedule lost its default")
 	}
 	// The gate reads types from here; an empty list would make it fall back to
 	// the action's own defaults instead of gt's.

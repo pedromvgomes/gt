@@ -27,8 +27,10 @@ dependabot:
   - ecosystem: gomod
     directory: /source/gt
 dependabot_auto_merge:
-  github_app: true
-  github_app_client_id: Iv23liDpSHJ19WScANhT
+  enabled: true
+gt_bot_app:
+  client_id: Iv23liDpSHJ19WScANhT
+  id: 4937364
 pipeline:
   ci:
     stages:

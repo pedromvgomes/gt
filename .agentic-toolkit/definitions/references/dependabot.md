@@ -27,8 +27,9 @@ dependabot_auto_merge:
   enabled: true
   max_bump: minor        # patch | minor | major — above this, a human reviews
   delete_branch: true
-  github_app: false
-  github_app_client_id: ""   # needed with github_app for settings apply to write APP_CLIENT_ID
+gt_bot_app:                # required while dependabot_auto_merge.enabled is true
+  client_id: ""            # settings apply writes it as APP_CLIENT_ID
+  id: 0                    # numeric App id; settings apply adds the App as a ruleset bypass actor
 ```
 
 Three details in that job are load-bearing and easy to undo:
@@ -125,7 +126,7 @@ and no `permissions:` key grants the scope. So:
 
 Two escapes, and no long-lived token anywhere:
 
-- `dependabot_auto_merge.github_app: true` mints a token from a GitHub App. It
+- `gt_bot_app` (required by `dependabot_auto_merge.enabled`) mints a token from a GitHub App. It
   also lets the job update a `BEHIND` PR with CI running on the result (see above). Opting in without the
   credentials **fails the run** rather than degrading — falling back to
   `GITHUB_TOKEN` would look green while doing exactly what the opt-in was meant
@@ -137,12 +138,12 @@ Two escapes, and no long-lived token anywhere:
 
 ## Where the App credentials live
 
-In the `dependabot-merge` **environment**, never in repository or organisation
+In the `gt-bot` **environment**, never in repository or organisation
 secrets, which any branch a contributor can push may read through a workflow it
 edits. The environment's deployment branches are limited to the default branch,
 so a job on any other ref is refused before a step runs.
 
-- The job joins the environment itself (`environment: dependabot-merge` on the
+- The job joins the environment itself (`environment: gt-bot` on the
   rendered job) and reads `vars.APP_CLIENT_ID` and `secrets.APP_PRIVATE_KEY`
   from it, so nothing crosses a workflow boundary. A job called through `uses:`
   was observed to read its environment's variables but not its secrets unless
@@ -175,7 +176,10 @@ so a job on any other ref is refused before a step runs.
   it with a **custom** branch policy naming the default branch — not "protected
   branches only", which keys on classic protection gt does not write — removes
   any other branch policy, and writes the `APP_CLIENT_ID` variable from
-  `github_app_client_id`. A reviewer or wait timer a human added is carried
+  `gt_bot_app.client_id`, and adds the App (`gt_bot_app.id`, an `Integration` actor) to the
+  ruleset's bypass actors for pull requests only, so it can merge past unmet
+  requirements but never push to the default branch; `settings diff` reports
+  `ruleset.bypass.gt_bot_app` until it is there. A reviewer or wait timer a human added is carried
   through the PUT, which would otherwise reset them.
   `prevent_self_review` is sent only alongside reviewers: GitHub answers 422 to
   it, even `false`, on an environment with none.
@@ -197,7 +201,7 @@ so a job on any other ref is refused before a step runs.
   During a mismatch diff still reports the secrets blocker of an unrestricted
   environment, and names the key's prerequisite instead of the
   `gh secret set` command whatever the environment's state.
-- A missing `github_app_client_id` is **not a load-time error**. Every gt
+- A missing `gt_bot_app.client_id` or `id` is **not a load-time error**. Every gt
   command loads the spec — the auto-merge job's own `gt repo config` included —
   so validation refusing it would break all of them. `settings diff` reports
   `APP_CLIENT_ID` with the setting to add, `settings apply` still converges the
@@ -207,7 +211,7 @@ so a job on any other ref is refused before a step runs.
   secret, and a placeholder would pass the presence check and then fail inside
   `create-github-app-token` with a misleading error. `settings diff`
   reports `APP_PRIVATE_KEY` as unset with the command that sets
-  it, `gh secret set APP_PRIVATE_KEY --env dependabot-merge < key.pem`, only
+  it, `gh secret set APP_PRIVATE_KEY --env gt-bot < key.pem`, only
   once the environment is restricted to one branch policy admitting the spec's
   branch (the prerequisite otherwise), and with the rule that the key is a new
   one never also stored as a repository or organisation secret.
@@ -215,7 +219,7 @@ so a job on any other ref is refused before a step runs.
   environments with branch policies either, so `settings apply` skips the
   environment, `settings diff` does not report it, and the warning says the App
   credentials have no safe home there.
-- Turning `github_app` off leaves the environment and its secrets in place.
+- Disabling auto-merge leaves the environment and its secrets in place.
 
 ## Where the job's logic and pins come from
 

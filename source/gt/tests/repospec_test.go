@@ -13,7 +13,7 @@ func TestParseAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if !spec.DependabotAutoMerge.Enabled || spec.DependabotAutoMerge.MaxBump != repospec.BumpMinor {
+	if spec.DependabotAutoMerge.Enabled || spec.DependabotAutoMerge.MaxBump != repospec.BumpMinor {
 		t.Errorf("auto-merge defaults = %+v", spec.DependabotAutoMerge)
 	}
 	if !spec.Settings.Merge.Squash || spec.Settings.Merge.MergeCommit {
@@ -190,6 +190,8 @@ func TestValidateRejectsBadSpecs(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := repospec.Default()
+			spec.DependabotAutoMerge.Enabled = true
+			spec.GTBotApp = &repospec.GTBotApp{}
 			tc.mutate(&spec)
 			err := repospec.Validate(spec)
 			if err == nil {

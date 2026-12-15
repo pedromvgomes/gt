@@ -32,7 +32,7 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
       diff.go             #   ok / drifted / missing / orphaned, and Write
       service.go          #   Check and Sync, the version gate, ResolveWorkDir
       settings.go         #   the GitHub API side: ruleset, merge methods, strict checks
-      environment.go      #   the dependabot-merge environment: branch policy, APP_CLIENT_ID, APP_PRIVATE_KEY check
+      environment.go      #   the gt-bot environment: branch policy, APP_CLIENT_ID, APP_PRIVATE_KEY check
       fleet.go            #   fleet listing, Dependabot title parsing, merge-pending
       fleetsync.go        #   the cross-repo sweep that opens a PR per repo
       exemptions.go       #   the managed .lydite/exemptions.yml

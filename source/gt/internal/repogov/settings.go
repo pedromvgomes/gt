@@ -192,18 +192,57 @@ type liveRuleset struct {
 			Include []string `json:"include"`
 		} `json:"ref_name"`
 	} `json:"conditions"`
-	// BypassActors is kept as raw JSON. gt owns exactly one entry, the
-	// repository Admin role (see withAdminBypass); every other actor is a fact about
-	// a person or an app, written back untouched, because dropping it on apply
-	// would quietly revoke an exemption somebody relies on.
+	// BypassActors is kept as raw JSON. gt owns two entries, the repository Admin
+	// role and the gt-bot App (see withAdminBypass); every other actor is a fact
+	// about a person or an app, written back untouched, because dropping it on
+	// apply would quietly revoke an exemption somebody relies on.
 	BypassActors []json.RawMessage `json:"bypass_actors"`
 	Rules        []liveRule        `json:"rules"`
 }
 
-// adminRoleID is GitHub's id for the repository Admin role, the only bypass
-// actor gt manages. A personal repository has no bypass actor for an individual
+// adminRoleID is GitHub's id for the repository Admin role, one of the two
+// bypass actors gt manages. A personal repository has no bypass actor for an individual
 // account, so the owner is reached through this role.
 const adminRoleID = 5
+
+// gtBotBypassMode is the bypass mode the spec asks of the gt-bot App: it may
+// merge a pull request past unmet requirements, the way auto-merge needs, but
+// not push to the protected branch. It is none until the App is wanted and its
+// numeric id is known.
+func gtBotBypassMode(spec repospec.Spec) string {
+	if wantsAutoMergeEnvironment(spec) && spec.GTBotApp.ID != 0 {
+		return "pull_request"
+	}
+	return repospec.BypassNone
+}
+
+// isGTBot reports whether the entry is the spec's gt-bot App. Without an id in
+// the spec no entry is recognised, so another App's exemption is never touched.
+func isGTBot(a bypassActor, spec repospec.Spec) bool {
+	return spec.GTBotApp != nil && spec.GTBotApp.ID != 0 &&
+		a.ActorType == "Integration" && a.ActorID == spec.GTBotApp.ID
+}
+
+// gtBotLiveBypassMode is the bypass mode the live ruleset gives the gt-bot App,
+// or "none" when it gives it nothing.
+func gtBotLiveBypassMode(live []json.RawMessage, spec repospec.Spec) string {
+	for _, raw := range live {
+		var a bypassActor
+		if json.Unmarshal(raw, &a) == nil && isGTBot(a, spec) {
+			return a.BypassMode
+		}
+	}
+	return repospec.BypassNone
+}
+
+// gtBotBypassModeOrHint is the want side of the diff: the mode, or the setting
+// to fill in when the spec has no App id.
+func gtBotBypassModeOrHint(spec repospec.Spec) string {
+	if spec.GTBotApp.ID == 0 {
+		return "set gt_bot_app.id in " + repospec.FileName
+	}
+	return gtBotBypassMode(spec)
+}
 
 // bypassActor is the part of a bypass actor entry gt reads.
 type bypassActor struct {
@@ -238,19 +277,23 @@ func wantedAdminBypassMode(spec repospec.Spec) string {
 	return repospec.BypassNone
 }
 
-// withAdminBypass returns the bypass actors with the Admin role set the way the
-// spec asks and every other actor left exactly as it was.
+// withAdminBypass returns the bypass actors with the Admin role and the gt-bot
+// App set the way the spec asks and every other actor left exactly as it was.
 func withAdminBypass(live []json.RawMessage, spec repospec.Spec) []json.RawMessage {
 	out := []json.RawMessage{}
 	for _, raw := range live {
 		var a bypassActor
-		if json.Unmarshal(raw, &a) == nil && a.isAdminRole() {
+		if json.Unmarshal(raw, &a) == nil && (a.isAdminRole() || isGTBot(a, spec)) {
 			continue
 		}
 		out = append(out, raw)
 	}
 	if mode := wantedAdminBypassMode(spec); mode != repospec.BypassNone {
 		entry, _ := json.Marshal(bypassActor{ActorID: adminRoleID, ActorType: "RepositoryRole", BypassMode: mode})
+		out = append(out, entry)
+	}
+	if mode := gtBotBypassMode(spec); mode != repospec.BypassNone {
+		entry, _ := json.Marshal(bypassActor{ActorID: spec.GTBotApp.ID, ActorType: "Integration", BypassMode: mode})
 		out = append(out, entry)
 	}
 	return out
@@ -560,6 +603,9 @@ func rulesetChanges(spec repospec.Spec, live *liveRuleset) []SettingChange {
 		strings.Join(live.Conditions.RefName.Include, ", "))
 
 	add("ruleset.bypass.admin", wantedAdminBypassMode(spec), adminBypassMode(live.BypassActors))
+	if spec.GTBotApp != nil && (wantsAutoMergeEnvironment(spec) || spec.GTBotApp.ID != 0) {
+		add("ruleset.bypass.gt_bot_app", gtBotBypassModeOrHint(spec), gtBotLiveBypassMode(live.BypassActors, spec))
+	}
 
 	wantTypes := map[string]bool{}
 	for _, r := range want["rules"].([]map[string]any) {
