@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/pedromvgomes/gt/v4/internal/app"
+	"github.com/pedromvgomes/gt/v5/internal/app"
 )
 
 // The release build sets these with -ldflags "-X main.version=… -X

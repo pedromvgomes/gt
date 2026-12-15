@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v4/internal/clone"
-	"github.com/pedromvgomes/gt/v4/internal/config"
-	"github.com/pedromvgomes/gt/v4/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/clone"
+	"github.com/pedromvgomes/gt/v5/internal/config"
+	"github.com/pedromvgomes/gt/v5/internal/git"
 )
 
 func TestDeriveFolder(t *testing.T) {

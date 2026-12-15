@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v4/internal/config"
-	"github.com/pedromvgomes/gt/v4/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/config"
+	"github.com/pedromvgomes/gt/v5/internal/git"
 	"go.vipengele.org/cli/spec"
 )
 

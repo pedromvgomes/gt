@@ -10,8 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/pedromvgomes/gt/v4/internal/repogov"
-	"github.com/pedromvgomes/gt/v4/internal/repospec"
+	"github.com/pedromvgomes/gt/v5/internal/repogov"
+	"github.com/pedromvgomes/gt/v5/internal/repospec"
 )
 
 // lyditeExemptionsDoc mirrors the shape lydite loads, decoded strictly so a

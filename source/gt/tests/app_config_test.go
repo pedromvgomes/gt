@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v4/internal/config"
+	"github.com/pedromvgomes/gt/v5/internal/config"
 	vcli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/spec"
 )

@@ -4,14 +4,14 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/pedromvgomes/gt/v4/internal/clone"
-	"github.com/pedromvgomes/gt/v4/internal/git"
-	"github.com/pedromvgomes/gt/v4/internal/scratch"
-	"github.com/pedromvgomes/gt/v4/internal/setauth"
-	"github.com/pedromvgomes/gt/v4/internal/setssh"
-	"github.com/pedromvgomes/gt/v4/internal/setup"
-	"github.com/pedromvgomes/gt/v4/internal/shellinit"
-	"github.com/pedromvgomes/gt/v4/internal/worktree"
+	"github.com/pedromvgomes/gt/v5/internal/clone"
+	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/scratch"
+	"github.com/pedromvgomes/gt/v5/internal/setauth"
+	"github.com/pedromvgomes/gt/v5/internal/setssh"
+	"github.com/pedromvgomes/gt/v5/internal/setup"
+	"github.com/pedromvgomes/gt/v5/internal/shellinit"
+	"github.com/pedromvgomes/gt/v5/internal/worktree"
 	"go.vipengele.org/cli/spec"
 )
 

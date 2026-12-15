@@ -22,7 +22,7 @@ import (
 	// nosemgrep: go.lang.security.audit.xss.import-text-template.import-text-template
 	"text/template"
 
-	"github.com/pedromvgomes/gt/v4/internal/repospec"
+	"github.com/pedromvgomes/gt/v5/internal/repospec"
 )
 
 //go:embed templates
