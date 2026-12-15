@@ -92,6 +92,7 @@ jobs:
             echo "max_bump=$(jq -r '.dependabot_auto_merge.max_bump' "${RUNNER_TEMP}/spec.json")"
             echo "delete_branch=$(jq -r '.dependabot_auto_merge.delete_branch' "${RUNNER_TEMP}/spec.json")"
             echo "github_app=$(jq -r '.gt_bot_app != null' "${RUNNER_TEMP}/spec.json")"
+            echo "last_push_approval=$(jq -r '.settings.branch_protection.require_last_push_approval' "${RUNNER_TEMP}/spec.json")"
           } >> "$GITHUB_OUTPUT"
 
       # A token that may touch .github/workflows/**, which GITHUB_TOKEN may not
@@ -137,6 +138,7 @@ jobs:
           REPO: ${{ github.repository }}
           MAX_BUMP: ${{ steps.policy.outputs.max_bump }}
           DELETE_BRANCH: ${{ steps.policy.outputs.delete_branch }}
+          LAST_PUSH_APPROVAL: ${{ steps.policy.outputs.last_push_approval }}
         run: |
           set -euo pipefail
 
@@ -165,11 +167,20 @@ jobs:
           # shell and `failed` survives past `done`.
           # True when the PR's only unmet check is lydite/referral: that status
           # is failing, ci-gate is a check run that passed, every other check on the
-          # head has passed and no review is outstanding. The App bypasses the
-          # ruleset, so this is the one case the job merges a PR GitHub reports
-          # as BLOCKED. A missing ci-gate, one published as a commit status, or any
-          # other failing check never qualifies.
+          # head has passed, no review is outstanding and no review thread is
+          # unresolved. The App bypasses the ruleset, so this is the one case the
+          # job merges a PR GitHub reports as BLOCKED. A missing ci-gate, one
+          # published as a commit status, any other failing check or an unresolved
+          # thread never qualifies. Last-push approval cannot be verified for the
+          # App's merge, so a ruleset that requires it never takes this path.
+          threads_resolved() {
+            gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$1" \
+              -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{isResolved}}}}}' 2>/dev/null |
+              jq -e '.data.repository.pullRequest.reviewThreads | .totalCount <= 100 and all(.nodes[]; .isResolved)' >/dev/null
+          }
+
           only_referral_blocks() {
+            [[ "$LAST_PUSH_APPROVAL" != "true" ]] && threads_resolved "$1" || return 1
             gh pr view "$1" --repo "$REPO" --json statusCheckRollup,reviewDecision 2>/dev/null |
               jq -e --arg ctx 'lydite/referral' --arg gate 'ci-gate' '
                 [.statusCheckRollup[]? | {name: (.name // .context), kind: .__typename, result: (.conclusion // .state)}] as $checks

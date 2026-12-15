@@ -881,7 +881,7 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
 // FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
 // refused because the head moved), FAKE_VIEW_STATES (`N=STATE`) and FAKE_VIEW_HEADS (`N=SHA`): what a fresh read
-// of PR N reports and FAKE_ROLLUP (a PR's status check rollup).
+// of PR N reports FAKE_ROLLUP (a PR's status check rollup) and FAKE_THREADS (the review threads GraphQL answer, or `fail`).
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -926,7 +926,8 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    esac ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
-		"  api) [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
+		"  api) if [ \"$2\" = graphql ]; then [ \"$FAKE_THREADS\" = fail ] && exit 1; printf '%s' \"${FAKE_THREADS:-$FAKE_NO_THREADS}\"; exit 0; fi\n" +
+		"    [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
 		"    [[ \"$4\" =~ ^repos/o/r/pulls/([0-9]+)/update-branch$ ]] || exit 99\n" +
 		"    n=${BASH_REMATCH[1]}\n" +
 		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
@@ -946,7 +947,8 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_PRS="+prs, "FAKE_CALLS="+calls,
 		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
-		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true")
+		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true", "LAST_PUSH_APPROVAL=false",
+		`FAKE_NO_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`)
 	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
@@ -1077,17 +1079,23 @@ func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		token, rollup, want string
+		env                 []string
 	}{
-		"only the referral fails":     {"app-token", rollup("", gate, referral), "merge 1 head=sha1\n"},
-		"approved":                    {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1\n"},
-		"the gate fails too":          {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), ""},
-		"the gate never reported":     {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), ""},
-		"the gate is a commit status": {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), ""},
-		"a review is required":        {"app-token", rollup("REVIEW_REQUIRED", gate, referral), ""},
-		"without the App's token":     {"", rollup("", gate, referral), ""},
+		"only the referral fails":     {"app-token", rollup("", gate, referral), "merge 1 head=sha1\n", nil},
+		"approved":                    {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1\n", nil},
+		"the gate fails too":          {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
+		"the gate never reported":     {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},
+		"the gate is a commit status": {"app-token", rollup("", `{"__typename":"StatusContext","context":"`+repospec.GateCheckJob+`","state":"SUCCESS"}`, referral), "", nil},
+		"a review is required":        {"app-token", rollup("REVIEW_REQUIRED", gate, referral), "", nil},
+		"without the App's token":     {"", rollup("", gate, referral), "", nil},
+		"another check fails":         {"app-token", rollup("", gate, referral, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
+		"changes were requested":      {"app-token", rollup("CHANGES_REQUESTED", gate, referral), "", nil},
+		"a thread is unresolved":      {"app-token", rollup("", gate, referral), "", []string{`FAKE_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false}]}}}}}`}},
+		"the thread query fails":      {"app-token", rollup("", gate, referral), "", []string{"FAKE_THREADS=fail"}},
+		"last-push approval required": {"app-token", rollup("", gate, referral), "", []string{"LAST_PUSH_APPROVAL=true"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			calls, out, err := runMergeStep(t, prs, tc.token, "minor", "FAKE_ROLLUP="+tc.rollup)
+			calls, out, err := runMergeStep(t, prs, tc.token, "minor", append([]string{"FAKE_ROLLUP=" + tc.rollup}, tc.env...)...)
 			if err != nil {
 				t.Fatalf("merge step: %v\n%s", err, out)
 			}
