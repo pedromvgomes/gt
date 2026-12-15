@@ -420,7 +420,7 @@ jobs:
               echo "   → FAILED: the ruleset refused the bypass merge; run 'gt repo settings apply'"
               echo "     so the App is a bypass actor, or merge #${number} by hand."
               failed=1
-            elif echo "$out" | grep -qiE 'base branch policy prohibits|rule violation|protected branch'; then
+            elif echo "$out" | grep -qi 'base branch policy prohibits'; then
               echo "   → skip: the ruleset refused the merge (the PR went BLOCKED after it was read); picked up next run"
             elif echo "$out" | grep -qiE 'merge conflict|not mergeable'; then
               # MERGEABLE at list time can go stale by merge time. Dependabot

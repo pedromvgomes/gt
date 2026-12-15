@@ -1157,6 +1157,13 @@ func TestAutoMergeClassifiesAPolicyRefusalByWhetherItWasABypass(t *testing.T) {
 		t.Errorf("a refused bypass merge: err = %v, calls = %q\n%s", err, calls, out)
 	}
 	clean := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "]"
+	if _, out, err := runMergeStep(t, clean, "", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || !strings.Contains(out, "picked up next run") {
+		t.Errorf("a refused ordinary merge without the App: err = %v\n%s", err, out)
+	}
+	violation := "FAKE_MERGE_ERROR=Repository rule violations found: Cannot delete this protected branch"
+	if _, out, err := runMergeStep(t, clean, "app-token", "minor", violation); err == nil {
+		t.Errorf("an unrelated rule violation did not fail the job\n%s", out)
+	}
 	if _, out, err := runMergeStep(t, clean, "app-token", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || strings.Contains(out, "merge conflict") {
 		t.Errorf("a refused ordinary merge: err = %v\n%s", err, out)
 	}
