@@ -288,10 +288,10 @@ jobs:
             fi
 
             # The state read at list time is stale once an earlier merge in this
-            # run has moved the base. The App merges as a ruleset bypass actor, so
-            # GitHub no longer refuses a merge whose required checks are unmet or
-            # whose branch is behind: this job is what holds that line, and it
-            # classifies the PR on a read taken just before the merge. A read that
+            # run has moved the base. The App merges as a ruleset bypass actor, and
+            # GitHub does not refuse a bypass actor's merge whose required checks
+            # are unmet or whose branch is behind: this job is what holds that
+            # line, and it classifies the PR on a read taken just before the merge. A read that
             # fails or has not settled leaves UNKNOWN, which is skipped below and
             # picked up by the next run.
             fresh=$(gh pr view "$number" --repo "$REPO" \
