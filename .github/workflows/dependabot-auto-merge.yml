@@ -170,6 +170,7 @@ jobs:
           # thread never qualifies. Last-push approval cannot be verified for the
           # App's merge, so a ruleset that requires it never takes this path.
           threads_resolved() {
+            # shellcheck disable=SC2016 # $owner, $name and $number are GraphQL variables, not shell
             gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$1" \
               -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{isResolved}}}}}' 2>/dev/null |
               jq -e '.data.repository.pullRequest.reviewThreads | .totalCount <= 100 and all(.nodes[]; .isResolved)' >/dev/null
