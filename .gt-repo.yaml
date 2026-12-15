@@ -30,6 +30,7 @@ dependabot_auto_merge:
   enabled: true
 gt_bot_app:
   client_id: Iv23liDpSHJ19WScANhT
+  id: 4937364
 pipeline:
   ci:
     stages:
