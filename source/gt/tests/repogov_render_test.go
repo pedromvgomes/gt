@@ -490,7 +490,8 @@ func renderAutoMerge(t *testing.T, mutate func(*repospec.Spec), owner, name stri
 	t.Helper()
 	spec := repospec.Default()
 	spec.Files = repospec.FileKeys
-	spec.DependabotAutoMerge.GitHubAppClientID = "Iv-test"
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{ClientID: "Iv-test"}
 	if mutate != nil {
 		mutate(&spec)
 	}
@@ -533,7 +534,7 @@ func parseAutoMerge(t *testing.T, content []byte) autoMergeJob {
 // joins, and a caller job cannot join one. It joins the environment only where
 // the spec opts into an App, and nothing is forwarded from anywhere.
 func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
-	on := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
+	on := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, "o", "r"))
 	if on.Uses != "" || on.Secrets != nil || on.With != nil {
 		t.Errorf("auto-merge delegates to another workflow: uses=%q secrets=%#v with=%#v", on.Uses, on.Secrets, on.With)
 	}
@@ -546,7 +547,7 @@ func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
 		}
 	}
 
-	off := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	off := parseAutoMerge(t, renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = nil }, "o", "r"))
 	if off.Environment != "" {
 		t.Errorf("auto-merge joins environment %q without an App", off.Environment)
 	}
@@ -557,7 +558,7 @@ func TestAutoMergeJobJoinsTheEnvironmentOnlyWithAnApp(t *testing.T) {
 // GITHUB_TOKEN looks like a green run while doing precisely what the opt-in
 // exists to stop: skipping every workflow-touching bump, forever.
 func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
-	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, "o", "r"))
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, "o", "r"))
 	for _, want := range []string{
 		"vars.APP_CLIENT_ID",
 		"secrets.APP_PRIVATE_KEY",
@@ -626,7 +627,7 @@ func TestAutoMergeFailsWithoutCredentials(t *testing.T) {
 // readable from any branch. The file never names the key, and a spec that has
 // opted in since fails the job instead of minting from it.
 func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
-	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = false }, "o", "r"))
+	content := string(renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = nil }, "o", "r"))
 	for _, banned := range []string{"secrets.APP_PRIVATE_KEY", "create-github-app-token"} {
 		if strings.Contains(content, banned) {
 			t.Errorf("file rendered without an App mentions %q", banned)
@@ -678,7 +679,7 @@ func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
 		{owner, name, []string{"actions/checkout", "actions/create-github-app-token", "actions/setup-go", "step-security/harden-runner"}},
 	}
 	for _, tc := range cases {
-		content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = true }, tc.owner, tc.name)
+		content := renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, tc.owner, tc.name)
 		var got []string
 		for _, line := range strings.Split(string(content), "\n") {
 			action, ref, ok := usesRef(line)
@@ -729,6 +730,8 @@ func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
 // bump landed there is drift `gt repo check` reports.
 func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
 	spec := repospec.Default()
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{}
 	spec.Dependabot = []repospec.DependabotEntry{
 		{Ecosystem: "github-actions", Directory: "/"},
 		{Ecosystem: "gomod", Directory: "/"},
@@ -888,7 +891,11 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
-	content := renderAutoMerge(t, func(s *repospec.Spec) { s.DependabotAutoMerge.GitHubApp = appToken != "" }, "o", "r")
+	content := renderAutoMerge(t, func(s *repospec.Spec) {
+		if appToken != "" {
+			s.GTBotApp = &repospec.GTBotApp{}
+		}
+	}, "o", "r")
 	if err := yaml.Unmarshal(content, &wf); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}

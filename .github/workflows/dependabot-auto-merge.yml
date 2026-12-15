@@ -12,7 +12,7 @@
 # to be this one.
 #
 # Dependabot PRs touching .github/workflows/** can be merged here only through
-# a GitHub App (`dependabot_auto_merge.github_app`): no permissions: key grants
+# a GitHub App (`gt_bot_app`): no permissions: key grants
 # GITHUB_TOKEN the `workflow` scope. Without one they need a human or
 # `gt repo fleet merge-pending`, which runs with your own credentials.
 #
@@ -43,7 +43,7 @@ jobs:
     # APP_PRIVATE_KEY of this environment, whose deployment branches are limited
     # to the default branch. A run on any other ref is refused before a step
     # runs, so the key is never readable from a branch someone can push.
-    environment: dependabot-merge
+    environment: gt-bot
     # Lifted to job env because `secrets` is NOT a context a step-level `if:`
     # can read — GitHub rejects the whole workflow at parse time for it. `env`
     # is readable there, so the presence checks go through these instead.
@@ -91,7 +91,7 @@ jobs:
             echo "enabled=$(jq -r '.dependabot_auto_merge.enabled' "${RUNNER_TEMP}/spec.json")"
             echo "max_bump=$(jq -r '.dependabot_auto_merge.max_bump' "${RUNNER_TEMP}/spec.json")"
             echo "delete_branch=$(jq -r '.dependabot_auto_merge.delete_branch' "${RUNNER_TEMP}/spec.json")"
-            echo "github_app=$(jq -r '.dependabot_auto_merge.github_app' "${RUNNER_TEMP}/spec.json")"
+            echo "github_app=$(jq -r '.gt_bot_app != null' "${RUNNER_TEMP}/spec.json")"
           } >> "$GITHUB_OUTPUT"
 
       # A token that may touch .github/workflows/**, which GITHUB_TOKEN may not
@@ -106,12 +106,12 @@ jobs:
       - name: Check the App credentials are present
         if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && (env.HAS_CLIENT_ID != 'true' || env.HAS_PRIVATE_KEY != 'true')
         run: |
-          echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
-          echo "Environment 'dependabot-merge' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
-          echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env dependabot-merge'"
+          echo "::error::gt_bot_app is set but the App credentials are missing."
+          echo "Environment 'gt-bot' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
+          echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env gt-bot'"
           echo "from a new private key for the App, never one also stored as a repository or organisation"
           echo "secret, in any repository)."
-          echo "Or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
+          echo "Or remove gt_bot_app and disable dependabot_auto_merge in .gt-repo.yaml."
           exit 1
 
       - name: Mint a merge token from the GitHub App
@@ -284,7 +284,7 @@ jobs:
             if [[ "$state" == "BEHIND" ]]; then
               if [[ -z "$APP_TOKEN" ]]; then
                 echo "   → skip: behind the base branch; a branch update pushed with"
-                echo "     GITHUB_TOKEN starts no CI run. Set dependabot_auto_merge.github_app"
+                echo "     GITHUB_TOKEN starts no CI run. Set gt_bot_app"
                 echo "     so the update is made as the App, or update it by hand."
                 continue
               fi
@@ -334,7 +334,7 @@ jobs:
                 failed=1
               else
                 echo "   → skip: touches a workflow file; GITHUB_TOKEN cannot merge these."
-                echo "     Set dependabot_auto_merge.github_app to merge them here,"
+                echo "     Set gt_bot_app to merge them here,"
                 echo "     or run 'gt repo fleet merge-pending' locally."
               fi
             else

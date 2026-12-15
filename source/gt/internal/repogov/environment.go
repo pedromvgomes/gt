@@ -18,11 +18,11 @@ const (
 )
 
 // wantsAutoMergeEnvironment reports whether the spec calls for the environment
-// holding the GitHub App credentials. Turning github_app off leaves the
+// holding the GitHub App credentials. Disabling auto-merge leaves the
 // environment and its secrets alone: deleting a credential store is not
 // something a settings sync should do on a flag flip.
 func wantsAutoMergeEnvironment(spec repospec.Spec) bool {
-	return spec.DependabotAutoMerge.Enabled && spec.DependabotAutoMerge.GitHubApp
+	return spec.DependabotAutoMerge.Enabled && spec.GTBotApp != nil
 }
 
 // liveEnvironment is what the repository holds for the auto-merge environment.
@@ -339,7 +339,7 @@ func environmentChanges(spec repospec.Spec, env liveEnvironment, liveDefault str
 	branch := spec.Settings.BranchProtection.Branch
 	var changes []SettingChange
 
-	wantClientID := spec.DependabotAutoMerge.GitHubAppClientID
+	wantClientID := spec.GTBotApp.ClientID
 	if wantClientID == "" {
 		wantClientID = clientIDHint()
 	}
@@ -470,7 +470,7 @@ func credentialChanges(label string, spec repospec.Spec, env liveEnvironment, wa
 	var changes []SettingChange
 	// An empty client id in the spec is always reported: it is a setting the
 	// spec is missing, whatever the environment happens to hold.
-	clientID := spec.DependabotAutoMerge.GitHubAppClientID
+	clientID := spec.GTBotApp.ClientID
 	if clientID == "" || !env.clientIDExists || env.clientID != clientID {
 		got := env.clientID
 		if !env.clientIDExists {
@@ -489,7 +489,7 @@ func credentialChanges(label string, spec repospec.Spec, env liveEnvironment, wa
 }
 
 func clientIDHint() string {
-	return "set dependabot_auto_merge.github_app_client_id in " + repospec.FileName
+	return "set gt_bot_app.client_id in " + repospec.FileName
 }
 
 func privateKeyHint() string {
@@ -651,7 +651,7 @@ func restrictAutoMergeEnvironment(ctx context.Context, gh GH, owner, name string
 // reporting the missing id.
 func setAutoMergeClientID(ctx context.Context, gh GH, spec repospec.Spec, owner, name string, env liveEnvironment) error {
 	var err error
-	clientID := spec.DependabotAutoMerge.GitHubAppClientID
+	clientID := spec.GTBotApp.ClientID
 	switch {
 	case clientID == "":
 	case !env.clientIDExists:

@@ -12,7 +12,7 @@
 # to be this one.
 #
 # Dependabot PRs touching .github/workflows/** can be merged here only through
-# a GitHub App (`dependabot_auto_merge.github_app`): no permissions: key grants
+# a GitHub App (`gt_bot_app`): no permissions: key grants
 # GITHUB_TOKEN the `workflow` scope. Without one they need a human or
 # `gt repo fleet merge-pending`, which runs with your own credentials.
 #
@@ -134,7 +134,7 @@ jobs:
             echo "enabled=$(jq -r '.dependabot_auto_merge.enabled' "${RUNNER_TEMP}/spec.json")"
             echo "max_bump=$(jq -r '.dependabot_auto_merge.max_bump' "${RUNNER_TEMP}/spec.json")"
             echo "delete_branch=$(jq -r '.dependabot_auto_merge.delete_branch' "${RUNNER_TEMP}/spec.json")"
-            echo "github_app=$(jq -r '.dependabot_auto_merge.github_app' "${RUNNER_TEMP}/spec.json")"
+            echo "github_app=$(jq -r '.gt_bot_app != null' "${RUNNER_TEMP}/spec.json")"
           } >> "$GITHUB_OUTPUT"
 
       # A token that may touch .github/workflows/**, which GITHUB_TOKEN may not
@@ -150,12 +150,12 @@ jobs:
       - name: Check the App credentials are present
         if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true' && (env.HAS_CLIENT_ID != 'true' || env.HAS_PRIVATE_KEY != 'true')
         run: |
-          echo "::error::dependabot_auto_merge.github_app is true but the App credentials are missing."
+          echo "::error::gt_bot_app is set but the App credentials are missing."
           echo "Environment '[% .AutoMergeEnvironment %]' needs the variable APP_CLIENT_ID (written by 'gt repo settings apply')"
           echo "and the secret APP_PRIVATE_KEY (set it with 'gh secret set APP_PRIVATE_KEY --env [% .AutoMergeEnvironment %]'"
           echo "from a new private key for the App, never one also stored as a repository or organisation"
           echo "secret, in any repository)."
-          echo "Or set github_app: false in .gt-repo.yaml to merge with GITHUB_TOKEN."
+          echo "Or remove gt_bot_app and disable dependabot_auto_merge in .gt-repo.yaml."
           exit 1
 
       - name: Mint a merge token from the GitHub App
@@ -176,7 +176,7 @@ jobs:
       - name: Refuse an App policy this file was not rendered for
         if: steps.policy.outputs.enabled == 'true' && steps.policy.outputs.github_app == 'true'
         run: |
-          echo "::error::dependabot_auto_merge.github_app is true but this workflow was rendered without the App."
+          echo "::error::gt_bot_app is set but this workflow was rendered without the App."
           echo "Run 'gt repo sync' so it joins the environment holding the App credentials."
           exit 1
 [%- end %]
@@ -347,7 +347,7 @@ jobs:
             if [[ "$state" == "BEHIND" ]]; then
               if [[ -z "$APP_TOKEN" ]]; then
                 echo "   → skip: behind the base branch; a branch update pushed with"
-                echo "     GITHUB_TOKEN starts no CI run. Set dependabot_auto_merge.github_app"
+                echo "     GITHUB_TOKEN starts no CI run. Set gt_bot_app"
                 echo "     so the update is made as the App, or update it by hand."
                 continue
               fi
@@ -397,7 +397,7 @@ jobs:
                 failed=1
               else
                 echo "   → skip: touches a workflow file; GITHUB_TOKEN cannot merge these."
-                echo "     Set dependabot_auto_merge.github_app to merge them here,"
+                echo "     Set gt_bot_app to merge them here,"
                 echo "     or run 'gt repo fleet merge-pending' locally."
               fi
             else

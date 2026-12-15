@@ -379,7 +379,7 @@ func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []st
 // autoMergeEnvironment is the environment the auto-merge job joins: the one
 // holding the App credentials when the spec opts into an App, none otherwise.
 func autoMergeEnvironment(spec repospec.Spec) string {
-	if spec.DependabotAutoMerge.Enabled && spec.DependabotAutoMerge.GitHubApp {
+	if spec.DependabotAutoMerge.Enabled && spec.GTBotApp != nil {
 		return repospec.AutoMergeEnvironment
 	}
 	return ""

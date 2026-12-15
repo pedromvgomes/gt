@@ -2,7 +2,7 @@
 
 The Dependabot auto-merge job is written whole into each governed repository's
 `.github/workflows/dependabot-auto-merge.yml`, with `environment:
-dependabot-merge` on the job itself. gt has no reusable workflow for it.
+gt-bot` on the job itself. gt has no reusable workflow for it.
 
 A caller job cannot join an environment, so the reusable workflow's job joined
 it. In a probe repository, with a same-repository caller that passed no
