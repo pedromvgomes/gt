@@ -162,9 +162,12 @@ jobs:
 
           echo "Found $(jq 'length' prs.json) open Dependabot PR(s); max bump: ${MAX_BUMP}."
           # True when the PR's only unmet check is lydite/referral: that status
-          # is failing, ci-gate is a check run that passed, every other check on the
+          # is pending (a referral awaiting a person), failing or errored, ci-gate
+          # is a check run that passed, every other check on the
           # head has passed, no review is outstanding and no review thread is
-          # unresolved. The App bypasses the ruleset, so this is the one case the
+          # unresolved. A passed ci-gate aggregates the lydite job, so a pending
+          # referral beside it is that job's final verdict, not a job still running.
+          # A Dependabot bump needs no referral. The App bypasses the ruleset, so this is the one case the
           # job merges a PR GitHub reports as BLOCKED. A missing ci-gate, one
           # published as a commit status, any other failing check or an unresolved
           # thread never qualifies. Last-push approval cannot be verified for the
@@ -197,7 +200,7 @@ jobs:
                 | ($rules | all(.[]; .type | IN("deletion", "non_fast_forward", "required_linear_history", "pull_request", "required_status_checks")))
                   and ([$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]? | select(.integration_id != null)] | length == 0)
                   and ($required | all(.[]; . as $c | . == $ctx or ($others | any(.name == $c and (.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))))
-                  and (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
+                  and (($referral | length) > 0 and ($referral | all(.result | IN("PENDING", "FAILURE", "ERROR"))))
                   and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
                   and (($gates | length) > 0 and ($gates | all(.kind == "CheckRun" and .result == "SUCCESS")))
                   and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' <<<"$rollup" >/dev/null

@@ -1074,12 +1074,19 @@ func TestAutoMergeRereadsAPRBeforeMerging(t *testing.T) {
 }
 
 // A BLOCKED PR merges only as the App and only when lydite's referral status is
-// failing, the gate passed as a check run, every other check has passed and no
-// review is outstanding.
+// outstanding (pending while a person has yet to clear it, failing, or errored),
+// the gate passed as a check run, every other check has passed and no review is
+// outstanding.
 func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
 	gate := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"}`
-	referral := `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}`
+	referralIn := func(state string) string {
+		return `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"` + state + `"}`
+	}
+	referral := referralIn("FAILURE")
+	pending := referralIn("PENDING")
+	// An unfinished check run carries a status and an empty conclusion.
+	gateRunning := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","status":"IN_PROGRESS","conclusion":""}`
 	rollup := func(review string, checks ...string) string {
 		return `{"reviewDecision":"` + review + `","statusCheckRollup":[` + strings.Join(checks, ",") + `]}`
 	}
@@ -1088,6 +1095,13 @@ func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 		env                 []string
 	}{
 		"only the referral fails":                       {"app-token", rollup("", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"only the referral is pending":                  {"app-token", rollup("", gate, pending), "merge 1 head=sha1 admin\n", nil},
+		"only the referral errored":                     {"app-token", rollup("", gate, referralIn("ERROR")), "merge 1 head=sha1 admin\n", nil},
+		"the referral entries are pending and failing":  {"app-token", rollup("", gate, pending, referral), "merge 1 head=sha1 admin\n", nil},
+		"the referral entries are pending and passed":   {"app-token", rollup("", gate, pending, referralIn("SUCCESS")), "", nil},
+		"pending with the gate never reported":          {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, pending), "", nil},
+		"pending with the gate still running":           {"app-token", rollup("", gateRunning, pending), "", nil},
+		"pending with another check failing":            {"app-token", rollup("", gate, pending, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
 		"approved":                                      {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1 admin\n", nil},
 		"the gate fails too":                            {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
 		"the gate never reported":                       {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},

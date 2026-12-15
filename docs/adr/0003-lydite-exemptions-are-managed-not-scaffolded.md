@@ -12,9 +12,10 @@ Anything else a repository wants exempt goes under `lydite.exemptions:` in
 repository that wants every bump read.
 
 The problem is the referral default. With no exemptions file, lydite refers
-every change, `lydite/referral` is a required check, and so the nightly
-Dependabot auto-merge finds every Dependabot pull request blocked until a
-human comments `/lydite clear` on each one. The entry that fixes it is the
+every change, `lydite/referral` is a required check, and so the Dependabot
+auto-merge finds every Dependabot pull request blocked until a human comments
+`/lydite clear` on each one, unless it holds the GitHub App, whose ruleset
+bypass merges past the pending referral. The entry that fixes it is the
 same in every repository except for its paths, and those are exactly the
 lockfiles of the Dependabot directories gt already knows.
 
