@@ -792,7 +792,7 @@ func TestAutoMergeEligibilityAgreesWithParseBump(t *testing.T) {
 		return content[i : i+1+j]
 	}
 	limit := between(`case "$MAX_BUMP" in`, "esac") + "esac\n"
-	classify := between("            ver='", "            # BEHIND = mergeable")
+	classify := between("            ver='", "            # The state read at list time")
 	script := "set -euo pipefail\nMAX_BUMP=$2\nnumber=1\nbase=main\ntitle=$1\n" +
 		limit + "for _ in 1; do\n" + classify + "\necho WOULD_MERGE\ndone\n"
 
@@ -880,7 +880,8 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // PR actually reaches rather than what the script's text contains. The stub
 // settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
 // FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
-// refused because the head moved).
+// refused because the head moved), FAKE_VIEW_STATES (`N=STATE`: what a fresh read
+// of PR N reports) and FAKE_ROLLUP (a PR's status check rollup).
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -917,6 +918,11 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    merge) n=$3; sha=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; shift; done\n" +
 		"      echo \"merge $n head=$sha\" >> \"$FAKE_CALLS\"\n" +
 		"      case \" $FAKE_STALE_MERGES \" in *\" $n \"*) echo 'Head branch was modified' >&2; exit 1 ;; esac ;;\n" +
+		"    view) n=$3; case \"$*\" in\n" +
+		"      *statusCheckRollup*) printf '%s' \"$FAKE_ROLLUP\" ;;\n" +
+		"      *) s=; for kv in $FAKE_VIEW_STATES; do [ \"${kv%%=*}\" = \"$n\" ] && s=${kv#*=}; done\n" +
+		"         jq -c --argjson n \"$n\" --arg s \"$s\" '.[] | select(.number == $n) | if $s != \"\" then .mergeStateStatus = $s else . end' <<<\"$FAKE_PRS\" ;;\n" +
+		"    esac ;;\n" +
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
 		"  api) [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
@@ -1022,5 +1028,63 @@ func TestAutoMergeSkipsAPRWhoseHeadMoved(t *testing.T) {
 	}
 	if want := "merge 1 head=sha1\nmerge 2 head=sha2\n"; calls != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// The App merges as a ruleset bypass actor, so the job re-reads each PR before
+// merging and lets a BLOCKED one through only when lydite's referral status is
+// the one unmet check.
+func TestAutoMergeBypassesOnlyTheReferralStatus(t *testing.T) {
+	content := string(renderAutoMerge(t, nil, "o", "r"))
+	for _, want := range []string{
+		"only_referral_blocks()",
+		"--arg ctx '" + repospec.LyditeReferralContext + "'",
+		`"$state" == "BLOCKED" && -n "$APP_TOKEN"`,
+		"--json mergeStateStatus,headRefOid",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("rendered workflow lacks %q", want)
+		}
+	}
+}
+
+// A merge in the run moves the base, so a PR classified CLEAN at list time can
+// be BEHIND by its turn. The App bypasses the ruleset, so the job re-reads it
+// and queues the update rather than merging a stale branch.
+func TestAutoMergeRereadsAPRBeforeMerging(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "CLEAN") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_VIEW_STATES=2=BEHIND")
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	want := "merge 1 head=sha1\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"
+	if calls != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// A BLOCKED PR merges only as the App and only when lydite's referral status is
+// failing and every other check has passed.
+func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
+	referral := `{"statusCheckRollup":[{"name":"ci-gate","conclusion":"SUCCESS"},{"context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
+	gateFails := `{"statusCheckRollup":[{"name":"ci-gate","conclusion":"FAILURE"},{"context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}]}`
+	for name, tc := range map[string]struct {
+		token, rollup, want string
+	}{
+		"only the referral fails": {"app-token", referral, "merge 1 head=sha1\n"},
+		"the gate fails too":      {"app-token", gateFails, ""},
+		"without the App's token": {"", referral, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, out, err := runMergeStep(t, prs, tc.token, "minor", "FAKE_ROLLUP="+tc.rollup)
+			if err != nil {
+				t.Fatalf("merge step: %v\n%s", err, out)
+			}
+			if calls != tc.want {
+				t.Errorf("calls = %q, want %q\n%s", calls, tc.want, out)
+			}
+		})
 	}
 }

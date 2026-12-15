@@ -256,6 +256,8 @@ type templateData struct {
 	// AutoMergeEnvironment is the environment the auto-merge job runs in, empty
 	// where no GitHub App is configured so the job joins none.
 	AutoMergeEnvironment string
+	// ReferralContext is the commit status the job may merge past, and only it.
+	ReferralContext string
 	// SelfBuild is true where the repository is gt itself, whose auto-merge job
 	// builds gt from its own checkout instead of installing a release.
 	SelfBuild       bool
@@ -346,6 +348,7 @@ func buildData(in Input) templateData {
 		AutoMergeSchedule:    in.Spec.DependabotAutoMerge.Schedule,
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
+		ReferralContext:      repospec.LyditeReferralContext,
 		SelfBuild:            in.RepoOwner+"/"+in.RepoName == Upstream,
 		PRTitleEnforced:      in.Spec.ConventionalCommits.EnforcesPRTitle(),
 		CooldownDays:         CooldownDays,

@@ -161,6 +161,21 @@ jobs:
           # Track failures so one bad PR does not abort the batch under `set -e`.
           # Fed via process substitution, NOT a pipe, so the loop runs in this
           # shell and `failed` survives past `done`.
+          # True when the PR's only unmet check is lydite/referral: that status
+          # is failing and every other check on the head has passed. The App
+          # bypasses the ruleset, so this is the one case the job merges a PR
+          # GitHub reports as BLOCKED; a failing or missing ci-gate, or any other
+          # failing check, never qualifies.
+          only_referral_blocks() {
+            gh pr view "$1" --repo "$REPO" --json statusCheckRollup 2>/dev/null |
+              jq -e --arg ctx 'lydite/referral' '
+                [.statusCheckRollup[]? | {name: (.name // .context), result: (.conclusion // .state)}] as $checks
+                | ($checks | map(select(.name == $ctx))) as $referral
+                | ($checks | map(select(.name != $ctx))) as $others
+                | (($referral | length) > 0 and ($referral | all(.result | IN("FAILURE", "ERROR"))))
+                  and (($others | length) > 0 and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED"))))' >/dev/null
+          }
+
           failed=0
           update_queue=""
 
@@ -265,6 +280,18 @@ jobs:
               continue
             fi
 
+            # The state read at list time is stale once an earlier merge in this
+            # run has moved the base. The App merges as a ruleset bypass actor, so
+            # GitHub no longer refuses a merge whose required checks are unmet or
+            # whose branch is behind: this job is what holds that line, and it
+            # classifies the PR on a read taken just before the merge. A read that
+            # fails or has not settled leaves UNKNOWN, which is skipped below and
+            # picked up by the next run.
+            fresh=$(gh pr view "$number" --repo "$REPO" \
+              --json mergeStateStatus,headRefOid 2>/dev/null || echo '{}')
+            state=$(jq -r '.mergeStateStatus // "UNKNOWN"' <<<"$fresh")
+            head=$(jq -r --arg head "$head" '.headRefOid // $head' <<<"$fresh")
+
             # BEHIND = mergeable, but strict required checks refuse a PR that is
             # not up to date with its base. Every merge to the base leaves the
             # other open PRs here. The PR is queued and its branch updated from
@@ -292,12 +319,16 @@ jobs:
               update_queue+="${number} ${head}"$'\n'
               continue
             fi
-            # UNSTABLE = required checks passed but optional ones failed.
-            # Branch protection already enforces the required set, so this is
-            # eligible.
+            # UNSTABLE = required checks passed but optional ones failed, so it is
+            # eligible. Every other state is a PR whose required checks this job
+            # does not see green.
             if [[ "$state" != "CLEAN" && "$state" != "HAS_HOOKS" && "$state" != "UNSTABLE" ]]; then
-              echo "   → skip: mergeStateStatus=${state} (checks not green)"
-              continue
+              if [[ "$state" == "BLOCKED" && -n "$APP_TOKEN" ]] && only_referral_blocks "$number"; then
+                echo "   → blocked only by lydite/referral; merging as the App"
+              else
+                echo "   → skip: mergeStateStatus=${state} (checks not green)"
+                continue
+              fi
             fi
 
             # Bound to the head that was classified, so a branch that moved since
