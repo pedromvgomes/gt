@@ -1,5 +1,15 @@
 # Changelog
 
+## v5.1.0 - 2026-12-16
+
+### Features
+
+- **dependabot:** re-enter the auto-merge job when Dependabot CI completes (#149) (185208a)
+
+### Fixes
+
+- **dependabot:** merge a pull request whose lydite referral is pending (#148) (13cb5de)
+
 ## v5.0.0 - 2026-12-15
 
 ### Breaking changes
