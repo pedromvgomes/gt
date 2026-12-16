@@ -193,10 +193,14 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           USING_APP: ${{ steps.app-token.outputs.token != '' }}
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          # The login the App's own commits carry, which the referral bypass
+          # accepts on a merge of the base branch into a Dependabot branch.
+          APP_LOGIN: ${{ steps.app-token.outputs.app-slug && format('{0}[bot]', steps.app-token.outputs.app-slug) || '' }}
 [%- else %]
           GH_TOKEN: ${{ github.token }}
           USING_APP: "false"
           APP_TOKEN: ""
+          APP_LOGIN: ""
 [%- end %]
           REPO: ${{ github.repository }}
           MAX_BUMP: ${{ steps.policy.outputs.max_bump }}
@@ -229,9 +233,14 @@ jobs:
           # True when the PR's only unmet check is [% .ReferralContext %]: that status
           # is pending (a referral awaiting a person), failing or errored, [% .GateCheck %]
           # is a check run that passed, every other check on the
-          # head has passed, no review is outstanding and no review thread is
-          # unresolved. A passed [% .GateCheck %] aggregates the lydite job, so a pending
-          # referral beside it is that job's final verdict, not a job still running.
+          # head has passed, no review is outstanding, no review thread is
+          # unresolved and every commit on the head is Dependabot's or the App's
+          # own update of the base. A passed [% .GateCheck %] aggregates the lydite job,
+          # so a pending referral beside it is the verdict of a job that ended.
+          # On a second run of the same head the new run's unfinished checks fail
+          # "every other check has passed", which narrows the window in which an
+          # older passed gate stands beside an unfinished verdict without closing
+          # it: a job waiting on its needs has no check run yet.
           # A Dependabot bump needs no referral. The App bypasses the ruleset, so this is the one case the
           # job merges a PR GitHub reports as BLOCKED. A missing [% .GateCheck %], one
           # published as a commit status, any other failing check or an unresolved
@@ -242,6 +251,33 @@ jobs:
             gh api graphql -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$1" \
               -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount nodes{isResolved}}}}}' 2>/dev/null |
               jq -e '.data.repository.pullRequest.reviewThreads | .totalCount <= 100 and all(.nodes[]; .isResolved)' >/dev/null
+          }
+
+          # A referral exists to read a change that is not a plain dependency bump,
+          # so the bypass merges past it only when every commit on the head is one
+          # Dependabot or the App made: each is signed by GitHub and committed by
+          # web-flow (a pusher can set a commit's author to Dependabot and, with
+          # a signing key of their own, have it verified, but cannot make GitHub
+          # its committer), and each is either authored by dependabot[bot] or a
+          # merge of the base authored by the App's own login, which adds no
+          # content of its own. A person's update of the branch, a conflict
+          # resolution or a fixup commit therefore keeps the PR blocked.
+          # The listing stops at 250 commits, so a head that long is never
+          # trusted. Under pipefail an unreadable listing fails the check rather
+          # than reading as an empty one.
+          head_is_dependabot_only() {
+            local commits
+            commits=$(gh api "repos/${REPO}/pulls/$1/commits?per_page=100" --paginate 2>/dev/null | jq -s 'add // []') || {
+              echo "   → note: could not read the commits of #$1"
+              return 1
+            }
+            jq -e --arg app "$APP_LOGIN" '
+                length > 0 and length < 250
+                and all(.[]; .commit.verification.verified == true and .committer.login == "web-flow"
+                  and (.author.login == "dependabot[bot]" or ((.parents | length) > 1 and $app != "" and .author.login == $app)))' <<<"$commits" >/dev/null || {
+              echo "   → note: the head carries a commit that is neither Dependabot's nor the App's update of the base; '@dependabot recreate' rebuilds it"
+              return 1
+            }
           }
 
           # Every rule type on the base branch has to be one this allow-list
@@ -268,7 +304,9 @@ jobs:
                   and (($referral | length) > 0 and ($referral | all(.result | IN("PENDING", "FAILURE", "ERROR"))))
                   and ($others | all(.result | IN("SUCCESS", "NEUTRAL", "SKIPPED")))
                   and (($gates | length) > 0 and ($gates | all(.kind == "CheckRun" and .result == "SUCCESS")))
-                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' <<<"$rollup" >/dev/null
+                  and ($review | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED") | not)' <<<"$rollup" >/dev/null || return 1
+            # Last, so its log line appears only for a PR that would otherwise merge.
+            head_is_dependabot_only "$1"
           }
 [%- end %]
 
