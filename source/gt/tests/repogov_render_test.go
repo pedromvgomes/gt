@@ -1319,9 +1319,10 @@ func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
 		"the second listing is unreadable": {prs(inFlight), with("FAKE_LIST_AFTER=fail"), "", "::warning::"},
 		"the update goes to the listed head": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=3"),
 			"update-branch 1 expected_head_sha=sha1b token=app-token\n", ""},
-		"the moved head is up to date":         {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=0"), "", "not behind its base"},
-		"the moved head is no longer eligible": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_FRESH_DRAFT=1"), "", "no longer eligible"},
-		"the PR closed since the listing":      {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
+		"the moved head is up to date":                  {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=0"), "", "not behind its base"},
+		"the moved head is no longer eligible":          {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_FRESH_DRAFT=1"), "", "no longer eligible"},
+		"the PR became a draft with its head unchanged": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DRAFT=1"), "", "no longer eligible"},
+		"the PR closed since the listing":               {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls, out, err := runMergeStep(t, tc.prs, "app-token", "minor", tc.env...)

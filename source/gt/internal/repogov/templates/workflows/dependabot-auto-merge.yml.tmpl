@@ -709,23 +709,24 @@ jobs:
               echo "── #${number} is no longer open; skipped"
               continue
             fi
-            # The head differs from the one the queue was built on when an earlier
-            # update landed or the branch moved. The queue says the old head was
-            # behind; this one may not be, and update-branch answers an up-to-date
-            # branch with a 422 that is no head mismatch. The guard has just
-            # compared every eligible fresh head, so its answer is reused; a PR it
-            # did not compare is no longer eligible.
-            if [[ "$head" != "$queued_head" ]]; then
-              moved_behind=$(awk -v n="$number" '$1 == n { print $2 }' <<<"$behind_by")
-              if [[ -z "$moved_behind" ]]; then
-                echo "::warning::#${number} moved since it was queued and is no longer eligible; not updated"
-                continue
-              fi
-              if [[ "$moved_behind" == "0" ]]; then
-                echo ""
-                echo "── #${number} moved since it was queued and is not behind its base; skipped"
-                continue
-              fi
+            # The queue was built before this run's merges and the listing after
+            # them, so a queued PR may have since become a draft or a bump the job
+            # would not merge. The guard compared every PR still eligible, so one
+            # it did not compare is skipped: an update adds a commit, after which
+            # Dependabot stops maintaining the branch.
+            moved_behind=$(awk -v n="$number" '$1 == n { print $2 }' <<<"$behind_by")
+            if [[ -z "$moved_behind" ]]; then
+              echo "::warning::#${number} is no longer eligible since it was queued; not updated"
+              continue
+            fi
+            # The head differs from the queued one when an earlier update landed or
+            # the branch moved. The queue says the old head was behind; this one
+            # may not be, and update-branch answers an up-to-date branch with a 422
+            # that is no head mismatch.
+            if [[ "$head" != "$queued_head" && "$moved_behind" == "0" ]]; then
+              echo ""
+              echo "── #${number} moved since it was queued and is not behind its base; skipped"
+              continue
             fi
             if (( attempts >= 3 )); then
               echo "   → skip: three branch updates failed this run"
