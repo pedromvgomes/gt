@@ -114,6 +114,42 @@ so a later conflict with the base needs a person: update the branch by hand, or
 comment `@dependabot recreate` to have it rebuilt. For that reason a PR the job
 would never merge (a bump above `max_bump`) is not updated.
 
+## Merging past a referral
+
+A Dependabot bump needs no lydite referral. The job therefore merges a PR GitHub
+reports as `BLOCKED` when its only unmet check is `lydite/referral`, whatever
+state that status is in: `pending` (lydite publishes a referral awaiting a person
+as pending, "referred — comment /lydite clear"), `failure` or `error`. It merges
+as the App, whose ruleset bypass lets the merge through, and only when every one
+of these holds:
+
+- `ci-gate` is a check run that passed. It aggregates the lydite job, so a
+  pending referral beside it is the verdict of a job that ended; a gate that is
+  absent, a commit status or still running never qualifies.
+- Every other check on the head passed, and every status the ruleset requires
+  has reported and passed.
+- Every rule type on the base branch is one the job accounts for, no review is
+  outstanding, no review thread is unresolved and last-push approval is not
+  required.
+- Every commit on the head is signed by GitHub and committed by `web-flow`, and
+  is either authored by `dependabot[bot]` or a merge of the base authored by the
+  App's own login (`<app slug>[bot]`), which is what the job's branch update
+  makes. A referral exists to have a person read a change that is not a plain
+  bump, so a commit anyone else pushed keeps the PR blocked. A pusher can set a
+  commit's author to Dependabot, and with a signing key of their own have it
+  verified, but cannot make GitHub its committer. A person's update of the
+  branch, a conflict resolution or a fixup commit also keeps it blocked, as does
+  a head of 250 commits or more (the listing stops there) or one the job cannot
+  read; the run logs that the head carries a commit that is not Dependabot's, and
+  `@dependabot recreate` rebuilds the PR from the base.
+
+A second run on the same head SHA (a title edit, a reopen, a manual re-run)
+leaves the earlier passed gate in place while a new lydite job runs. The new
+run's unfinished checks fail "every other check passed", which narrows that
+window without closing it: a job waiting on its `needs` has no check run yet, so
+between one job ending and the next being created the referral can be pending
+for a verdict that has not finished.
+
 ## The workflow-scope gap
 
 GitHub blocks `GITHUB_TOKEN` from writing anything under `.github/workflows/`,

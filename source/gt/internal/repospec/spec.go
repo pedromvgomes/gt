@@ -181,8 +181,9 @@ type Lydite struct {
 	// .lydite/exemptions.yml, derived from the dependabot: block. Default true.
 	//
 	// Without an exemption lydite refers every change, so every Dependabot pull
-	// request waits on `lydite/referral` until a human clears it, and the
-	// nightly auto-merge lands none of them. The entry is conditional — lydite
+	// request carries a pending `lydite/referral` that a human has to clear,
+	// unless the auto-merge job holds the GitHub App, whose ruleset bypass merges
+	// past it. The entry is conditional — lydite
 	// passes a bump only when it stays within patch or minor and its licence
 	// and SCA rows are green — so false is for a repository that wants every
 	// bump read regardless.

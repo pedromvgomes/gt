@@ -881,7 +881,8 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // settings are FAKE_FAIL_UPDATES (PR numbers whose update gets an HTTP 422),
 // FAKE_TIMEOUT_UPDATES (updates that time out) and FAKE_STALE_MERGES (merges
 // refused because the head moved), FAKE_VIEW_STATES (`N=STATE`) and FAKE_VIEW_HEADS (`N=SHA`): what a fresh read
-// of PR N reports FAKE_ROLLUP (a PR's status check rollup) and FAKE_THREADS (the review threads GraphQL answer, or `fail`).
+// of PR N reports FAKE_ROLLUP (a PR's status check rollup), FAKE_THREADS (the review threads GraphQL answer, or `fail`)
+// and FAKE_COMMITS (a PR's commits, one JSON array per page, or `fail`; one verified Dependabot commit by default).
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -931,6 +932,7 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    repos/o/r/compare/*) [ \"$FAKE_BEHIND\" = fail ] && exit 1; printf '%s\\t%s' \"${FAKE_BEHIND:-0}\" \"${FAKE_COMPARE_TIP:-tip1}\"; exit 0 ;;\n" +
 		"    repos/o/r/git/ref/heads/*) printf '%s' \"${FAKE_BASE_TIP:-tip1}\"; exit 0 ;;\n" +
 		"    repos/o/r/rules/branches/*) [ \"$FAKE_RULES\" = fail ] && exit 1; printf '%s' \"${FAKE_RULES:-$FAKE_KNOWN_RULES}\"; exit 0 ;;\n" +
+		"    repos/o/r/pulls/*/commits*) [ \"$FAKE_COMMITS\" = fail ] && exit 1; printf '%s' \"${FAKE_COMMITS-$FAKE_DEFAULT_COMMITS}\"; exit 0 ;;\n" +
 		"    esac\n" +
 		"    if [ \"$2\" = graphql ]; then [ \"$FAKE_THREADS\" = fail ] && exit 1; printf '%s' \"${FAKE_THREADS:-$FAKE_NO_THREADS}\"; exit 0; fi\n" +
 		"    [ \"$2\" = -X ] && [ \"$3\" = PUT ] || exit 99\n" +
@@ -954,11 +956,25 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"FAKE_PRS="+prs, "FAKE_CALLS="+calls,
 		"GH_TOKEN=github-token", "APP_TOKEN="+appToken, "USING_APP="+fmt.Sprint(appToken != ""),
 		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true", "LAST_PUSH_APPROVAL=false", `FAKE_KNOWN_RULES=[{"type":"pull_request"},{"type":"required_status_checks"}]`,
-		`FAKE_NO_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`)
+		`FAKE_NO_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`,
+		"FAKE_DEFAULT_COMMITS=["+commitJSON("dependabot[bot]", "web-flow", 1, true)+"]",
+		"APP_LOGIN=gt-repo-bot[bot]")
 	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
 	return string(recorded), string(out), err
+}
+
+// commitJSON is one entry of the pull request commits listing, with the fields
+// the bypass reads: who authored and committed it, how many parents it has and
+// whether GitHub verified its signature.
+func commitJSON(author, committer string, parents int, verified bool) string {
+	var authorJSON = `null`
+	if author != "" {
+		authorJSON = `{"login":"` + author + `"}`
+	}
+	return fmt.Sprintf(`{"parents":[%s],"author":%s,"committer":{"login":%q},"commit":{"verification":{"verified":%t}}}`,
+		strings.TrimSuffix(strings.Repeat(`{},`, parents), ","), authorJSON, committer, verified)
 }
 
 func prInState(number int, title, state string) string {
@@ -1074,12 +1090,28 @@ func TestAutoMergeRereadsAPRBeforeMerging(t *testing.T) {
 }
 
 // A BLOCKED PR merges only as the App and only when lydite's referral status is
-// failing, the gate passed as a check run, every other check has passed and no
-// review is outstanding.
+// outstanding (pending while a person has yet to clear it, failing, or errored),
+// the gate passed as a check run, every other check has passed, no review is
+// outstanding and every commit on the head is signed by GitHub, committed by
+// web-flow and either authored by Dependabot or a merge of the base authored by
+// the App.
 func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BLOCKED") + "]"
 	gate := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","conclusion":"SUCCESS"}`
-	referral := `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"FAILURE"}`
+	referralIn := func(state string) string {
+		return `{"__typename":"StatusContext","context":"` + repospec.LyditeReferralContext + `","state":"` + state + `"}`
+	}
+	referral := referralIn("FAILURE")
+	pending := referralIn("PENDING")
+	// An unfinished check run carries a status and an empty conclusion.
+	gateRunning := `{"__typename":"CheckRun","name":"` + repospec.GateCheckJob + `","status":"IN_PROGRESS","conclusion":""}`
+	lyditeRunning := `{"__typename":"CheckRun","name":"lydite","status":"IN_PROGRESS","conclusion":""}`
+	// The commits of the head: Dependabot's own, and the merge of the base that
+	// the job's update-branch call adds, which GitHub signs and the App authors.
+	dependabotCommit := commitJSON("dependabot[bot]", "web-flow", 1, true)
+	appMerge := commitJSON("gt-repo-bot[bot]", "web-flow", 2, true)
+	commitsOf := func(commits ...string) string { return "FAKE_COMMITS=[" + strings.Join(commits, ",") + "]" }
+	manyCommits := commitsOf(strings.Split(strings.TrimSuffix(strings.Repeat(dependabotCommit+"\n", 250), "\n"), "\n")...)
 	rollup := func(review string, checks ...string) string {
 		return `{"reviewDecision":"` + review + `","statusCheckRollup":[` + strings.Join(checks, ",") + `]}`
 	}
@@ -1088,6 +1120,27 @@ func TestAutoMergeBypassesOnlyTheReferralStatusAtRuntime(t *testing.T) {
 		env                 []string
 	}{
 		"only the referral fails":                       {"app-token", rollup("", gate, referral), "merge 1 head=sha1 admin\n", nil},
+		"only the referral is pending":                  {"app-token", rollup("", gate, pending), "merge 1 head=sha1 admin\n", nil},
+		"only the referral errored":                     {"app-token", rollup("", gate, referralIn("ERROR")), "merge 1 head=sha1 admin\n", nil},
+		"the referral entries are pending and failing":  {"app-token", rollup("", gate, pending, referral), "merge 1 head=sha1 admin\n", nil},
+		"the referral entries are pending and passed":   {"app-token", rollup("", gate, pending, referralIn("SUCCESS")), "", nil},
+		"pending with the gate never reported":          {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, pending), "", nil},
+		"pending with the gate still running":           {"app-token", rollup("", gateRunning, pending), "", nil},
+		"pending with another check failing":            {"app-token", rollup("", gate, pending, `{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}`), "", nil},
+		"pending with the lydite job still running":     {"app-token", rollup("", gate, pending, lyditeRunning), "", nil},
+		"the head carries a foreign commit":             {"app-token", rollup("", gate, pending), "", []string{commitsOf(dependabotCommit, commitJSON("someone", "web-flow", 1, true))}},
+		"a Dependabot commit that is not verified":      {"app-token", rollup("", gate, pending), "", []string{commitsOf(commitJSON("dependabot[bot]", "web-flow", 1, false))}},
+		"a Dependabot author a person committed":        {"app-token", rollup("", gate, pending), "", []string{commitsOf(commitJSON("dependabot[bot]", "someone", 1, true))}},
+		"a Dependabot commit with no linked author":     {"app-token", rollup("", gate, pending), "", []string{commitsOf(commitJSON("", "web-flow", 1, true))}},
+		"the App's merge of the base":                   {"app-token", rollup("", gate, pending), "merge 1 head=sha1 admin\n", []string{commitsOf(dependabotCommit, appMerge)}},
+		"a person's merge of the base":                  {"app-token", rollup("", gate, pending), "", []string{commitsOf(dependabotCommit, commitJSON("someone", "web-flow", 2, true))}},
+		"the App's merge without its login":             {"app-token", rollup("", gate, pending), "", []string{commitsOf(dependabotCommit, appMerge), "APP_LOGIN="}},
+		"no commits are listed":                         {"app-token", rollup("", gate, pending), "", []string{"FAKE_COMMITS=[]"}},
+		"the commits answer is empty":                   {"app-token", rollup("", gate, pending), "", []string{"FAKE_COMMITS="}},
+		"the commits are unreadable":                    {"app-token", rollup("", gate, pending), "", []string{"FAKE_COMMITS=fail"}},
+		"the listing is at its cap":                     {"app-token", rollup("", gate, pending), "", []string{manyCommits}},
+		"a foreign commit on the second page":           {"app-token", rollup("", gate, pending), "", []string{"FAKE_COMMITS=[" + dependabotCommit + "][" + commitJSON("someone", "web-flow", 1, true) + "]"}},
+		"two clean pages":                               {"app-token", rollup("", gate, pending), "merge 1 head=sha1 admin\n", []string{"FAKE_COMMITS=[" + dependabotCommit + "][" + appMerge + "]"}},
 		"approved":                                      {"app-token", rollup("APPROVED", gate, referral), "merge 1 head=sha1 admin\n", nil},
 		"the gate fails too":                            {"app-token", rollup("", strings.Replace(gate, "SUCCESS", "FAILURE", 1), referral), "", nil},
 		"the gate never reported":                       {"app-token", rollup("", `{"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS"}`, referral), "", nil},
