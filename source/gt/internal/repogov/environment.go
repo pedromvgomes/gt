@@ -301,7 +301,7 @@ func mismatchRestrictionRemedy() string {
 
 // defaultBranchMismatch reports whether the repository's live default branch
 // differs from the spec's branch-protection branch. The environment admits the
-// spec's branch, the one gt's ruleset protects; the scheduled auto-merge
+// spec's branch, the one gt's ruleset protects; the auto-merge
 // workflow runs on the live default branch, so an environment limited to the
 // spec's branch rejects it. Admitting the live branch instead would release the
 // key to a branch gt does not protect, so a mismatch is reported and the

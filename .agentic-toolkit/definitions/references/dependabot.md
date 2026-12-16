@@ -60,8 +60,8 @@ Dependabot's format is stable — `bump <pkg> from <old> to <new>`, optionally
   repository pinning its toolchain in cargo manifests opens mostly these.
 
 Both are handled by `dependabotTitle` in `fleet.go` and by the equivalent bash
-regex in the template; **the two must be changed together**, and
-`TestAutoMergeTitlePatternAgreesWithParseBump` fails when they disagree. A compound range
+regex in the template's `classify_bump`; **the two must be changed together**, and
+`TestAutoMergeEligibilityAgreesWithParseBump` fails when they disagree. A compound range
 (`from >=1.0,<2.0`) deliberately does **not** match: its halves reduce to no
 single old/new pair, and a wrong answer here merges a bump nobody classified.
 No match means the PR is reported as needing a human.
@@ -83,19 +83,61 @@ repository with a gate has. Each merge to the base leaves every other open
 Dependabot PR with `mergeStateStatus` `BEHIND`, and both paths merge only
 `CLEAN`, `HAS_HOOKS` and `UNSTABLE`. A `BEHIND` PR is reported as "behind the
 base branch" and skipped, and the path brings it up to date. The workflow queues
-each `BEHIND` PR whose bump `max_bump` allows and, once the batch's merges have
+each `BEHIND` PR whose bump `max_bump` allows and, once the run's merges have
 advanced the base, updates one of them with `gh api -X PUT
-.../update-branch`, bound to the head SHA it classified, so a branch that changed
-since is refused rather than updated unseen. The call runs under a 60-second
-limit; a failed update fails the job, after the rest of the batch is processed. An
+.../update-branch`, bound to the head SHA of a listing taken after the merges, so a branch that
+changes after that is refused rather than updated unseen. The call runs under a
+60-second limit; a failed update fails the job, after the rest of the run is
+processed. An
 HTTP error response means GitHub refused the write, so the next queued PR gets the
 slot, up to three attempts, and one PR a rule keeps rejecting cannot starve the
 others; a timeout or dropped connection may follow an accepted write, so it ends
-the run's updates. Each merge is bound to the classified head with
-`--match-head-commit`, and a branch that moved is skipped for the next run. The
-workflow runs under a concurrency group, so a manual run waits for the scheduled one. One update per run
-because each merge to a strict base leaves the others behind again, so updating
-the whole backlog only multiplies CI runs. `gt repo fleet merge-pending` lists
+the run's updates. `update-branch` answers 202 and applies asynchronously, so a
+run that listed before an earlier update landed can find its expected head moved:
+GitHub answers 422 naming the head, the job logs a skip and ends its updates, and
+it does not fail. Each merge is bound to the classified head with
+`--match-head-commit`, and a branch that moved is skipped for the next run.
+
+One update per run because each merge to a strict base leaves the others behind
+again, so updating the whole backlog only multiplies CI runs.
+
+### The loop
+
+With the App and `pipeline.ci` both rendered, the job also runs when the
+`gt CI` workflow completes on a `dependabot/**` branch
+(`workflow_run`, which executes on the default branch, where the `gt-bot`
+environment admits it). The update a run makes starts `gt CI`, and that
+completion starts the next run, which merges what became mergeable and updates
+the next behind PR: a backlog drains without a dispatch. The schedule stays as
+the recovery. The job's `if:` admits a `workflow_run` only from this
+repository's own run, since a fork pull request from a branch named
+`dependabot/x` passes the branch filter; it passes `schedule` and
+`workflow_dispatch` unconditionally. Runs share one concurrency group and a
+waiting run is replaced by a newer one, which is harmless because every run
+lists every open PR afresh. A cancelled upstream run also enters the job, and
+the guard below handles it.
+
+A PR is **in flight** while CI it started is running, and the run updates no PR
+while one is, so two sets of CI never race for the same base. A PR is in flight
+when it is eligible (not a draft, a parseable title, a bump within `max_bump`),
+up to date with its base (`compare` `behind_by` is 0), its head commit is under
+60 minutes old (a template constant), and its `ci-gate` check has not concluded:
+the latest `ci-gate` check run decides, by start time, and a run that is
+completed with any conclusion, a cancelled one included, has concluded. Every
+other check and status, `lydite/referral` included, is ignored. Age is the head
+commit's committer date, which GitHub sets to the update time for an
+`update-branch` merge commit. The guard runs after the merge pass on a fresh
+listing, so a merge, which leaves the other PRs behind, clears it. A head older
+than 60 minutes with no concluded gate is logged as a `::warning::` and does not
+hold the update. A listing, compare, rollup or commit date that cannot be read
+skips the update with a warning and leaves the run green.
+
+What re-enters the job after a guard exit is a later `gt CI` completion on a
+Dependabot branch, or the schedule. With one PR in flight nothing else
+completes, so a gate that never appears (CI never started, a startup failure, a
+cancel of the current head) or a transient read failure ends the chain until the
+next scheduled run, visible only as a warning on a green run. The 60-minute bound
+frees a stuck PR only for a run that happens after it. `gt repo fleet merge-pending` lists
 only PRs that touch workflow files, and with `--merge` comments exactly
 `@dependabot rebase` on those that are behind (`repogov.RequestRebase`, which
 runs as you); any other behind PR is updated by the workflow or by hand. Only
@@ -228,7 +270,7 @@ so a job on any other ref is refused before a step runs.
   exposed to a ref it admitted, so it is replaced, not put back.
 - Apply and diff compare the repository's live `default_branch` with the spec's
   `settings.branch_protection.branch` and, when they differ, refuse to write the
-  environment (diff reports the mismatch): the scheduled job runs on the live
+  environment (diff reports the mismatch): the job runs on the live
   default, but the ruleset protects the spec's branch, so admitting the live
   one would release the key to a branch gt does not protect. Apply checks the
   default branch before any protection write, narrows a restricted

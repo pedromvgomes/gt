@@ -57,8 +57,8 @@ It was rejected because the cost was large and the gain was ergonomic:
 Strict holds the identical guarantee on every repository gt governs, with one
 rule parameter and no platform probing. Its cost is real and accepted: a
 behind pull request must be updated before it merges, which re-runs CI, and a
-Dependabot pull request that falls behind is skipped by the nightly auto-merge
-until it is rebased.
+Dependabot pull request that falls behind is skipped by the auto-merge job
+until it is updated.
 
 The pieces that serve a queue someone adds by hand stay in place, because
 they cost nothing without one: the orchestrator's `merge_group` trigger and

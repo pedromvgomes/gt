@@ -375,10 +375,13 @@ button, a rebase, or `@dependabot rebase` — and that re-runs CI. For pull
 requests that merge one at a time this is invisible. Where several land
 together, each one after the first waits for an update and a fresh run.
 
-Dependabot's pull requests are the case worth knowing about. The nightly
-auto-merge job merges only `CLEAN`, `HAS_HOOKS` and `UNSTABLE` pull requests, so
+Dependabot's pull requests are the case worth knowing about. The auto-merge
+job merges only `CLEAN`, `HAS_HOOKS` and `UNSTABLE` pull requests, so
 one that falls `BEHIND` is skipped as "checks not green" — not failed — until
-it is updated. The job updates it from the base when a GitHub App is configured.
+it is updated. The job updates it from the base when a GitHub App is configured,
+one pull request per run, and the completion of the CI that update starts begins
+the next run (see
+[ADR 0007](adr/0007-the-auto-merge-job-re-enters-when-dependabot-ci-completes.md)).
 
 
 ## The preflight contract

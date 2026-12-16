@@ -256,6 +256,11 @@ type templateData struct {
 	// AutoMergeEnvironment is the environment the auto-merge job runs in, empty
 	// where no GitHub App is configured so the job joins none.
 	AutoMergeEnvironment string
+	// AutoMergeLoop is true where the auto-merge job also runs when gt CI
+	// completes on a Dependabot branch. That needs the App, since only its push
+	// starts CI on an update, and needs gt CI to be rendered, since that is the
+	// completion the job waits for.
+	AutoMergeLoop bool
 	// ReferralContext is the commit status the job may merge past, and only it.
 	ReferralContext string
 	// GateCheck is the check run that must have passed for that merge.
@@ -353,6 +358,7 @@ func buildData(in Input) templateData {
 		AutoMergeSchedule:    in.Spec.DependabotAutoMerge.Schedule,
 		MaxBump:              in.Spec.DependabotAutoMerge.MaxBump,
 		AutoMergeEnvironment: autoMergeEnvironment(in.Spec),
+		AutoMergeLoop:        autoMergeEnvironment(in.Spec) != "" && in.Spec.Pipeline.CI.Enabled,
 		ReferralContext:      repospec.LyditeReferralContext,
 		GateCheck:            repospec.GateCheckJob,
 		GTBotBypass:          gtBotBypassMode(in.Spec) != repospec.BypassNone,

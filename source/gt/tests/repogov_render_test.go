@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pedromvgomes/gt/v5/internal/repogov"
 	"github.com/pedromvgomes/gt/v5/internal/repospec"
@@ -501,6 +503,7 @@ func renderAutoMerge(t *testing.T, mutate func(*repospec.Spec), owner, name stri
 }
 
 type autoMergeJob struct {
+	If          string            `yaml:"if"`
 	Uses        string            `yaml:"uses"`
 	With        map[string]any    `yaml:"with"`
 	Secrets     any               `yaml:"secrets"`
@@ -792,9 +795,10 @@ func TestAutoMergeEligibilityAgreesWithParseBump(t *testing.T) {
 		return content[i : i+1+j]
 	}
 	limit := between(`case "$MAX_BUMP" in`, "esac") + "esac\n"
-	classify := between("            ver='", "            # The state read at list time")
-	script := "set -euo pipefail\nMAX_BUMP=$2\nnumber=1\nbase=main\ntitle=$1\n" +
-		limit + "for _ in 1; do\n" + classify + "\necho WOULD_MERGE\ndone\n"
+	classify := between("          classify_bump() {", "\n          }\n") + "\n          }\n"
+	script := "set -euo pipefail\nMAX_BUMP=$2\ntitle=$1\n" +
+		limit + classify + "for _ in 1; do\nif ! classify_bump \"$title\"; then continue; fi\n" +
+		"[[ \"$rank\" -gt \"$max_rank\" ]] && continue\necho WOULD_MERGE\ndone\n"
 
 	rank := map[string]int{repospec.BumpPatch: 1, repospec.BumpMinor: 2, repospec.BumpMajor: 3}
 	titles := []string{
@@ -883,6 +887,21 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // refused because the head moved), FAKE_VIEW_STATES (`N=STATE`) and FAKE_VIEW_HEADS (`N=SHA`): what a fresh read
 // of PR N reports FAKE_ROLLUP (a PR's status check rollup), FAKE_THREADS (the review threads GraphQL answer, or `fail`)
 // and FAKE_COMMITS (a PR's commits, one JSON array per page, or `fail`; one verified Dependabot commit by default).
+// A merge the stub records removes that PR from every later listing. FAKE_ROLLUP_<n> overrides
+// FAKE_ROLLUP for PR n; FAKE_BEHIND_<sha> overrides FAKE_BEHIND for a head, and FAKE_BEHIND_AFTER_MERGE
+// replaces it for every head once a merge is recorded; FAKE_DATE_<sha> is a head commit's committer
+// date (a long-past date by default); a value of `fail` makes the matching read fail. From the second
+// listing on, FAKE_LIST_AFTER=fail fails it, FAKE_FRESH_DROP (PR numbers) removes PRs and FAKE_FRESH_HEADS
+// (`N=SHA`) moves heads. FAKE_MOVED_UPDATES are PR numbers whose update is refused because the head
+// moved. The script's clock is NOW_EPOCH, which the harness fixes at mergeStepNow.
+const mergeStepNow = 1800000000
+
+// mergeStepAgo is the committer date of a head commit made the given time
+// before the harness's clock.
+func mergeStepAgo(d time.Duration) string {
+	return time.Unix(mergeStepNow, 0).Add(-d).UTC().Format(time.RFC3339)
+}
+
 func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string) (string, string, error) {
 	t.Helper()
 	var wf struct {
@@ -915,13 +934,19 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 	stub := "#!/bin/bash\n" +
 		"case \"$1\" in\n" +
 		"  pr) case \"$2\" in\n" +
-		"    list) printf '%s' \"$FAKE_PRS\" ;;\n" +
+		"    list) echo x >> \"$FAKE_CALLS.lists\"; k=$(wc -l < \"$FAKE_CALLS.lists\")\n" +
+		"      if [ \"$k\" -gt 1 ]; then [ \"$FAKE_LIST_AFTER\" = fail ] && exit 1; fi\n" +
+		"      merged=$(sed -n 's/^merge \\([0-9]*\\) .*/\\1/p' \"$FAKE_CALLS\" 2>/dev/null | tr '\\n' ' ')\n" +
+		"      jq -c --arg merged \"$merged\" --arg drop \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_DROP\")\" --arg heads \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_HEADS\")\" '\n" +
+		"        ($merged | split(\" \") | map(select(. != \"\") | tonumber)) as $m | ($drop | split(\" \") | map(select(. != \"\") | tonumber)) as $d\n" +
+		"        | ($heads | split(\" \") | map(select(. != \"\") | split(\"=\") | {key: .[0], value: .[1]}) | from_entries) as $h\n" +
+		"        | [.[] | select(.number as $n | ($m + $d) | index($n) | not) | if $h[(.number | tostring)] then .headRefOid = $h[(.number | tostring)] else . end]' <<<\"$FAKE_PRS\" ;;\n" +
 		"    merge) n=$3; sha=; adm=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; [ \"$1\" = --admin ] && adm=' admin'; shift; done\n" +
 		"      echo \"merge $n head=$sha$adm\" >> \"$FAKE_CALLS\"\n" +
 		"      [ -n \"$FAKE_MERGE_ERROR\" ] && { echo \"$FAKE_MERGE_ERROR\" >&2; exit 1; }\n" +
 		"      case \" $FAKE_STALE_MERGES \" in *\" $n \"*) echo 'Head branch was modified' >&2; exit 1 ;; esac ;;\n" +
 		"    view) n=$3; case \"$*\" in\n" +
-		"      *statusCheckRollup*) printf '%s' \"$FAKE_ROLLUP\" ;;\n" +
+		"      *statusCheckRollup*) v=FAKE_ROLLUP_$n; r=${!v-$FAKE_ROLLUP}; [ \"$r\" = fail ] && exit 1; printf '%s' \"$r\" ;;\n" +
 		"      *) s=; h=; for kv in $FAKE_VIEW_STATES; do [ \"${kv%%=*}\" = \"$n\" ] && s=${kv#*=}; done\n" +
 		"         for kv in $FAKE_VIEW_HEADS; do [ \"${kv%%=*}\" = \"$n\" ] && h=${kv#*=}; done\n" +
 		"         jq -c --argjson n \"$n\" --arg s \"$s\" --arg h \"$h\" '.[] | select(.number == $n) | if $s != \"\" then .mergeStateStatus = $s else . end | if $h != \"\" then .headRefOid = $h else . end' <<<\"$FAKE_PRS\" ;;\n" +
@@ -929,7 +954,10 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    comment) echo \"comment $3\" >> \"$FAKE_CALLS\" ;;\n" +
 		"  esac ;;\n" +
 		"  api) case \"$2\" in\n" +
-		"    repos/o/r/compare/*) [ \"$FAKE_BEHIND\" = fail ] && exit 1; printf '%s\\t%s' \"${FAKE_BEHIND:-0}\" \"${FAKE_COMPARE_TIP:-tip1}\"; exit 0 ;;\n" +
+		"    repos/o/r/compare/*) h=${2##*...}; v=FAKE_BEHIND_$h; b=${!v-$FAKE_BEHIND}\n" +
+		"      if [ -z \"${!v+x}\" ] && [ -n \"$FAKE_BEHIND_AFTER_MERGE\" ] && grep -q '^merge ' \"$FAKE_CALLS\" 2>/dev/null; then b=$FAKE_BEHIND_AFTER_MERGE; fi\n" +
+		"      [ \"$b\" = fail ] && exit 1; printf '%s\\t%s' \"${b:-0}\" \"${FAKE_COMPARE_TIP:-tip1}\"; exit 0 ;;\n" +
+		"    repos/o/r/commits/*) h=${2##*/}; v=FAKE_DATE_$h; d=${!v-${FAKE_DATE:-2000-01-01T00:00:00Z}}; [ \"$d\" = fail ] && exit 1; printf '%s' \"$d\"; exit 0 ;;\n" +
 		"    repos/o/r/git/ref/heads/*) printf '%s' \"${FAKE_BASE_TIP:-tip1}\"; exit 0 ;;\n" +
 		"    repos/o/r/rules/branches/*) [ \"$FAKE_RULES\" = fail ] && exit 1; printf '%s' \"${FAKE_RULES:-$FAKE_KNOWN_RULES}\"; exit 0 ;;\n" +
 		"    repos/o/r/pulls/*/commits*) [ \"$FAKE_COMMITS\" = fail ] && exit 1; printf '%s' \"${FAKE_COMMITS-$FAKE_DEFAULT_COMMITS}\"; exit 0 ;;\n" +
@@ -939,6 +967,7 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    [[ \"$4\" =~ ^repos/o/r/pulls/([0-9]+)/update-branch$ ]] || exit 99\n" +
 		"    n=${BASH_REMATCH[1]}\n" +
 		"    echo \"update-branch $n ${6} token=$GH_TOKEN\" >> \"$FAKE_CALLS\"\n" +
+		"    case \" $FAKE_MOVED_UPDATES \" in *\" $n \"*) echo \"gh: expected head sha didn't match current head ref. (HTTP 422)\" >&2; exit 1 ;; esac\n" +
 		"    case \" $FAKE_FAIL_UPDATES \" in *\" $n \"*) echo 'gh: HTTP 422' >&2; exit 1 ;; esac ;;\n" +
 		"esac\n"
 	timeout := "#!/bin/bash\nshift\n" +
@@ -958,7 +987,7 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"REPO=o/r", "MAX_BUMP="+maxBump, "DELETE_BRANCH=true", "LAST_PUSH_APPROVAL=false", `FAKE_KNOWN_RULES=[{"type":"pull_request"},{"type":"required_status_checks"}]`,
 		`FAKE_NO_THREADS={"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`,
 		"FAKE_DEFAULT_COMMITS=["+commitJSON("dependabot[bot]", "web-flow", 1, true)+"]",
-		"APP_LOGIN=gt-repo-bot[bot]")
+		"APP_LOGIN=gt-repo-bot[bot]", fmt.Sprintf("NOW_EPOCH=%d", mergeStepNow))
 	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
@@ -1219,5 +1248,212 @@ func TestAutoMergeClassifiesAPolicyRefusalByWhetherItWasABypass(t *testing.T) {
 	}
 	if _, out, err := runMergeStep(t, clean, "app-token", "minor", refusal); err != nil || !strings.Contains(out, "the ruleset refused the merge") || strings.Contains(out, "merge conflict") {
 		t.Errorf("a refused ordinary merge: err = %v\n%s", err, out)
+	}
+}
+
+// gateRun is a ci-gate check run as the rollup reports it.
+func gateRun(status, conclusion, startedAt string) string {
+	return fmt.Sprintf(`{"__typename":"CheckRun","name":%q,"status":%q,"conclusion":%q,"startedAt":%q}`,
+		repospec.GateCheckJob, status, conclusion, startedAt)
+}
+
+func rollupOf(checks ...string) string {
+	return `{"reviewDecision":"","statusCheckRollup":[` + strings.Join(checks, ",") + `]}`
+}
+
+// Each run updates at most one behind PR, and an update starts CI whose
+// completion starts the next run, so a PR whose CI is still running must hold
+// every further update back: a second one would start a second set of CI runs
+// against a base the first is about to move. A PR is in flight when it is
+// eligible, up to date with its base, its head commit is under an hour old and
+// its ci-gate has not concluded. Nothing else about its checks matters.
+func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
+	const (
+		running   = "2027-01-15T07:50:00Z"
+		earlier   = "2027-01-15T07:30:00Z"
+		later     = "2027-01-15T07:55:00Z"
+		updateOne = "update-branch 1 expected_head_sha=sha1 token=app-token\n"
+	)
+	young := mergeStepAgo(10 * time.Minute)
+	prs := func(extra ...string) string {
+		return "[" + strings.Join(append([]string{prInState(1, "bump foo from 1.2.3 to 1.2.4", "BEHIND")}, extra...), ",") + "]"
+	}
+	inFlight := prInState(2, "bump bar from 1.0.0 to 1.0.1", "BLOCKED")
+	// PR 1 is behind; PR 2 is the candidate for being in flight.
+	base := []string{"FAKE_BEHIND_sha1=3", "FAKE_BEHIND_sha2=0", "FAKE_DATE_sha2=" + young}
+	with := func(env ...string) []string { return append(append([]string(nil), base...), env...) }
+
+	for name, tc := range map[string]struct {
+		prs        string
+		env        []string
+		want       string
+		wantOutput string
+	}{
+		"the gate has not reported":           {prs(inFlight), with(), "", "in flight"},
+		"the gate is in progress":             {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("IN_PROGRESS", "", running))), "", "in flight"},
+		"the gate is queued":                  {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("QUEUED", "", ""))), "", "in flight"},
+		"the gate passed":                     {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", running))), updateOne, ""},
+		"the gate failed":                     {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "FAILURE", running))), updateOne, ""},
+		"the gate was cancelled":              {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "CANCELLED", running))), updateOne, ""},
+		"a re-run supersedes a concluded one": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("IN_PROGRESS", "", later))), "", "in flight"},
+		"a concluded re-run supersedes":       {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("IN_PROGRESS", "", earlier), gateRun("COMPLETED", "FAILURE", later))), updateOne, ""},
+		"only the gate counts": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", running),
+			`{"__typename":"StatusContext","context":"`+repospec.LyditeReferralContext+`","state":"PENDING"}`,
+			`{"__typename":"StatusContext","context":"vendor/scan","state":"PENDING"}`,
+			`{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":""}`)), updateOne, ""},
+		"an unfinished gate with every other check passed": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("IN_PROGRESS", "", running),
+			`{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}`)), "", "in flight"},
+		"the head is an hour old":          {prs(inFlight), with("FAKE_DATE_sha2=" + mergeStepAgo(61*time.Minute)), updateOne, "::warning::"},
+		"the head is just under one":       {prs(inFlight), with("FAKE_DATE_sha2=" + mergeStepAgo(59*time.Minute)), "", "in flight"},
+		"the candidate is behind":          {prs(inFlight), with("FAKE_BEHIND_sha2=1"), updateOne, ""},
+		"a major bump":                     {prs(prInState(2, "bump bar from 1.0.0 to 2.0.0", "BLOCKED")), with(), updateOne, ""},
+		"a draft":                          {prs(strings.Replace(inFlight, `"isDraft":false`, `"isDraft":true`, 1)), with(), updateOne, ""},
+		"an unparseable title":             {prs(prInState(2, "bump something unrelated", "BLOCKED")), with(), updateOne, ""},
+		"the compare is unreadable":        {prs(inFlight), with("FAKE_BEHIND_sha2=fail"), "", "::warning::"},
+		"the rollup is unreadable":         {prs(inFlight), with("FAKE_ROLLUP_2=fail"), "", "::warning::"},
+		"the commit date is unreadable":    {prs(inFlight), with("FAKE_DATE_sha2=fail"), "", "::warning::"},
+		"the second listing is unreadable": {prs(inFlight), with("FAKE_LIST_AFTER=fail"), "", "::warning::"},
+		"the update goes to the listed head": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=3"),
+			"update-branch 1 expected_head_sha=sha1b token=app-token\n", ""},
+		"the PR closed since the listing": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls, out, err := runMergeStep(t, tc.prs, "app-token", "minor", tc.env...)
+			if err != nil {
+				t.Fatalf("merge step: %v\n%s", err, out)
+			}
+			if calls != tc.want {
+				t.Errorf("calls = %q, want %q\n%s", calls, tc.want, out)
+			}
+			if !strings.Contains(out, tc.wantOutput) {
+				t.Errorf("output lacks %q\n%s", tc.wantOutput, out)
+			}
+		})
+	}
+}
+
+// A merge in the run moves the base, which leaves every other PR behind, so the
+// guard is judged on the listing taken after the merges: a PR that looked in
+// flight before the merge no longer is.
+func TestAutoMergeJudgesTheGuardAfterTheMerges(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "CLEAN") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "BEHIND") + "," +
+		prInState(3, "bump baz from 1.0.0 to 1.0.1", "BLOCKED") + "]"
+	env := []string{"FAKE_DATE_sha3=" + mergeStepAgo(5*time.Minute)}
+
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", env...)
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if want := "merge 1 head=sha1\n"; calls != want {
+		t.Errorf("without a merge moving the base: calls = %q, want %q\n%s", calls, want, out)
+	}
+
+	calls, out, err = runMergeStep(t, prs, "app-token", "minor", append(env, "FAKE_BEHIND_AFTER_MERGE=1")...)
+	if err != nil {
+		t.Fatalf("merge step: %v\n%s", err, out)
+	}
+	if want := "merge 1 head=sha1\nupdate-branch 2 expected_head_sha=sha2 token=app-token\n"; calls != want {
+		t.Errorf("after the merge moved the base: calls = %q, want %q\n%s", calls, want, out)
+	}
+}
+
+// update-branch answers 202 and applies asynchronously, so a run that listed
+// before an earlier update landed finds its expected head moved. In a loop that
+// race is expected: it is a skip that ends this run's updates, not a failure and
+// not a reason to try the next candidate.
+func TestAutoMergeSkipsWhenAnUpdateFindsTheHeadMoved(t *testing.T) {
+	prs := "[" + prInState(1, "bump foo from 1.2.3 to 1.2.4", "BEHIND") + "," +
+		prInState(2, "bump bar from 1.0.0 to 1.0.1", "BEHIND") + "]"
+	calls, out, err := runMergeStep(t, prs, "app-token", "minor", "FAKE_MOVED_UPDATES=1")
+	if err != nil {
+		t.Fatalf("a moved head failed the job: %v\n%s", err, out)
+	}
+	if want := "update-branch 1 expected_head_sha=sha1 token=app-token\n"; calls != want {
+		t.Errorf("calls = %q, want %q\n%s", calls, want, out)
+	}
+	if !strings.Contains(out, "moved") || strings.Contains(out, "FAILED") {
+		t.Errorf("a moved head is not logged as a skip:\n%s", out)
+	}
+}
+
+func autoMergeTriggers(t *testing.T, content []byte) map[string]any {
+	t.Helper()
+	var wf struct {
+		On map[string]any `yaml:"on"`
+	}
+	if err := yaml.Unmarshal(content, &wf); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, content)
+	}
+	return wf.On
+}
+
+// The job re-enters when gt CI completes on a Dependabot branch, which is what
+// turns one update per run into a loop. Without the App nothing can push an
+// update that starts CI, and without gt CI there is no completion to wait for,
+// so the trigger would add runs and no loop.
+func TestAutoMergeReentersWhenDependabotCICompletes(t *testing.T) {
+	on := autoMergeTriggers(t, renderAutoMerge(t, nil, "o", "r"))
+	run, ok := on["workflow_run"].(map[string]any)
+	if !ok {
+		t.Fatalf("no workflow_run trigger: %#v", on)
+	}
+	for key, want := range map[string][]any{
+		"workflows": {"gt CI"},
+		"types":     {"completed"},
+		"branches":  {"dependabot/**"},
+	} {
+		if got, _ := run[key].([]any); !reflect.DeepEqual(got, want) {
+			t.Errorf("workflow_run.%s = %#v, want %#v", key, run[key], want)
+		}
+	}
+	for _, kept := range []string{"schedule", "workflow_dispatch"} {
+		if _, ok := on[kept]; !ok {
+			t.Errorf("the %s trigger is gone", kept)
+		}
+	}
+	if _, ok := on["push"]; ok {
+		t.Error("the job is triggered by a push")
+	}
+
+	job := parseAutoMerge(t, renderAutoMerge(t, nil, "o", "r"))
+	// A bare comparison is false on schedule and workflow_dispatch, which would
+	// skip the recovery run.
+	want := "github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository"
+	if job.If != want {
+		t.Errorf("job if = %q, want %q", job.If, want)
+	}
+
+	for name, mutate := range map[string]func(*repospec.Spec){
+		"without an App": func(s *repospec.Spec) { s.GTBotApp = nil },
+		"without gt CI":  func(s *repospec.Spec) { s.Pipeline.CI.Enabled = false },
+	} {
+		content := renderAutoMerge(t, mutate, "o", "r")
+		if _, ok := autoMergeTriggers(t, content)["workflow_run"]; ok {
+			t.Errorf("%s: the workflow_run trigger is rendered", name)
+		}
+		if got := parseAutoMerge(t, content).If; got != "" {
+			t.Errorf("%s: job if = %q, want none", name, got)
+		}
+	}
+}
+
+// The trigger names the workflow by its display name, which nothing ties to the
+// file that sets it.
+func TestAutoMergeTriggerNamesTheOrchestrationWorkflow(t *testing.T) {
+	spec := repospec.Default()
+	spec.Files = repospec.FileKeys
+	spec.DependabotAutoMerge.Enabled = true
+	spec.GTBotApp = &repospec.GTBotApp{ClientID: "Iv-test", ID: 4242}
+	files := renderMap(t, testInput(spec))
+	var ci struct {
+		Name string `yaml:"name"`
+	}
+	if err := yaml.Unmarshal(files[".github/workflows/ci-orchestration.yml"], &ci); err != nil {
+		t.Fatal(err)
+	}
+	run, _ := autoMergeTriggers(t, files[autoMergePath])["workflow_run"].(map[string]any)
+	if got, _ := run["workflows"].([]any); !reflect.DeepEqual(got, []any{ci.Name}) {
+		t.Errorf("the trigger waits for %#v, but the orchestration workflow is named %q", got, ci.Name)
 	}
 }
