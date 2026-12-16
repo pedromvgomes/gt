@@ -146,7 +146,7 @@ func newRepoFleetMergePendingCommand(d Deps) *spec.Command {
 		Name:    "merge-pending",
 		Summary: "List Dependabot PRs the in-repo auto-merge cannot merge",
 		Description: "Dependabot PRs touching .github/workflows/** can never be merged by the\n" +
-			"scheduled auto-merge job: no permissions: key grants GITHUB_TOKEN the\n" +
+			"auto-merge job: no permissions: key grants GITHUB_TOKEN the\n" +
 			"`workflow` scope. Every repo with the github-actions ecosystem produces these\n" +
 			"routinely, so they accumulate silently until something surfaces them.",
 		Args:  spec.NoArgs(),

@@ -103,7 +103,8 @@ stronger guarantee.
 A behind pull request needs updating before it merges, and the update re-runs
 CI. Dependabot's are the visible case: the auto-merge workflow and
 `MergePending` merge only `CLEAN`/`HAS_HOOKS`/`UNSTABLE`, so a `BEHIND` one is
-skipped — not failed — and the workflow updates its branch from the base on every
-run (needs the GitHub App) and `merge-pending` comments `@dependabot rebase`
-only with `--merge`. The update re-runs CI on the current base, and a later run merges it once it is clean.
+skipped — not failed — and the workflow updates one such branch from the base on
+each run (needs the GitHub App), unless another Dependabot PR's CI is still running and `merge-pending` comments `@dependabot rebase`
+only with `--merge`. The update re-runs CI on the current base, and the completion of that CI starts the
+run that merges it once it is clean.
 See [`dependabot.md`](dependabot.md).

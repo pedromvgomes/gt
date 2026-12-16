@@ -1,8 +1,21 @@
 # Managed by gt — edit .gt-repo.yaml, then run `gt repo sync`.
 #
-# Daily batch window for merging Dependabot's eligible bumps. The Dependabot
-# cooldown (set in .github/dependabot.yml) is the supply-chain guard; this is
-# the merge executor on top of it.
+# Merges Dependabot's eligible bumps. The Dependabot cooldown (set in
+# .github/dependabot.yml) is the supply-chain guard; this is the merge executor
+# on top of it.
+#
+# A run merges everything mergeable, then brings at most one PR that has fallen
+# behind its base up to date. Each merge leaves the others behind again, so
+# updating them all would only multiply CI runs.
+[%- if .AutoMergeLoop %]
+# That update starts gt CI, and the completion of its run on a Dependabot branch
+# starts the next run, so a backlog drains without anyone dispatching. A run
+# never updates a PR while another is still running CI. The schedule is the
+# recovery: it starts a run when no CI completion does.
+[%- else %]
+# That update starts CI, but nothing here reacts to it, so each run advances
+# the backlog by one PR and only the schedule or a dispatch starts a run.
+[%- end %]
 #
 # Bumps above `[% .MaxBump %]` are left for human review.
 #
@@ -24,12 +37,20 @@ on:
   schedule:
     - cron: "[% .AutoMergeSchedule %]"
   workflow_dispatch:
+[%- if .AutoMergeLoop %]
+  workflow_run:
+    workflows: ["gt CI"]
+    types: [completed]
+    branches: ["dependabot/**"]
+[%- end %]
 
 permissions:
   contents: read
 
-# A scheduled and a manual run share one batch: two at once would each update a
-# behind PR against the same base. A queued run waits for the active one.
+# Runs share one group: two at once would each update a behind PR against the
+# same base. A run that starts while another is active waits, and a further one
+# replaces the one already waiting, which is harmless because every run lists
+# every open PR afresh.
 concurrency:
   group: dependabot-auto-merge
   cancel-in-progress: false
@@ -39,6 +60,14 @@ jobs:
     name: Auto-merge eligible Dependabot PRs
     runs-on: ubuntu-latest
     timeout-minutes: 10
+[%- if .AutoMergeLoop %]
+    # A workflow_run is accepted only from a run of this repository. A fork pull
+    # request from a branch named dependabot/x passes the trigger's branch filter
+    # and would otherwise start the job in a context holding the App's key. The
+    # comparison is false on schedule and workflow_dispatch, so it is guarded by
+    # the event name rather than written bare.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
+[%- end %]
 [%- if .AutoMergeEnvironment %]
     # The App credentials are the variable APP_CLIENT_ID and the secret
     # APP_PRIVATE_KEY of this environment, whose deployment branches are limited
@@ -310,7 +339,55 @@ jobs:
           }
 [%- end %]
 
-          # Track failures so one bad PR does not abort the batch under `set -e`.
+          # Sets old, new, bump and rank from a Dependabot title, and fails when the
+          # title does not reduce to a single old/new pair.
+          classify_bump() {
+            local ver title_re old_major new_major old_minor new_minor old_rest new_rest
+            # Dependabot's title format is stable: "bump <pkg> from <old> to <new>",
+            # optionally suffixed with " in /path".
+            #
+            # Minor and patch are optional. github-actions bumps read
+            # "from 4 to 5" when the action is pinned to a moving major tag,
+            # and requiring a full semver would silently skip every one of them.
+            #
+            # The leading operator is optional for the same class of reason.
+            # Where a manifest pins a *requirement* rather than a version,
+            # Dependabot titles the PR "update cargo-nextest requirement from
+            # =0.9.143 to =0.9.144" — cargo's exact-version operator, and
+            # Ruby's "~> 1.2", and npm's "^1.2.3". A pattern that demanded a bare
+            # digit after "from " would skip every one of them, which for a repository pinning
+            # its toolchain in cargo manifests is most of what Dependabot opens.
+            #
+            # A compound range ("from >=1.0,<2.0") still does not match, and
+            # that is deliberate: its two halves reduce to no single old/new
+            # pair, and a wrong answer here merges a bump nobody classified.
+            #
+            # Held in variables, not written inline: bash parses (, ), | and <
+            # in an unquoted `=~` pattern as shell metacharacters, but never
+            # inside the expansion of a variable.
+            ver='(>=|<=|==|!=|~>|[=<>~^])? *v?([0-9]+(\.[0-9]+)*)(-[A-Za-z0-9.-]+)?'
+            title_re="from ${ver} to ${ver}"
+            [[ "$1" =~ $title_re ]] || return 1
+            # 2 and 6, not 1 and 4: each ${ver} contributes four groups, and
+            # the first of them is its optional operator.
+            old="${BASH_REMATCH[2]}"
+            new="${BASH_REMATCH[6]}"
+            # An omitted component counts as zero, so 4 -> 5 is major.
+            old_major="${old%%.*}"; new_major="${new%%.*}"
+            old_minor=0; new_minor=0
+            [[ "$old" == *.* ]] && { old_rest="${old#*.}"; old_minor="${old_rest%%.*}"; }
+            [[ "$new" == *.* ]] && { new_rest="${new#*.}"; new_minor="${new_rest%%.*}"; }
+
+            if [[ "$old_major" != "$new_major" ]]; then
+              bump="major"; rank=3
+            elif [[ "$old_minor" != "$new_minor" ]]; then
+              bump="minor"; rank=2
+            else
+              bump="patch"; rank=1
+            fi
+          }
+
+          # Track failures so one bad PR does not abort the run under `set -e`.
           # Fed via process substitution, NOT a pipe, so the loop runs in this
           # shell and `failed` survives past `done`.
           failed=0
@@ -342,7 +419,7 @@ jobs:
             #
             # Re-read the individual PR until it settles. UNKNOWN after the last
             # attempt is treated as not mergeable, which is the safe direction:
-            # the next scheduled run picks it up.
+            # the next run picks it up.
             attempt=1
             while [[ "$mergeable" == "UNKNOWN" || "$state" == "UNKNOWN" ]] && (( attempt <= 5 )); do
               sleep $(( attempt * 3 ))
@@ -365,50 +442,9 @@ jobs:
               echo "     update left a commit on it; if it stays conflicting, comment '@dependabot recreate' (that discards edits made to the branch)"
               continue
             fi
-            # Dependabot's title format is stable: "bump <pkg> from <old> to <new>",
-            # optionally suffixed with " in /path".
-            #
-            # Minor and patch are optional. github-actions bumps read
-            # "from 4 to 5" when the action is pinned to a moving major tag,
-            # and requiring a full semver would silently skip every one of them.
-            #
-            # The leading operator is optional for the same class of reason.
-            # Where a manifest pins a *requirement* rather than a version,
-            # Dependabot titles the PR "update cargo-nextest requirement from
-            # =0.9.143 to =0.9.144" — cargo's exact-version operator, and
-            # Ruby's "~> 1.2", and npm's "^1.2.3". A pattern that demanded a bare
-            # digit after "from " would skip every one of them, which for a repository pinning
-            # its toolchain in cargo manifests is most of what Dependabot opens.
-            #
-            # A compound range ("from >=1.0,<2.0") still does not match, and
-            # that is deliberate: its two halves reduce to no single old/new
-            # pair, and a wrong answer here merges a bump nobody classified.
-            #
-            # Held in variables, not written inline: bash parses (, ), | and <
-            # in an unquoted `=~` pattern as shell metacharacters, but never
-            # inside the expansion of a variable.
-            ver='(>=|<=|==|!=|~>|[=<>~^])? *v?([0-9]+(\.[0-9]+)*)(-[A-Za-z0-9.-]+)?'
-            title_re="from ${ver} to ${ver}"
-            if [[ ! "$title" =~ $title_re ]]; then
+            if ! classify_bump "$title"; then
               echo "   → skip: couldn't parse versions from title"
               continue
-            fi
-            # 2 and 6, not 1 and 4: each ${ver} contributes four groups, and
-            # the first of them is its optional operator.
-            old="${BASH_REMATCH[2]}"
-            new="${BASH_REMATCH[6]}"
-            # An omitted component counts as zero, so 4 -> 5 is major.
-            old_major="${old%%.*}"; new_major="${new%%.*}"
-            old_minor=0; new_minor=0
-            [[ "$old" == *.* ]] && { old_rest="${old#*.}"; old_minor="${old_rest%%.*}"; }
-            [[ "$new" == *.* ]] && { new_rest="${new#*.}"; new_minor="${new_rest%%.*}"; }
-
-            if [[ "$old_major" != "$new_major" ]]; then
-              bump="major"; rank=3
-            elif [[ "$old_minor" != "$new_minor" ]]; then
-              bump="minor"; rank=2
-            else
-              bump="patch"; rank=1
             fi
             echo "   bump: ${old} → ${new} (${bump})"
 
@@ -528,7 +564,7 @@ jobs:
               continue
             fi
 
-            # Classify the rejection: some reasons are expected for a batch run
+            # Classify the rejection: some reasons are expected when a run covers many PRs
             # and must not fail the job; anything else is a real problem.
             # shellcheck disable=SC2001 # indenting every line of multi-line output is sed's job, not parameter expansion's
             echo "$out" | sed 's/^/     /'
@@ -557,7 +593,7 @@ jobs:
               if [[ "$USING_APP" == "true" ]]; then
                 # The App is configured but its installation lacks the
                 # permission, which is a setup problem worth failing on rather
-                # than a fact of life to be reported every night.
+                # than a fact of life to be reported on every run.
                 echo "   → FAILED: the GitHub App cannot write workflows."
                 echo "     Grant its installation the 'Workflows' repository permission."
                 failed=1
@@ -572,17 +608,126 @@ jobs:
             fi
           done < <(jq -c '.[]' prs.json)
 
+          # An update starts CI, and a second update while that CI runs would start
+          # a second set against a base the first is about to move. A PR is in
+          # flight while it is eligible, up to date with its base, its head commit
+          # is under an hour old and its [% .GateCheck %] has not concluded; whatever else its
+          # checks say is ignored, [% .ReferralContext %] included. The age bound keeps a PR whose CI
+          # never started from holding the queue, but only a later run frees it:
+          # one PR in flight leaves nothing else to start one until the schedule.
+          # Returns 0 when the PR is in flight, 1 when it is not and 2 when a read
+          # needed to decide failed.
+          in_flight() {
+            local number=$1 base=$2 head=$3 compare behind committed gate age
+            compare=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null) || return 2
+            behind=${compare%%$'\t'*}
+            [[ "$behind" =~ ^[0-9]+$ ]] || return 2
+            behind_by+="${number} ${behind}"$'\n'
+            [[ "$behind" == "0" ]] || return 1
+            # The committer date of an update-branch merge commit is the time of
+            # the update, which is what starts the CI being waited for.
+            committed=$(gh api "repos/${REPO}/commits/${head}" --jq .commit.committer.date 2>/dev/null) || return 2
+            committed=$(jq -Rre 'fromdateiso8601' <<<"$committed" 2>/dev/null) || return 2
+            age=$(( now - committed ))
+            # The latest gate run decides: a title edit or a re-run leaves several,
+            # and one that has not started yet is the newest. GitHub reports such a
+            # run's start as null, an empty string or the zero time, none of which
+            # sorts after a real timestamp, so an unfinished run without one gets a
+            # key that does. A run that finished without ever starting (cancelled
+            # while queued) is the oldest, since a run that did start supersedes
+            # it. A cancelled gate has concluded.
+            gate=$(gh pr view "$number" --repo "$REPO" --json statusCheckRollup 2>/dev/null |
+              jq -r --arg gate '[% .GateCheck %]' '[.statusCheckRollup[]? | select(.__typename == "CheckRun" and .name == $gate)] | sort_by(if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then (if .status == "COMPLETED" then "0" else "~" end) else .startedAt end) | last | .status // "absent"') || gate=""
+            [[ "$gate" == "COMPLETED" ]] && return 1
+            if (( age >= stale_after )); then
+              echo "::warning::#${number} has been up to date for $(( age / 60 )) minutes without a concluded [% .GateCheck %]; not holding updates for it"
+              return 1
+            fi
+            [[ -n "$gate" ]] || return 2
+            return 0
+          }
+
+          # Judged after the merges, on a fresh listing: the start-of-run listing
+          # still holds the PRs merged above and the heads from before them, and a
+          # merge is what makes the others behind, so the guard sees the base as it
+          # now is. The update uses this listing's heads. A listing or a read that
+          # fails skips the update, with a warning rather than a failure: the next
+          # CI completion or the schedule retries it.
+          now=${NOW_EPOCH:-$(date +%s)}
+          stale_after=3600
+          # "<number> <behind_by>" for each PR the guard compared with its base.
+          behind_by=""
+          if [[ -n "$update_queue" ]]; then
+            if ! gh pr list --repo "$REPO" \
+              --author app/dependabot \
+              --state open \
+              --limit 200 \
+              --json number,title,isDraft,baseRefName,headRefOid \
+              > fresh.json 2>/dev/null; then
+              echo "::warning::could not list the open Dependabot PRs again; no branch update this run"
+              update_queue=""
+            fi
+          fi
+          if [[ -n "$update_queue" ]]; then
+            while read -r pr; do
+              [[ "$(jq -r '.isDraft' <<<"$pr")" == "true" ]] && continue
+              classify_bump "$(jq -r '.title' <<<"$pr")" || continue
+              [[ "$rank" -gt "$max_rank" ]] && continue
+              number=$(jq -r '.number' <<<"$pr")
+              rc=0
+              in_flight "$number" "$(jq -r '.baseRefName' <<<"$pr")" "$(jq -r '.headRefOid' <<<"$pr")" || rc=$?
+              if [[ "$rc" -eq 0 ]]; then
+                echo ""
+                echo "── #${number} is in flight: its CI has not concluded; no branch update this run"
+                update_queue=""
+                break
+              elif [[ "$rc" -ne 1 ]]; then
+                echo "::warning::could not tell whether #${number} is in flight; no branch update this run"
+                update_queue=""
+                break
+              fi
+            done < <(jq -c '.[]' fresh.json)
+          fi
+
           # Update one behind PR, after the merges above have advanced the base:
           # each merge to a strict base leaves the other PRs behind again, so
           # updating the whole backlog only multiplies CI runs, and the backlog
           # drains at one merge per run either way. A rejected update fails the
           # job but lets the next candidate use the slot, up to three attempts,
           # so one PR a rule keeps rejecting cannot starve the rest. The update
-          # is bound to the head the job classified, so a branch that changed
-          # since is refused rather than updated unseen.
+          # is bound to the head this run last saw, so a branch that changes
+          # after that is refused rather than updated unseen. update-branch
+          # answers 202 and applies asynchronously, so a run that listed before an
+          # earlier update landed finds its head moved: that ends the run's
+          # updates without failing it, because the update it wanted is under way.
           attempts=0
-          while read -r number head; do
+          while read -r number queued_head; do
             [[ -n "$number" ]] || continue
+            head=$(jq -r --argjson n "$number" '.[] | select(.number == $n) | .headRefOid' fresh.json)
+            if [[ -z "$head" ]]; then
+              echo ""
+              echo "── #${number} is no longer open; skipped"
+              continue
+            fi
+            # The queue was built before this run's merges and the listing after
+            # them, so a queued PR may have since become a draft or a bump the job
+            # would not merge. The guard compared every PR still eligible, so one
+            # it did not compare is skipped: an update adds a commit, after which
+            # Dependabot stops maintaining the branch.
+            moved_behind=$(awk -v n="$number" '$1 == n { print $2 }' <<<"$behind_by")
+            if [[ -z "$moved_behind" ]]; then
+              echo "::warning::#${number} is no longer eligible since it was queued; not updated"
+              continue
+            fi
+            # The head differs from the queued one when an earlier update landed or
+            # the branch moved. The queue says the old head was behind; this one
+            # may not be, and update-branch answers an up-to-date branch with a 422
+            # that is no head mismatch.
+            if [[ "$head" != "$queued_head" && "$moved_behind" == "0" ]]; then
+              echo ""
+              echo "── #${number} moved since it was queued and is not behind its base; skipped"
+              continue
+            fi
             if (( attempts >= 3 )); then
               echo "   → skip: three branch updates failed this run"
               break
@@ -599,6 +744,10 @@ jobs:
             fi
             # shellcheck disable=SC2001 # indenting every line of multi-line output is sed's job, not parameter expansion's
             echo "$out" | sed 's/^/     /'
+            if echo "$out" | grep -qiE 'HTTP 422' && echo "$out" | grep -qi 'expected head sha'; then
+              echo "   → skip: #${number} moved since it was listed, so an update is already under way; no further updates this run"
+              break
+            fi
             echo "   → FAILED to update #${number}"
             failed=1
             # Only an HTTP error response says GitHub refused the write. A
