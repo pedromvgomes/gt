@@ -1296,6 +1296,8 @@ func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
 		"the gate failed":                     {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "FAILURE", running))), updateOne, ""},
 		"the gate was cancelled":              {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "CANCELLED", running))), updateOne, ""},
 		"a re-run supersedes a concluded one": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("IN_PROGRESS", "", later))), "", "in flight"},
+		"a re-run queued with the zero time":  {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("QUEUED", "", "0001-01-01T00:00:00Z"))), "", "in flight"},
+		"a re-run queued with no start":       {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("QUEUED", "", ""))), "", "in flight"},
 		"a concluded re-run supersedes":       {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("IN_PROGRESS", "", earlier), gateRun("COMPLETED", "FAILURE", later))), updateOne, ""},
 		"only the gate counts": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", running),
 			`{"__typename":"StatusContext","context":"`+repospec.LyditeReferralContext+`","state":"PENDING"}`,
@@ -1315,7 +1317,9 @@ func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
 		"the second listing is unreadable": {prs(inFlight), with("FAKE_LIST_AFTER=fail"), "", "::warning::"},
 		"the update goes to the listed head": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=3"),
 			"update-branch 1 expected_head_sha=sha1b token=app-token\n", ""},
-		"the PR closed since the listing": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
+		"the moved head is up to date":      {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=0"), "", "not behind its base"},
+		"the moved head cannot be compared": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=fail"), "", "::warning::"},
+		"the PR closed since the listing":   {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls, out, err := runMergeStep(t, tc.prs, "app-token", "minor", tc.env...)
@@ -1409,7 +1413,7 @@ func TestAutoMergeReentersWhenDependabotCICompletes(t *testing.T) {
 	}
 	for _, kept := range []string{"schedule", "workflow_dispatch"} {
 		if _, ok := on[kept]; !ok {
-			t.Errorf("the %s trigger is gone", kept)
+			t.Errorf("the %s trigger is not rendered; it starts the run when no CI completion does", kept)
 		}
 	}
 	if _, ok := on["push"]; ok {

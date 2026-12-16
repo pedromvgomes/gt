@@ -537,10 +537,12 @@ jobs:
             committed=$(jq -Rre 'fromdateiso8601' <<<"$committed" 2>/dev/null) || return 2
             age=$(( now - committed ))
             # The latest gate run decides: a title edit or a re-run leaves several,
-            # and one that has not started yet is the newest. A cancelled gate has
-            # concluded.
+            # and one that has not started yet is the newest. GitHub reports such a
+            # run's start as null, an empty string or the zero time, none of which
+            # sorts after a real timestamp, so each is mapped to a key that does.
+            # A cancelled gate has concluded.
             gate=$(gh pr view "$number" --repo "$REPO" --json statusCheckRollup 2>/dev/null |
-              jq -r --arg gate 'ci-gate' '[.statusCheckRollup[]? | select(.__typename == "CheckRun" and .name == $gate)] | sort_by(.startedAt // "~") | last | .status // "absent"') || gate=""
+              jq -r --arg gate 'ci-gate' '[.statusCheckRollup[]? | select(.__typename == "CheckRun" and .name == $gate)] | sort_by(if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then "~" else .startedAt end) | last | .status // "absent"') || gate=""
             [[ "$gate" == "COMPLETED" ]] && return 1
             if (( age >= stale_after )); then
               echo "::warning::#${number} has been up to date for $(( age / 60 )) minutes without a concluded ci-gate; not holding updates for it"
@@ -602,13 +604,25 @@ jobs:
           # earlier update landed finds its head moved: that ends the run's
           # updates without failing it, because the update it wanted is under way.
           attempts=0
-          while read -r number _; do
+          while read -r number queued_head; do
             [[ -n "$number" ]] || continue
             head=$(jq -r --argjson n "$number" '.[] | select(.number == $n) | .headRefOid' fresh.json)
             if [[ -z "$head" ]]; then
               echo ""
               echo "── #${number} is no longer open; skipped"
               continue
+            fi
+            # The head differs from the one the queue was built on when an earlier
+            # update landed or the branch moved. The queue says the old head was
+            # behind; this one may not be, and update-branch answers an up-to-date
+            # branch with a 422 that is no head mismatch.
+            if [[ "$head" != "$queued_head" ]]; then
+              compare=$(gh api "repos/${REPO}/compare/$(jq -r --argjson n "$number" '.[] | select(.number == $n) | .baseRefName' fresh.json)...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null || echo "")
+              if [[ "${compare%%$'\t'*}" != *[1-9]* ]]; then
+                echo ""
+                echo "── #${number} moved since it was queued and is not behind its base; skipped"
+                continue
+              fi
             fi
             if (( attempts >= 3 )); then
               echo "   → skip: three branch updates failed this run"
