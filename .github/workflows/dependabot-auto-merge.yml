@@ -530,6 +530,7 @@ jobs:
             compare=$(gh api "repos/${REPO}/compare/${base}...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null) || return 2
             behind=${compare%%$'\t'*}
             [[ "$behind" =~ ^[0-9]+$ ]] || return 2
+            behind_by+="${number} ${behind}"$'\n'
             [[ "$behind" == "0" ]] || return 1
             # The committer date of an update-branch merge commit is the time of
             # the update, which is what starts the CI being waited for.
@@ -539,10 +540,12 @@ jobs:
             # The latest gate run decides: a title edit or a re-run leaves several,
             # and one that has not started yet is the newest. GitHub reports such a
             # run's start as null, an empty string or the zero time, none of which
-            # sorts after a real timestamp, so each is mapped to a key that does.
-            # A cancelled gate has concluded.
+            # sorts after a real timestamp, so an unfinished run without one gets a
+            # key that does. A run that finished without ever starting (cancelled
+            # while queued) is the oldest, since a run that did start supersedes
+            # it. A cancelled gate has concluded.
             gate=$(gh pr view "$number" --repo "$REPO" --json statusCheckRollup 2>/dev/null |
-              jq -r --arg gate 'ci-gate' '[.statusCheckRollup[]? | select(.__typename == "CheckRun" and .name == $gate)] | sort_by(if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then "~" else .startedAt end) | last | .status // "absent"') || gate=""
+              jq -r --arg gate 'ci-gate' '[.statusCheckRollup[]? | select(.__typename == "CheckRun" and .name == $gate)] | sort_by(if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then (if .status == "COMPLETED" then "0" else "~" end) else .startedAt end) | last | .status // "absent"') || gate=""
             [[ "$gate" == "COMPLETED" ]] && return 1
             if (( age >= stale_after )); then
               echo "::warning::#${number} has been up to date for $(( age / 60 )) minutes without a concluded ci-gate; not holding updates for it"
@@ -560,6 +563,8 @@ jobs:
           # CI completion or the schedule retries it.
           now=${NOW_EPOCH:-$(date +%s)}
           stale_after=3600
+          # "<number> <behind_by>" for each PR the guard compared with its base.
+          behind_by=""
           if [[ -n "$update_queue" ]]; then
             if ! gh pr list --repo "$REPO" \
               --author app/dependabot \
@@ -615,10 +620,16 @@ jobs:
             # The head differs from the one the queue was built on when an earlier
             # update landed or the branch moved. The queue says the old head was
             # behind; this one may not be, and update-branch answers an up-to-date
-            # branch with a 422 that is no head mismatch.
+            # branch with a 422 that is no head mismatch. The guard has just
+            # compared every eligible fresh head, so its answer is reused; a PR it
+            # did not compare is no longer eligible.
             if [[ "$head" != "$queued_head" ]]; then
-              compare=$(gh api "repos/${REPO}/compare/$(jq -r --argjson n "$number" '.[] | select(.number == $n) | .baseRefName' fresh.json)...${head}" --jq '[.behind_by, .base_commit.sha] | @tsv' 2>/dev/null || echo "")
-              if [[ "${compare%%$'\t'*}" != *[1-9]* ]]; then
+              moved_behind=$(awk -v n="$number" '$1 == n { print $2 }' <<<"$behind_by")
+              if [[ -z "$moved_behind" ]]; then
+                echo "::warning::#${number} moved since it was queued and is no longer eligible; not updated"
+                continue
+              fi
+              if [[ "$moved_behind" == "0" ]]; then
                 echo ""
                 echo "── #${number} moved since it was queued and is not behind its base; skipped"
                 continue

@@ -891,7 +891,7 @@ func TestRenderOmitsAllowWhenUnset(t *testing.T) {
 // FAKE_ROLLUP for PR n; FAKE_BEHIND_<sha> overrides FAKE_BEHIND for a head, and FAKE_BEHIND_AFTER_MERGE
 // replaces it for every head once a merge is recorded; FAKE_DATE_<sha> is a head commit's committer
 // date (a long-past date by default); a value of `fail` makes the matching read fail. From the second
-// listing on, FAKE_LIST_AFTER=fail fails it, FAKE_FRESH_DROP (PR numbers) removes PRs and FAKE_FRESH_HEADS
+// listing on, FAKE_LIST_AFTER=fail fails it, FAKE_FRESH_DROP (PR numbers) removes PRs, FAKE_FRESH_DRAFT (PR numbers) makes PRs drafts and FAKE_FRESH_HEADS
 // (`N=SHA`) moves heads. FAKE_MOVED_UPDATES are PR numbers whose update is refused because the head
 // moved. The script's clock is NOW_EPOCH, which the harness fixes at mergeStepNow.
 const mergeStepNow = 1800000000
@@ -937,10 +937,10 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 		"    list) echo x >> \"$FAKE_CALLS.lists\"; k=$(wc -l < \"$FAKE_CALLS.lists\")\n" +
 		"      if [ \"$k\" -gt 1 ]; then [ \"$FAKE_LIST_AFTER\" = fail ] && exit 1; fi\n" +
 		"      merged=$(sed -n 's/^merge \\([0-9]*\\) .*/\\1/p' \"$FAKE_CALLS\" 2>/dev/null | tr '\\n' ' ')\n" +
-		"      jq -c --arg merged \"$merged\" --arg drop \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_DROP\")\" --arg heads \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_HEADS\")\" '\n" +
-		"        ($merged | split(\" \") | map(select(. != \"\") | tonumber)) as $m | ($drop | split(\" \") | map(select(. != \"\") | tonumber)) as $d\n" +
+		"      jq -c --arg merged \"$merged\" --arg drop \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_DROP\")\" --arg heads \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_HEADS\")\" --arg draft \"$([ \"$k\" -gt 1 ] && echo \"$FAKE_FRESH_DRAFT\")\" '\n" +
+		"        ($merged | split(\" \") | map(select(. != \"\") | tonumber)) as $m | ($drop | split(\" \") | map(select(. != \"\") | tonumber)) as $d | ($draft | split(\" \") | map(select(. != \"\") | tonumber)) as $dr\n" +
 		"        | ($heads | split(\" \") | map(select(. != \"\") | split(\"=\") | {key: .[0], value: .[1]}) | from_entries) as $h\n" +
-		"        | [.[] | select(.number as $n | ($m + $d) | index($n) | not) | if $h[(.number | tostring)] then .headRefOid = $h[(.number | tostring)] else . end]' <<<\"$FAKE_PRS\" ;;\n" +
+		"        | [.[] | select(.number as $n | ($m + $d) | index($n) | not) | if $h[(.number | tostring)] then .headRefOid = $h[(.number | tostring)] else . end | if (.number as $n | $dr | index($n)) then .isDraft = true else . end]' <<<\"$FAKE_PRS\" ;;\n" +
 		"    merge) n=$3; sha=; adm=; while [ $# -gt 0 ]; do [ \"$1\" = --match-head-commit ] && sha=$2; [ \"$1\" = --admin ] && adm=' admin'; shift; done\n" +
 		"      echo \"merge $n head=$sha$adm\" >> \"$FAKE_CALLS\"\n" +
 		"      [ -n \"$FAKE_MERGE_ERROR\" ] && { echo \"$FAKE_MERGE_ERROR\" >&2; exit 1; }\n" +
@@ -991,6 +991,7 @@ func runMergeStep(t *testing.T, prs, appToken, maxBump string, stubEnv ...string
 	cmd.Env = append(cmd.Env, stubEnv...)
 	out, err := cmd.CombinedOutput()
 	recorded, _ := os.ReadFile(calls)
+	t.Logf("merge step output:\n%s", out)
 	return string(recorded), string(out), err
 }
 
@@ -1298,6 +1299,7 @@ func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
 		"a re-run supersedes a concluded one": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("IN_PROGRESS", "", later))), "", "in flight"},
 		"a re-run queued with the zero time":  {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("QUEUED", "", "0001-01-01T00:00:00Z"))), "", "in flight"},
 		"a re-run queued with no start":       {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", earlier), gateRun("QUEUED", "", ""))), "", "in flight"},
+		"a run cancelled before it started":   {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "CANCELLED", "0001-01-01T00:00:00Z"), gateRun("IN_PROGRESS", "", running))), "", "in flight"},
 		"a concluded re-run supersedes":       {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("IN_PROGRESS", "", earlier), gateRun("COMPLETED", "FAILURE", later))), updateOne, ""},
 		"only the gate counts": {prs(inFlight), with("FAKE_ROLLUP_2=" + rollupOf(gateRun("COMPLETED", "SUCCESS", running),
 			`{"__typename":"StatusContext","context":"`+repospec.LyditeReferralContext+`","state":"PENDING"}`,
@@ -1317,9 +1319,9 @@ func TestAutoMergeHoldsTheUpdateWhileAPRIsInFlight(t *testing.T) {
 		"the second listing is unreadable": {prs(inFlight), with("FAKE_LIST_AFTER=fail"), "", "::warning::"},
 		"the update goes to the listed head": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=3"),
 			"update-branch 1 expected_head_sha=sha1b token=app-token\n", ""},
-		"the moved head is up to date":      {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=0"), "", "not behind its base"},
-		"the moved head cannot be compared": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=fail"), "", "::warning::"},
-		"the PR closed since the listing":   {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
+		"the moved head is up to date":         {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_BEHIND_sha1b=0"), "", "not behind its base"},
+		"the moved head is no longer eligible": {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_HEADS=1=sha1b", "FAKE_FRESH_DRAFT=1"), "", "no longer eligible"},
+		"the PR closed since the listing":      {prs(inFlight), with("FAKE_ROLLUP_2="+rollupOf(gateRun("COMPLETED", "SUCCESS", running)), "FAKE_FRESH_DROP=1"), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls, out, err := runMergeStep(t, tc.prs, "app-token", "minor", tc.env...)
