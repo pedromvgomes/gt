@@ -1,5 +1,15 @@
 # Changelog
 
+## v5.2.0 - 2026-12-22
+
+### Features
+
+- **set-auth:** export the git identity of the bound gh user (#154) (d04566b)
+
+### Other changes
+
+- **deps:** bump golang.org/x/mod from 0.43.0 to 0.44.0 in /source/gt (#151) (3c79131)
+
 ## v5.1.0 - 2026-12-16
 
 ### Features
