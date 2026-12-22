@@ -524,3 +524,31 @@ func TestRunExportsTheIdentityOfTheBoundUser(t *testing.T) {
 		t.Fatalf(".envrc = %q", string(data))
 	}
 }
+
+func TestRunAnnouncesOnlyAConfiguredIdentity(t *testing.T) {
+	const announcement = "Commits are authored as"
+	cases := map[string]struct {
+		identities map[string]config.Identity
+		want       bool
+	}{
+		"configured":   {map[string]config.Identity{"pedromvgomes": {Name: "Pat", Email: "pat@example.com"}}, true},
+		"unconfigured": {nil, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var stderr strings.Builder
+			err := setauth.Run(context.Background(), &fakeCommandRunner{paths: map[string]bool{"direnv": true}},
+				testInvocation("", nil, &stderr, false), setauth.Options{
+					CWD:        makeManagedRoot(t),
+					User:       "pedromvgomes",
+					Identities: tc.identities,
+				})
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if got := strings.Contains(stderr.String(), announcement); got != tc.want {
+				t.Fatalf("stderr = %q, announcement present = %v, want %v", stderr.String(), got, tc.want)
+			}
+		})
+	}
+}

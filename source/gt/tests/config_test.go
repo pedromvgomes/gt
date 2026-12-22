@@ -213,3 +213,28 @@ func TestOverlayPathIsEmptyOutsideManagedRoot(t *testing.T) {
 		t.Fatalf("OverlayPath() = %q, want none", got)
 	}
 }
+
+// A layer that leaves identities unset keeps the ones below it; one that sets
+// them replaces the map whole.
+func TestMergeIdentities(t *testing.T) {
+	base := map[string]config.Identity{"a": {Name: "A", Email: "a@example.com"}}
+	override := map[string]config.Identity{"b": {Name: "B", Email: "b@example.com"}}
+
+	if got := config.Merge(config.Config{Identities: base}, config.Config{}).Identities; !reflect.DeepEqual(got, base) {
+		t.Fatalf("Merge() with no override = %#v, want %#v", got, base)
+	}
+	if got := config.Merge(config.Config{Identities: base}, config.Config{Identities: override}).Identities; !reflect.DeepEqual(got, override) {
+		t.Fatalf("Merge() with override = %#v, want %#v", got, override)
+	}
+	if got := config.Merge(config.Config{}, config.Config{}).Identities; got == nil || len(got) != 0 {
+		t.Fatalf("Merge() of empty layers = %#v, want an empty map", got)
+	}
+}
+
+func TestValidateRejectsAnIncompleteIdentity(t *testing.T) {
+	cfg := config.Default()
+	cfg.Identities = map[string]config.Identity{"pat": {Name: "Pat"}}
+	if err := config.Validate(cfg); err == nil {
+		t.Fatal("Validate() succeeded, want an identity error")
+	}
+}
