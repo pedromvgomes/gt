@@ -170,15 +170,15 @@ jobs:
           mkdir -p "$dir"
           echo "dir=${dir}" >> "$GITHUB_OUTPUT"
       - name: Download the built files
-        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: toleo-assets-source-gt
+          pattern: toleo-assets-source-gt
+          merge-multiple: true
           path: ${{ steps.assets.outputs.dir }}
-      # The download tolerates a missing artifact, since a module whose build uploads nothing has
-      # none. This step is what tells that case from a failed or partial download: the build
-      # reports the files it built in its `assets` output, and nothing is tagged unless exactly
-      # those files arrived.
+      # A module whose build uploads nothing has no artifact, and a pattern that matches none
+      # downloads nothing without failing. The next step checks the build's result and its
+      # `assets` output, which lists the files it built, and nothing is tagged unless exactly
+      # those files arrived, so an artifact the build did not report fails it too.
       - name: Check the built files arrived
         env:
           ASSETS_DIR: ${{ steps.assets.outputs.dir }}
