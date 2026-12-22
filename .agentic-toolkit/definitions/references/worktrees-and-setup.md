@@ -14,7 +14,7 @@ The half of gt that runs on a developer's machine: `clone`, `wt`, `scratch`,
   <default-branch>/      # the default-branch worktree
   feature/ fix/ chore/   # typed worktree directories, from config.worktree_types
   scratch/               # the persistent scratch worktree, detached at origin/<default>
-  .envrc                 # written by set-auth; direnv exports GH_TOKEN and the profile
+  .envrc                 # written by set-auth; direnv exports GH_TOKEN, identity and profile
   .gt.yaml               # optional per-repo config, NOT committed inside the repo
 ```
 
@@ -87,12 +87,13 @@ it with `cli.ConfigFrom[config.Config](ctx)`. The `config` command group and
   Only `gt config edit` creates it.
 - `.gt.yaml` at the managed root is an overlay, located by `OverlayPath`
   (walk up from the working directory to the directory holding `.bare/`) and
-  restricted to `OverlayAllow`: `worktree_types`, `ssh`, `setup`, `profiles`.
+  restricted to `OverlayAllow`: `worktree_types`, `ssh`, `setup`, `profiles`,
+  `identities`.
   Anything else, `auto_update` included, stops the command.
 - `profiles` and `setup.templates` are tagged `merge:"name"`, so an overlay
   entry replaces a same-named global entry in place. The untrusted-template
-  gate depends on that in-place merge; `worktree_types` and the `ssh` maps are
-  untagged and replaced whole.
+  gate depends on that in-place merge; `worktree_types`, `identities` and the
+  `ssh` maps are untagged and replaced whole.
 - `setup.LoadRepoTemplates` is a separate reader of a repository's own
   committed `.gt.yaml`; those templates ignore `match` and are untrusted. The
   `yaml:` tags on `Setup` and `Template` exist for it.
@@ -102,11 +103,16 @@ warning and error lines and prompts write to stderr; stdout carries only result
 text. A prompt without a terminal takes its default; a required one is a usage
 error naming the flag. Usage errors exit 2, other errors 1.
 
-## Auth and environment profiles
+## Auth, git identity and environment profiles
 
 `gt set-auth` writes an idempotent `.envrc` at the managed root exporting
 `GH_TOKEN` from `gh auth token --user <name>`, runs `direnv allow`, and appends
 the matching profile's variables to the same file.
+
+Between the two it exports `GIT_AUTHOR_*` and `GIT_COMMITTER_*` from
+`identities[<user>]`, keyed by the user the token belongs to rather than by the
+repository URL. A user with no entry gets no identity lines, which keeps the
+`.envrc` bytes unchanged. The profile follows, so its variables win.
 
 The problem profiles solve: a coding-agent CLI picks its credential store from
 an environment variable — `CLAUDE_CONFIG_DIR`, `CODEX_HOME` — and inherits
