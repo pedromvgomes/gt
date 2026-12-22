@@ -269,12 +269,13 @@ func newSetAuthCommand() *spec.Command {
 				return err
 			}
 			return setauth.Run(ctx, setauth.ExecRunner{}, inv, setauth.Options{
-				CWD:       cwd,
-				Profiles:  cfg.Profiles,
-				User:      user.Get(inv),
-				Profile:   profile.Get(inv),
-				NoProfile: noProfile.Get(inv),
-				Yes:       yes.Get(inv),
+				CWD:        cwd,
+				Identities: cfg.Identities,
+				Profiles:   cfg.Profiles,
+				User:       user.Get(inv),
+				Profile:    profile.Get(inv),
+				NoProfile:  noProfile.Get(inv),
+				Yes:        yes.Get(inv),
 			})
 		},
 	}

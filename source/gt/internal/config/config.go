@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,17 +19,19 @@ import (
 // and MergeTemplates do: a same-named entry replaces the earlier one where it
 // stands, and new names are appended. A shadowed name is never run twice, and
 // profile selection, which is first-match-wins, keeps its order. worktree_types
-// and the ssh maps are replaced whole by the last layer that sets them.
+// the ssh maps and identities are replaced whole by the last layer that sets
+// them.
 //
 // The config tags are what go.vipengele.org/config reads. Setup and Template
 // also carry yaml tags, because setup.LoadRepoTemplates decodes a repository's
 // .gt.yaml into them with gopkg.in/yaml.v3 directly.
 type Config struct {
-	WorktreeTypes []string   `config:"worktree_types" doc:"Worktree types accepted by 'gt wt add <type/name>'. 'scratch', 'main' and\n'master' are reserved."`
-	SSH           SSH        `config:"ssh" doc:"SSH host aliases. When 'gt clone' converts an HTTPS URL to SSH, or\n'gt set-ssh-remote' rewrites origin, the URL host is replaced by its alias,\nas with per-account aliases in ~/.ssh/config."`
-	Setup         Setup      `config:"setup" doc:"Setup templates run after 'gt clone' and on demand via 'gt setup'."`
-	Profiles      []Profile  `config:"profiles" merge:"name" doc:"Environment profiles. 'gt set-auth' and the post-clone auth step append the\nselected profile's variables to the repository's .envrc next to GH_TOKEN.\nSelection is first-match-wins against the origin URL; a profile with no\nmatch applies only via --profile. The name 'none' is reserved and exports\nnothing. Values get a leading '~/' or '$HOME' expanded and are otherwise\nemitted literally."`
-	AutoUpdate    AutoUpdate `config:"auto_update" doc:"Background update check. GT_NO_UPDATE_CHECK=1 disables it for one\ninvocation."`
+	WorktreeTypes []string            `config:"worktree_types" doc:"Worktree types accepted by 'gt wt add <type/name>'. 'scratch', 'main' and\n'master' are reserved."`
+	SSH           SSH                 `config:"ssh" doc:"SSH host aliases. When 'gt clone' converts an HTTPS URL to SSH, or\n'gt set-ssh-remote' rewrites origin, the URL host is replaced by its alias,\nas with per-account aliases in ~/.ssh/config."`
+	Setup         Setup               `config:"setup" doc:"Setup templates run after 'gt clone' and on demand via 'gt setup'."`
+	Profiles      []Profile           `config:"profiles" merge:"name" doc:"Environment profiles. 'gt set-auth' and the post-clone auth step append the\nselected profile's variables to the repository's .envrc next to GH_TOKEN.\nSelection is first-match-wins against the origin URL; a profile with no\nmatch applies only via --profile. The name 'none' is reserved and exports\nnothing. Values get a leading '~/' or '$HOME' expanded and are otherwise\nemitted literally."`
+	Identities    map[string]Identity `config:"identities" doc:"Git author and committer per GitHub user. 'gt set-auth' and the post-clone\nauth step export them from .envrc next to that user's GH_TOKEN. A user with\nno entry gets no identity variables."`
+	AutoUpdate    AutoUpdate          `config:"auto_update" doc:"Background update check. GT_NO_UPDATE_CHECK=1 disables it for one\ninvocation."`
 }
 
 // Profile is a named set of environment variables that gt exports from a
@@ -40,6 +43,12 @@ type Profile struct {
 	Name  string            `config:"name" doc:"Profile name: letters, digits, '.', '_' or '-'."`
 	Match []string          `config:"match" doc:"Globs matched against the origin URL, as setup template match patterns are."`
 	Env   map[string]string `config:"env" doc:"Variables to export, by POSIX name."`
+}
+
+// Identity is who git records as author and committer for one GitHub user.
+type Identity struct {
+	Name  string `config:"name" doc:"Value for GIT_AUTHOR_NAME and GIT_COMMITTER_NAME."`
+	Email string `config:"email" doc:"Value for GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL."`
 }
 
 type AutoUpdate struct {
@@ -65,7 +74,7 @@ type Template struct {
 
 // OverlayAllow lists the keys a managed root's .gt.yaml may set. auto_update is
 // left out: how gt updates itself is the user's choice, never a repository's.
-var OverlayAllow = []string{"worktree_types", "ssh", "setup", "profiles"}
+var OverlayAllow = []string{"worktree_types", "ssh", "setup", "profiles", "identities"}
 
 func Default() Config {
 	return Config{
@@ -74,6 +83,7 @@ func Default() Config {
 			HostAliases: map[string]string{},
 			UserAliases: map[string]map[string]string{},
 		},
+		Identities: map[string]Identity{},
 		AutoUpdate: AutoUpdate{
 			Enabled:       true,
 			CheckInterval: 24 * time.Hour,
@@ -108,6 +118,12 @@ func Merge(base, override Config) Config {
 	}
 	if base.SSH.UserAliases == nil {
 		base.SSH.UserAliases = map[string]map[string]string{}
+	}
+	if override.Identities != nil {
+		base.Identities = override.Identities
+	}
+	if base.Identities == nil {
+		base.Identities = map[string]Identity{}
 	}
 	base.Setup.Templates = MergeTemplates(base.Setup.Templates, override.Setup.Templates)
 	base.Profiles = MergeProfiles(base.Profiles, override.Profiles)
@@ -200,7 +216,43 @@ func Validate(cfg Config) error {
 		return err
 	}
 
+	if err := ValidateIdentities(cfg.Identities); err != nil {
+		return err
+	}
+
 	return ValidateSetup(cfg.Setup)
+}
+
+// ValidateIdentities requires both halves of every identity, since git refuses
+// an empty name and fills an unset variable from its own config. GitHub logins
+// are case-insensitive, so keys differing only in case name the same user.
+func ValidateIdentities(identities map[string]Identity) error {
+	users := make([]string, 0, len(identities))
+	for user := range identities {
+		users = append(users, user)
+	}
+	sort.Strings(users)
+	seen := map[string]bool{}
+	for _, user := range users {
+		at := fmt.Sprintf("identities[%q]", user)
+		if strings.TrimSpace(user) == "" {
+			return fieldError("identities", "user cannot be empty")
+		}
+		if seen[strings.ToLower(user)] {
+			return fieldError(at, "user %q is duplicated", user)
+		}
+		seen[strings.ToLower(user)] = true
+		id := identities[user]
+		for _, field := range []struct{ key, value string }{{"name", id.Name}, {"email", id.Email}} {
+			if strings.TrimSpace(field.value) == "" {
+				return fieldError(at+"."+field.key, "%s is required", field.key)
+			}
+			if strings.ContainsAny(field.value, "\n\r") {
+				return fieldError(at+"."+field.key, "%s cannot contain a newline", field.key)
+			}
+		}
+	}
+	return nil
 }
 
 // fieldError is a problem with the value at key, in the form a

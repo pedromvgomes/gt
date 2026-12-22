@@ -162,12 +162,13 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 			authRunner = setauth.ExecRunner{}
 		}
 		if err := setauth.Run(ctx, authRunner, inv, setauth.Options{
-			CWD:       folder,
-			User:      opts.User,
-			Profiles:  cfg.Profiles,
-			RepoURL:   repoURL,
-			Profile:   opts.Profile,
-			NoProfile: opts.NoProfile,
+			CWD:        folder,
+			User:       opts.User,
+			Profiles:   cfg.Profiles,
+			RepoURL:    repoURL,
+			Profile:    opts.Profile,
+			NoProfile:  opts.NoProfile,
+			Identities: cfg.Identities,
 		}); err != nil {
 			return err
 		}

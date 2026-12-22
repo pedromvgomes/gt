@@ -23,7 +23,7 @@ export GH_TOKEN="$(gh auth token --user pedromvgomes)"
 `
 
 func TestEnvrcContentWithoutProfileIsUnchanged(t *testing.T) {
-	got, err := setauth.EnvrcContent("pedromvgomes", setauth.Profile{})
+	got, err := setauth.EnvrcContent("pedromvgomes", config.Identity{}, setauth.Profile{})
 	if err != nil {
 		t.Fatalf("EnvrcContent() error = %v", err)
 	}
@@ -35,7 +35,7 @@ func TestEnvrcContentWithoutProfileIsUnchanged(t *testing.T) {
 // A profile that resolved to no variables is the same case as no profile at
 // all: a name alone must not perturb the file.
 func TestEnvrcContentWithNamedButEmptyProfileIsUnchanged(t *testing.T) {
-	got, err := setauth.EnvrcContent("pedromvgomes", setauth.Profile{Name: "personal"})
+	got, err := setauth.EnvrcContent("pedromvgomes", config.Identity{}, setauth.Profile{Name: "personal"})
 	if err != nil {
 		t.Fatalf("EnvrcContent() error = %v", err)
 	}
@@ -49,7 +49,7 @@ func TestEnvrcContentWithProfile(t *testing.T) {
 		{Name: "CLAUDE_CONFIG_DIR", Value: "/home/p/.claude-personal"},
 		{Name: "CODEX_HOME", Value: "/home/p/.codex"},
 	}}
-	got, err := setauth.EnvrcContent("pedromvgomes", profile)
+	got, err := setauth.EnvrcContent("pedromvgomes", config.Identity{}, profile)
 	if err != nil {
 		t.Fatalf("EnvrcContent() error = %v", err)
 	}
@@ -70,7 +70,7 @@ func TestEnvrcContentEscapesProfileValues(t *testing.T) {
 	profile := setauth.Profile{Name: "odd", Env: []setauth.EnvVar{
 		{Name: "TRICKY", Value: "a\"b$c`d\\e"},
 	}}
-	got, err := setauth.EnvrcContent("pedromvgomes", profile)
+	got, err := setauth.EnvrcContent("pedromvgomes", config.Identity{}, profile)
 	if err != nil {
 		t.Fatalf("EnvrcContent() error = %v", err)
 	}
@@ -81,7 +81,7 @@ func TestEnvrcContentEscapesProfileValues(t *testing.T) {
 }
 
 func TestEnvrcContentRejectsInvalidUser(t *testing.T) {
-	if _, err := setauth.EnvrcContent("bad user", setauth.Profile{}); err == nil {
+	if _, err := setauth.EnvrcContent("bad user", config.Identity{}, setauth.Profile{}); err == nil {
 		t.Fatal("EnvrcContent() succeeded, want error")
 	}
 }
@@ -453,5 +453,74 @@ func TestRunLeavesNonOptedInEnvrcByteIdentical(t *testing.T) {
 	}
 	if string(data) != baseEnvrc {
 		t.Fatalf(".envrc = %q, want it untouched", string(data))
+	}
+}
+
+func TestEnvrcContentWithIdentityPrecedesProfile(t *testing.T) {
+	identity := config.Identity{Name: `Pat "P" Doe`, Email: "pat@example.com"}
+	profile := setauth.Profile{Name: "work", Env: []setauth.EnvVar{{Name: "GIT_AUTHOR_EMAIL", Value: "work@example.com"}}}
+	got, err := setauth.EnvrcContent("pedromvgomes", identity, profile)
+	if err != nil {
+		t.Fatalf("EnvrcContent() error = %v", err)
+	}
+	want := baseEnvrc + `
+# Git identity for gh user 'pedromvgomes' from the gt config, so commits from this
+# checkout are not authored by whatever the global git config names.
+export GIT_AUTHOR_NAME="Pat \"P\" Doe"
+export GIT_AUTHOR_EMAIL="pat@example.com"
+export GIT_COMMITTER_NAME="Pat \"P\" Doe"
+export GIT_COMMITTER_EMAIL="pat@example.com"
+
+# Profile 'work' from the gt config. Pins the environment that tooling launched
+# from this checkout resolves, so it does not depend on the shell it started in.
+export GIT_AUTHOR_EMAIL="work@example.com"
+`
+	if got != want {
+		t.Fatalf("EnvrcContent() = %q, want %q", got, want)
+	}
+}
+
+func TestValidateIdentities(t *testing.T) {
+	ok := config.Identity{Name: "Pat", Email: "pat@example.com"}
+	if err := config.ValidateIdentities(map[string]config.Identity{"pat": ok}); err != nil {
+		t.Fatalf("ValidateIdentities() error = %v", err)
+	}
+	cases := map[string]map[string]config.Identity{
+		"empty user":        {" ": ok},
+		"duplicate by case": {"pat": ok, "Pat": ok},
+		"no name":           {"pat": {Email: "pat@example.com"}},
+		"no email":          {"pat": {Name: "Pat"}},
+		"newline":           {"pat": {Name: "Pat\nexport X=1", Email: "pat@example.com"}},
+	}
+	for name, identities := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := config.ValidateIdentities(identities); err == nil {
+				t.Fatalf("ValidateIdentities(%#v) succeeded, want error", identities)
+			}
+		})
+	}
+}
+
+// GitHub logins are case-insensitive, so the identity key need not repeat the
+// casing --user was given.
+func TestRunExportsTheIdentityOfTheBoundUser(t *testing.T) {
+	root := makeManagedRoot(t)
+	runner := &fakeCommandRunner{paths: map[string]bool{"direnv": true}}
+
+	err := setauth.Run(context.Background(), runner, quietInvocation(), setauth.Options{
+		CWD:        root,
+		User:       "pedromvgomes",
+		Identities: map[string]config.Identity{"PedroMVGomes": {Name: "Pat", Email: "pat@example.com"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, ".envrc"))
+	if err != nil {
+		t.Fatalf("read .envrc: %v", err)
+	}
+	if !strings.Contains(string(data), `export GIT_COMMITTER_EMAIL="pat@example.com"`) {
+		t.Fatalf(".envrc = %q", string(data))
 	}
 }

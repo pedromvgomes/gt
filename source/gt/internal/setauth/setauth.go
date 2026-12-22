@@ -85,6 +85,9 @@ type Options struct {
 	Profile   string
 	NoProfile bool
 
+	// Identities is the configured git identity per GitHub user.
+	Identities map[string]config.Identity
+
 	// Yes skips the confirmation before overwriting an .envrc that differs, so
 	// a sweep over existing clones can run unattended.
 	Yes bool
@@ -115,7 +118,8 @@ func Run(ctx context.Context, runner Runner, inv *spec.Invocation, opts Options)
 	if err != nil {
 		return err
 	}
-	expected, err := EnvrcContent(user, profile)
+	identity := identityFor(opts.Identities, user)
+	expected, err := EnvrcContent(user, identity, profile)
 	if err != nil {
 		return err
 	}
@@ -124,6 +128,9 @@ func Run(ctx context.Context, runner Runner, inv *spec.Invocation, opts Options)
 		return err
 	}
 	if changed {
+		if identity != (config.Identity{}) {
+			inv.Info("Commits are authored as %s <%s>", identity.Name, identity.Email)
+		}
 		if !profile.Empty() {
 			inv.Info("Applied profile %q (%s)", profile.Name, strings.Join(profile.Names(), ", "))
 		}
@@ -138,10 +145,21 @@ func Run(ctx context.Context, runner Runner, inv *spec.Invocation, opts Options)
 	return nil
 }
 
-// EnvrcContent renders the managed .envrc. An empty profile renders exactly
-// what gt emitted before profiles existed, so a repository that has not opted
-// in is never rewritten.
-func EnvrcContent(user string, profile Profile) (string, error) {
+// identityFor looks a user up the way GitHub compares logins, ignoring case.
+func identityFor(identities map[string]config.Identity, user string) config.Identity {
+	for name, identity := range identities {
+		if strings.EqualFold(name, user) {
+			return identity
+		}
+	}
+	return config.Identity{}
+}
+
+// EnvrcContent renders the managed .envrc. With a zero identity and an empty
+// profile it renders the GH_TOKEN block alone, so a repository that has opted
+// into neither is never rewritten. The profile comes last, so a GIT_* variable
+// it declares overrides the identity.
+func EnvrcContent(user string, identity config.Identity, profile Profile) (string, error) {
 	user = strings.TrimSpace(user)
 	if !validGitHubUser(user) {
 		return "", fmt.Errorf("invalid GitHub user %q", user) // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
@@ -152,6 +170,20 @@ func EnvrcContent(user string, profile Profile) (string, error) {
 # authenticate as %[1]s regardless of 'gh auth switch'.
 export GH_TOKEN="$(gh auth token --user %[1]s)"
 `, user)
+	if identity != (config.Identity{}) {
+		_, _ = fmt.Fprintf(&b, `
+# Git identity for gh user '%s' from the gt config, so commits from this
+# checkout are not authored by whatever the global git config names.
+`, user)
+		for _, v := range []EnvVar{
+			{"GIT_AUTHOR_NAME", identity.Name},
+			{"GIT_AUTHOR_EMAIL", identity.Email},
+			{"GIT_COMMITTER_NAME", identity.Name},
+			{"GIT_COMMITTER_EMAIL", identity.Email},
+		} {
+			_, _ = fmt.Fprintf(&b, "export %s=%s\n", v.Name, shellDoubleQuote(v.Value))
+		}
+	}
 	if profile.Empty() {
 		return b.String(), nil
 	}

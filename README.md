@@ -134,7 +134,7 @@ The function passes gt a temporary file in `GT_CD_FILE` and changes directory in
 
 ### `gt set-auth [--user <name>] [--profile <name>] [--no-profile] [--yes]`
 
-Write an idempotent `.envrc` at the gt-managed root that exports `GH_TOKEN` from `gh auth token --user <name>`, runs `direnv allow`, and prints shell-hook instructions if direnv is not active in new shells. When [environment profiles](#environment-profiles) are configured, the matching profile's variables are appended to the same file.
+Write an idempotent `.envrc` at the gt-managed root that exports `GH_TOKEN` from `gh auth token --user <name>`, runs `direnv allow`, and prints shell-hook instructions if direnv is not active in new shells. When a [git identity](#git-identity) is configured for that user, the file also exports it. When [environment profiles](#environment-profiles) are configured, the matching profile's variables are appended to the same file.
 
 Without `--user`, gt reuses the user already recorded in a managed `.envrc` and only falls back to `gh api user` plus a prompt when there is none. That makes a bare `gt set-auth` the way to retrofit an already-cloned repository: it keeps the identity the repo was cloned with, needs no flags, and does not prompt. `--yes` overwrites a differing `.envrc` without confirming, so a sweep over existing clones can run unattended:
 
@@ -202,6 +202,11 @@ ssh:
     work-user:
       github.com: github-work
 
+identities:                # keyed by GitHub user
+  work-user:
+    name: Your Name
+    email: you@work.example
+
 profiles:
   - name: personal
     match: ["github.com:pedromvgomes/*"]
@@ -219,6 +224,19 @@ setup:
       match: ["*"]
       script: ${HOME}/.config/gt/setup-scripts/golang-extras.sh
 ```
+
+### Git identity
+
+`GH_TOKEN` decides who `gh` acts as, not who `git` records on a commit. Declare an identity per GitHub user and `gt set-auth` exports `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` next to that user's token:
+
+```yaml
+identities:
+  work-user:
+    name: Your Name
+    email: you@work.example
+```
+
+The user is the one `set-auth` binds the token to, matched ignoring case. Both `name` and `email` are required. A user with no entry gets no identity variables, so git falls back to its own config. A profile that declares one of these variables overrides the identity. Retrofit an existing clone with `gt set-auth`, adding `--yes` to overwrite without confirming.
 
 ### Environment profiles
 
@@ -244,7 +262,7 @@ profiles:
 - Values get a leading `~/` or `$HOME` expanded and are then emitted literally into `export VAR="..."`, with `"`, `$`, `` ` `` and `\` escaped. gt does not check that a path exists — both agent CLIs create their profile directory on first use, so a fresh clone legitimately precedes it.
 - There is no prompt. `gt clone` and `gt set-auth` run from clone hooks and CI, where a question is a hang; the config already holds the answer.
 
-Per-repo overrides live at `<gt-managed-root>/.gt.yaml`, found by walking up from the current directory to the directory holding `.bare/`. The overlay may set only `worktree_types`, `ssh`, `setup` and `profiles`; any other key, `auto_update` included, is an error that stops every command run in that repo, and `worktree_types: []` is an error. `worktree_types` and an `ssh` map replace the global value as a whole; an overlay that leaves `ssh` unset keeps the global maps. `profiles` and `setup.templates` merge by `name`: a per-repo entry that reuses a global entry's `name` replaces it in place, and new names are appended after the global ones. This file lives at your gt-managed root (not committed inside the repo), so its templates are as trusted as the ones in your global config.
+Per-repo overrides live at `<gt-managed-root>/.gt.yaml`, found by walking up from the current directory to the directory holding `.bare/`. The overlay may set only `worktree_types`, `ssh`, `setup`, `profiles` and `identities`; any other key, `auto_update` included, is an error that stops every command run in that repo, and `worktree_types: []` is an error. `worktree_types`, `identities` and an `ssh` map replace the global value as a whole; an overlay that leaves `ssh` unset keeps the global maps. `profiles` and `setup.templates` merge by `name`: a per-repo entry that reuses a global entry's `name` replaces it in place, and new names are appended after the global ones. This file lives at your gt-managed root (not committed inside the repo), so its templates are as trusted as the ones in your global config.
 
 ### Setup templates
 
