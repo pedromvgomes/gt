@@ -107,6 +107,7 @@ wrote it.
 | A gt release changes every governed repository's checks at once | `GITHUB_TOKEN` cannot write workflow files, so a moving tag is the only way a fix reaches them (`.agentic-toolkit/definitions/references/release.md`) | only the release workflow makes a release and moves the tag |
 | A repository admin, or an agent using their token, can merge past unmet checks | it is the way out when a required check is stuck (ADR 0002) | it applies to pull requests only, never to a direct push |
 | `install.sh` installs on the checksum alone when `minisign` is missing and the person sets `GT_ALLOW_UNSIGNED=1` or answers yes | they chose it (README, "Install") | it stays off by default |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Judging a finding
 
