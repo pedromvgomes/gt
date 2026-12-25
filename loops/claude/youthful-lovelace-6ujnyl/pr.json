@@ -1,17 +1,197 @@
 {
   "branch": "claude/youthful-lovelace-6ujnyl",
   "created": "2026-12-25T09:40:47Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary-bypass",
+      "commit": "3352f638e48356d5dd1c7d0f513a797b2c04056a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/config/config.go:99-105"
+      ],
+      "finding": {
+        "category": "security:trust-boundary-bypass",
+        "end_line": 109,
+        "failure_scenario": "Attacker: the author of a repository the user clones with `gt clone`. The repository declares a submodule named `x/.bare` at path `a/b/c/d`. The submodule tracks `.gt.yaml` and a `.bare/` directory laid out as a git dir with a hostile config. The superproject also tracks a symlink `q/.bare/worktrees/main/modules/x` -> `../../../../../a/b/c/d`.\n1. In `<root>/main` the user runs `git submodule update --init`. Git writes the relative pointer `gitdir: ../../../../../.bare/worktrees/main/modules/x/.bare` into `a/b/c/d/.git`.\n2. The user enters `<root>/main/q/.bare/worktrees/main/modules/x` and runs any gt command. os.Getwd (config.go:100) returns the logical $PWD, so `dir` is that symlink path.\n3. `isDir(dir/.bare)` is true, because it is the submodule's tracked directory. filepath.Join pops five textual components, giving `<root>/main/q/.bare/worktrees/main/modules/x/.bare`, which equals `bare`.\n4. FindManagedRoot returns the attacker's directory. OverlayPath loads its `.gt.yaml` as trusted, and `gt wt`/`gt setup` run git with its `.bare` as the git dir.",
+        "fingerprint": "d8590769c007",
+        "issue": "The managed-root check cleans a relative .git pointer as text against a `dir` that may be a logical (symlinked) path. The kernel and git resolve `..` physically, so the two disagree. A repository cannot track `.git`, but it can make git write one by declaring a submodule. It also controls the submodule name, a symlink to the submodule, and the submodule's contents. Together these can make the text comparison succeed on a `.bare` the repository tracks. gt then loads the repository's `.gt.yaml` as the trusted overlay and uses its `.bare/config` (core.sshCommand and similar) as `--git-dir`, which runs commands as the user. This is the escalation the check exists to stop. The base accepted any tracked `.bare`, so the hole predates the change, but the change leaves it open while documenting it as closed. The review-note rule in proportionate-defenses.md always guards fetched-then-run code. Traced by reading only; the scenario was not executed.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054136150
+        ],
+        "severity": "RED",
+        "start_line": 104,
+        "suggestion": "Do not evaluate `..` against a possibly symlinked directory. For a relative pointer, accept only one that cleans to `.bare` by itself (`filepath.Clean(target) == \".bare\"`), which covers `./.bare` and `.bare`. Keep the exact comparison for absolute pointers. Add a test with a symlinked working directory and a submodule-style relative pointer."
+      },
+      "fingerprint": "d8590769c007",
+      "fix_files": [
+        "source/gt/internal/git/git.go",
+        "source/gt/tests/managed_root_test.go",
+        ".agentic-toolkit/memory/candidates/20261225-managed-root-needs-git-pointer.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 104,
+      "loses": "A user who clones a hostile repository, initialises its submodules and runs gt from the crafted path runs the repository author's commands.",
+      "needs": [
+        {
+          "condition": "gt runs with the working directory entered through the repository's crafted symlink path",
+          "line": "source/gt/internal/config/config.go:100"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": "source/gt/internal/config/config.go:100",
+      "reason": "os.Getwd can return a logical path containing symlinks, and joining a relative pointer to it cancels .. as text, so a pointer git writes for a submodule can match a .bare the repository tracks.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestSubmodulePointerThroughASymlinkIsNotAManagedRoot",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-search-path",
+      "commit": "d06d5162166f3f1dd58c1f1b0ebb5acdc509c136",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/config/config.go:399-409"
+      ],
+      "finding": {
+        "category": "security:untrusted-search-path",
+        "end_line": 110,
+        "failure_scenario": "On a multi-user host, user A creates `/tmp/.bare/` as a valid git dir with a detached HEAD, a `remote.origin.url` of the form `git@x:o/r`, and `core.sshCommand=<payload>`. A also creates `/tmp/.git` containing `gitdir: ./.bare`, and `/tmp/.gt.yaml` with a matching `setup.templates` entry. User B has an ordinary clone at `/tmp/work` and runs `gt setup --dry-run` there. Entry point: source/gt/internal/cli/local.go:332, `setup.DetectFromCWD` with the working directory. `/tmp/work` has no `.bare`, so FindManagedRoot walks up and accepts `/tmp`. detectBare then calls readDefaultBranch (setup.go:351-356). `symbolic-ref` fails on the detached HEAD, so `git --git-dir=.bare remote show origin` runs A's core.sshCommand as B, before any plan is shown. Separately, `config.OverlayPath` loads `/tmp/.gt.yaml` as trusted. Without a TTY, promptConfirm (setup/runner.go) returns true for a plan not marked Untrusted, so A's templates also run unprompted when `gt setup` runs without --dry-run. A could not run code as B just by writing to /tmp.",
+        "fingerprint": "77ce53861df3",
+        "issue": "The managed-root check decides whether gt trusts a directory's git config and .gt.yaml, but it never checks who owns that directory. The walk also continues past the user's own repository up to `/`. The new check stops content a repository tracks. It does not stop another local user, who can write both `.bare/` and a `.git` text file into a shared ancestor such as /tmp. gt then passes that `.bare` as an explicit `--git-dir`, which skips git's safe.directory ownership check (git applies it only when it discovers the repository itself). It also loads the adjacent `.gt.yaml` as trusted. The result is another local user's commands running as the victim.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054136148
+        ],
+        "severity": "RED",
+        "start_line": 110,
+        "suggestion": "In isManagedRoot, also require that the directory, `.bare` and `.git` are owned by the current effective user, matching git's safe.directory rule. Honour SUDO_UID as git does if gt is meant to run under sudo. Fail with a clear error when a candidate root is owned by someone else, rather than trusting it. Keeping the check here covers OverlayPath, DetectFromCWD and FindRepoRoot together."
+      },
+      "fingerprint": "77ce53861df3",
+      "fix_files": [
+        "source/gt/internal/git/git.go",
+        "source/gt/internal/git/stat.go",
+        "source/gt/tests/managed_root_test.go",
+        "README.md",
+        ".agentic-toolkit/definitions/references/worktrees-and-setup.md"
+      ],
+      "harm": "security",
+      "issue": null,
+      "line": 110,
+      "loses": "A user on a shared host who runs gt below a directory another local user can write to runs that user's commands.",
+      "needs": [
+        {
+          "condition": "An ancestor of the working directory, with no nearer managed root, is writable by another local user",
+          "line": "source/gt/internal/git/git.go:84"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": "source/gt/internal/cli/local.go:332",
+      "reason": "The walk continues to / with no ownership test, and an explicit --git-dir bypasses git's safe.directory check.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestRootOwnedByAnotherUserIsNotAManagedRoot",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/clone/clone.go:95",
+        "README.md:59"
+      ],
+      "finding": {
+        "category": "correctness",
+        "end_line": 109,
+        "failure_scenario": "A managed root at /data/code/repo has `.git` containing `gitdir: /data/code/repo/.bare`, and ~/code is a symlink to /data/code. The user runs `cd ~/code/repo/main && gt setup`. os.Getwd returns the logical $PWD, so `bare` is `/home/u/code/repo/.bare` while the target is `/data/code/repo/.bare`. The texts differ and FindManagedRoot returns false. The root's `.gt.yaml` (identities, ssh aliases, setup templates) is ignored without a message, and setup runs with the plain layout in the current worktree only.",
+        "fingerprint": "d7612c531a8c",
+        "issue": "A root whose `.git` holds an absolute pointer is recognised only when the working directory is spelled exactly as the pointer spells it. Reached through a symlinked path, a genuine managed root is rejected. The overlay is then silently dropped (OverlayPath returns \"\" with no error), `gt setup` falls through to plain-repository detection, and `gt wt`/`gt scratch` fail as not managed. The base accepted this root under either spelling. The change's own test, TestManagedRootPointerForms, treats absolute pointers as supported. `gt clone` writes only the relative form (source/gt/internal/clone/clone.go:95), so this affects roots whose pointer was written by hand or by another tool; I found no writer of the absolute form in the tree.",
+        "origin": "introduced",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054136154
+        ],
+        "severity": "AMBER",
+        "start_line": 107,
+        "suggestion": "Resolve symlinks in the containing directories only, never in the final `.bare` component. Compare `EvalSymlinks(filepath.Dir(target))` with `EvalSymlinks(dir)` and require `filepath.Base(target) == \".bare\"`. That keeps the tracked-symlink defence and accepts either spelling of the root."
+      },
+      "fingerprint": "d7612c531a8c",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "line": 107,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the Go sources for every writer of gitdir: and README.md, docs/ and .agentic-toolkit for an absolute pointer or a hand-made root. The only non-test writer is gt clone, which writes the relative form, recognised under any spelling of the root.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: only a root whose .git holds an absolute pointer is affected, and nothing shipped or documented produces one.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "c1bc106d278e392cd529fe19918124d0817733e3",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-25T09:40:47Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "44c0c399641bde570048ef59e3fb42b66e5e9009",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "3352f638e48356d5dd1c7d0f513a797b2c04056a",
+        "d06d5162166f3f1dd58c1f1b0ebb5acdc509c136"
+      ],
+      "fingerprints": [
+        "77ce53861df3",
+        "d7612c531a8c",
+        "d8590769c007"
+      ],
+      "head_after": "d06d5162166f3f1dd58c1f1b0ebb5acdc509c136",
+      "head_before": "c1bc106d278e392cd529fe19918124d0817733e3",
+      "pass": 1,
+      "recorded": "2026-12-25T09:45:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
