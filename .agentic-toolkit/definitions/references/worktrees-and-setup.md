@@ -18,6 +18,12 @@ The half of gt that runs on a developer's machine: `clone`, `wt`, `scratch`,
   .gt.yaml               # optional per-repo config, NOT committed inside the repo
 ```
 
+A directory is a managed root only when it holds `.bare/` **and** the `.git`
+file pointing at it. `git.FindManagedRoot` is the one check, and every root
+lookup goes through it. A repository can track a `.bare` directory, whose git
+config and sibling `.gt.yaml` gt would run as trusted, but git refuses to track
+a path named `.git`.
+
 Two facts hold the layout together and are easy to break:
 
 - **`clone.Run` sets `core.bare=false` on `.bare` before any worktree exists.**
@@ -86,7 +92,7 @@ it with `cli.ConfigFrom[config.Config](ctx)`. The `config` command group and
   too, because `app.PathsLayout` is the XDG layout); `GT_HOME` relocates it.
   Only `gt config edit` creates it.
 - `.gt.yaml` at the managed root is an overlay, located by `OverlayPath`
-  (walk up from the working directory to the directory holding `.bare/`) and
+  (walk up from the working directory to the managed root) and
   restricted to `OverlayAllow`: `worktree_types`, `ssh`, `setup`, `profiles`,
   `identities`.
   Anything else, `auto_update` included, stops the command.

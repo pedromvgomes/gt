@@ -2,8 +2,6 @@ package tests
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,9 +13,7 @@ import (
 
 func TestSetSSHRemoteRewritesOriginForUser(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	runner := &fakeGitRunner{
 		responses: map[string]git.Result{
 			"--git-dir=.bare remote get-url origin": {
@@ -55,9 +51,7 @@ func TestSetSSHRemoteRewritesOriginForUser(t *testing.T) {
 
 func TestSetSSHRemoteNoOpWhenAlreadyCorrect(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	runner := &fakeGitRunner{
 		responses: map[string]git.Result{
 			"--git-dir=.bare remote get-url origin": {
@@ -91,9 +85,7 @@ func TestSetSSHRemoteNoOpWhenAlreadyCorrect(t *testing.T) {
 
 func TestSetSSHRemoteRejectsHTTPSOrigin(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	runner := &fakeGitRunner{
 		responses: map[string]git.Result{
 			"--git-dir=.bare remote get-url origin": {
@@ -116,9 +108,7 @@ func TestSetSSHRemoteRejectsHTTPSOrigin(t *testing.T) {
 
 func TestSetSSHRemoteFallsBackWithWarning(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	runner := &fakeGitRunner{
 		responses: map[string]git.Result{
 			"--git-dir=.bare remote get-url origin": {
