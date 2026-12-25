@@ -884,9 +884,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:silent-fallback",
+      "check_reason": "The sole non-test writer of a root pointer, clone.go:95, writes the relative form, accepted under any spelling of the root. Nothing writes, shows or recommends an absolute pointer or a hand-made root.",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/clone/clone.go:95",
@@ -938,9 +939,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:trust-boundary",
+      "check_reason": "Same defect as e27bb89cc99b: the same acceptance of an unowned ancestor in FindManagedRoot, with the same attacker, harm and fix. The code alone would not justify waiting; the owner's recorded defer on e27bb89cc99b settles it, and issue 295 covers it.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/git/git.go:75-90",
@@ -991,9 +993,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:untrusted-search-path",
+      "check_reason": "Same defect as e27bb89cc99b: the same acceptance of an unowned ancestor in FindManagedRoot, with the same attacker, harm and fix. The code alone would not justify waiting; the owner's recorded defer on e27bb89cc99b settles it, and issue 295 covers it.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/git/git.go:75-90",
@@ -1042,13 +1045,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cff0f27249f472eae3ce3fca52b59bd99742a115",
-    "pass": 4,
-    "review_base": null,
-    "started": "2026-12-25T10:21:03Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "44c0c399641bde570048ef59e3fb42b66e5e9009",
   "phase": "pr",
   "questions": [
@@ -1202,6 +1199,21 @@
       "pass": 4,
       "recorded": "2026-12-25T10:21:01Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "5aad8131a310",
+        "cd1d21b899d9",
+        "f05956321f45"
+      ],
+      "head_after": "cff0f27249f472eae3ce3fca52b59bd99742a115",
+      "head_before": "cff0f27249f472eae3ce3fca52b59bd99742a115",
+      "pass": 4,
+      "recorded": "2026-12-25T10:22:01Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
