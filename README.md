@@ -595,6 +595,8 @@ Restart your shell (or `exec zsh`) to pick up new completions. If oh-my-zsh has 
 
 ## Development
 
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the code and its invariants, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) says who and what gt trusts.
+
 The Go module lives in `source/gt`:
 
 ```sh
