@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.2.1 - 2026-12-25
+
+### Fixes
+
+- **git:** require the .git pointer file to accept a gt-managed root (#294) (db0991d)
+
 ## v5.2.0 - 2026-12-22
 
 ### Features
