@@ -22,9 +22,7 @@ A directory is a managed root only when it holds `.bare/` **and** the `.git`
 file pointing at it. `git.FindManagedRoot` is the one check, and every root
 lookup goes through it. A repository can track a `.bare` directory, whose git
 config and sibling `.gt.yaml` gt would run as trusted, but git refuses to track
-a path named `.git`. The directory, `.bare/` and `.git` must also all belong to
-the effective user, because another local user can create all three in a shared
-parent such as `/tmp`; the walk continues past a directory that fails this.
+a path named `.git`.
 
 Two facts hold the layout together and are easy to break:
 

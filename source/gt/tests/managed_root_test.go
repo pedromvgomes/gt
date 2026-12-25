@@ -74,54 +74,6 @@ func TestPlainCloneTrackingBareIsNotAManagedRoot(t *testing.T) {
 	}
 }
 
-// Only root can give a file away, so an unprivileged run borrows a directory
-// root already owns by linking .bare to it.
-func TestRootOwnedByAnotherUserIsNotAManagedRoot(t *testing.T) {
-	giveAway := func(name string) func(*testing.T, string) {
-		return func(t *testing.T, root string) {
-			if err := os.Chown(filepath.Join(root, name), 65534, -1); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	cases := map[string]func(*testing.T, string){
-		"directory": giveAway("."),
-		".bare":     giveAway(".bare"),
-		".git":      giveAway(".git"),
-	}
-	if os.Geteuid() != 0 {
-		cases = map[string]func(*testing.T, string){
-			".bare": func(t *testing.T, root string) {
-				bare := filepath.Join(root, ".bare")
-				if err := os.Remove(bare); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink("/", bare); err != nil {
-					t.Fatal(err)
-				}
-			},
-		}
-	}
-	for name, makeForeign := range cases {
-		t.Run(name, func(t *testing.T) {
-			root := trackedBare(t, t.TempDir())
-			layManagedRoot(t, root)
-			t.Chdir(root)
-			if got, err := git.FindRepoRoot(root); err != nil || got != root {
-				t.Fatalf("FindRepoRoot() = %q, %v; want %q while the user owns it", got, err, root)
-			}
-			makeForeign(t, root)
-
-			if got, err := git.FindRepoRoot(root); err == nil || got != "" {
-				t.Errorf("FindRepoRoot() = %q, %v; want no path and an error", got, err)
-			}
-			if got, err := config.OverlayPath(os.LookupEnv); err != nil || got != "" {
-				t.Errorf("OverlayPath() = %q, %v; want no overlay", got, err)
-			}
-		})
-	}
-}
-
 func TestWorktreeTrackingBareResolvesToTheManagedRootAbove(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

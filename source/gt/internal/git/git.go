@@ -59,7 +59,7 @@ func FindRepoRoot(start string) (string, error) {
 	}
 	root, ok := FindManagedRoot(dir)
 	if !ok {
-		return "", errors.New("not inside a gt-managed repository (no .bare directory with a .git file pointing to it, all owned by the current user, found)")
+		return "", errors.New("not inside a gt-managed repository (no .bare directory with a .git file pointing to it found)")
 	}
 	return root, nil
 }
@@ -72,11 +72,6 @@ func FindRepoRoot(start string) (string, error) {
 // Its checkout would then supply the git config and the .gt.yaml overlay gt
 // trusts, and so run commands as the user. Git refuses to track a path named
 // .git, so the pointer is what a repository cannot supply.
-//
-// The directory, .bare and .git must all belong to the effective user. Another
-// local user can create all three in a shared parent such as /tmp, and git
-// skips its own ownership check when given an explicit --git-dir. The walk
-// continues past a directory that fails this.
 func FindManagedRoot(dir string) (string, bool) {
 	for {
 		if isManagedRoot(dir) {
@@ -95,13 +90,9 @@ func isManagedRoot(dir string) bool {
 	if !isDir(bare) {
 		return false
 	}
-	pointer := filepath.Join(dir, ".git")
-	if !ownedByUser(dir) || !ownedByUser(bare) || !ownedByUser(pointer) {
-		return false
-	}
 	// In a plain clone .git is a directory, which fails to read as a file.
 	// #nosec G304 -- fixed name in a directory at or above the working one.
-	content, err := os.ReadFile(pointer)
+	content, err := os.ReadFile(filepath.Join(dir, ".git"))
 	if err != nil {
 		return false
 	}
