@@ -1,9 +1,0 @@
-version: 2
-sources:
-- url: github.com/pedromvgomes/agentic-toolkit.git
-  ref: main
-  sha: 5b860de0fee0f989889ed55096458d80a64edf4a
-- url: github.com/anthropics/skills.git
-  ref: main
-  sha: 6e83444ffacecd38b93d1be8381967de84a427f6
-config_digest: sha256:40347b38ffde710a2d309ae15d504a8cb295bf09f9ef2eb54f481ee2757d5dbc
