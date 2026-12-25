@@ -5,6 +5,7 @@ stacks:
   - github.com/pedromvgomes/agentic-toolkit.git#default.yaml
   - github.com/pedromvgomes/agentic-toolkit.git#serena.yaml
   - github.com/pedromvgomes/agentic-toolkit.git#rtk.yaml
+  - github.com/pedromvgomes/agentic-toolkit.git#repo-review.yaml
 
 platforms:
   - claude
