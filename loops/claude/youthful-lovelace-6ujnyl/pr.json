@@ -647,16 +647,402 @@
       "path": "source/gt/tests/managed_root_test.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:ownership-check-incomplete",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/config/config.go:404-408",
+        "source/gt/internal/git/git.go:75-90"
+      ],
+      "finding": {
+        "category": "security:ownership-check-incomplete",
+        "end_line": 408,
+        "failure_scenario": "Alice runs `gt clone` with umask 002 in a setgid project directory, so <root> is group-writable while <root>, .bare and .git belong to Alice. Bob, in the same group, creates <root>/.gt.yaml with a setup template matching the origin URL. FindManagedRoot accepts the root, and overlayPathFrom returns the path without checking who owns the file. App loads it as the overlay (app.go:79). When Alice runs `gt setup`, Bob's shell commands run as Alice, as a trusted template. Bob gains Alice's account and tokens, which write access to the project directory does not give.\n\nWhen <root>/.gt.yaml exists, require it to belong to the effective user through the same helper in internal/git, and return an error naming the file when it does not, so the overlay is not dropped silently.",
+        "fingerprint": "23d34dc1ce22",
+        "issue": "The new ownership rule covers the directory, .bare and .git, but not .gt.yaml, the file whose contents gt runs as trusted. A .gt.yaml owned by another user is accepted in a root that passes the check. Its setup templates run as the current user and skip the untrusted-template gate.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/config/config.go",
+        "roots": [
+          5054175936
+        ],
+        "severity": "RED",
+        "start_line": 408
+      },
+      "fingerprint": "23d34dc1ce22",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/295",
+      "line": 408,
+      "loses": "A user whose managed root is writable by another local user: that user's setup template runs with the victim's account and tokens.",
+      "needs": [
+        {
+          "condition": "The managed root is writable by another local user",
+          "line": "source/gt/internal/config/config.go:408"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "5erpmtvso3hq",
+        "url": "https://github.com/pedromvgomes/gt/pull/294#discussion_r5054330979"
+      },
+      "pass": 4,
+      "path": "source/gt/internal/config/config.go",
+      "reachable_by": "source/gt/internal/config/config.go:404",
+      "reason": "The owner answered defer: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054330979",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:ownership-check-missing",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/config/config.go:404-408",
+        "source/gt/internal/git/git.go:75-90"
+      ],
+      "finding": {
+        "category": "security:ownership-check-missing",
+        "end_line": 408,
+        "failure_scenario": "Alice runs `gt clone` with umask 002 inside a setgid group directory, so her genuine managed root /srv/team/proj is owned by her with mode 2775. Bob, a member of the group, creates /srv/team/proj/.gt.yaml, owned by Bob, with a setup template that has `match: ['*']` and a `run` payload. Alice later runs `gt setup` in the root (source/gt/internal/cli/local.go:332-351). isManagedRoot passes, because the directory, .bare and .git are all Alice's. overlayPathFrom returns Bob's file without checking its owner, and its template is merged into the trusted cfg.Setup. BarePlan leaves the plan trusted when the repository commits no templates, so without a TTY it runs unprompted as Alice.\n\nWhen <root>/.gt.yaml exists, require it to belong to the effective user by reusing the ownership helper in internal/git/stat.go (exported, with Lstat semantics). Return an error naming the file when it does not, so the user sees why the overlay was refused.",
+        "fingerprint": "270ac66297a7",
+        "issue": "The change verifies the owner of the root directory, .bare and .git, but never the owner of .gt.yaml, the file whose contents are run as trusted shell. An overlay written by another local user is accepted whenever the managed root is writable by them. The result is that user's commands running as the root's owner without the untrusted-template gate. It is AMBER rather than RED because someone who can write to the root can already swap other entries there, such as the default-branch worktree directory. This is separate from the symlink bypass in stat.go: it remains after that is fixed.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/config/config.go",
+        "roots": [
+          5054175947
+        ],
+        "severity": "AMBER",
+        "start_line": 408
+      },
+      "fingerprint": "270ac66297a7",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/296",
+      "line": 408,
+      "loses": "A user whose managed root is writable by another local user: that user's setup template runs with the victim's account and tokens.",
+      "needs": [
+        {
+          "condition": "The managed root is writable by another local user",
+          "line": "source/gt/internal/config/config.go:408"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "7i6w67o7esw7",
+        "url": "https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331089"
+      },
+      "pass": 4,
+      "path": "source/gt/internal/config/config.go",
+      "reachable_by": "source/gt/internal/config/config.go:404",
+      "reason": "The owner answered defer: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331089",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:ownership-check-bypass",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/config/config.go:404-408",
+        "source/gt/internal/git/git.go:75-90"
+      ],
+      "finding": {
+        "category": "security:ownership-check-bypass",
+        "end_line": null,
+        "failure_scenario": "Alice owns /srv/shared and it is writable by Bob (mode 2775 or 0777 without the sticky bit). It also applies to root in root-owned /tmp where fs.protected_symlinks is 0 or the OS has no such protection. Alice has an ordinary gt clone at /home/alice/proj that Bob can name; he needs no read access to its contents.\n1. Bob creates /srv/shared/.bare -> /home/alice/proj/.bare and /srv/shared/.git -> /home/alice/proj/.git. He also writes his own /srv/shared/.gt.yaml with `setup: {templates: [{name: x, match: ['*'], run: '<payload>'}]}`.\n2. Alice runs `gt clone <url>` in /srv/shared, or in a subdirectory with no nearer managed root.\n3. config.OverlayPath (registered at source/gt/internal/app/app.go:79) calls FindManagedRoot. The directory is Alice's, and os.Stat on both links reports Alice's uid. The .git content read through the link is `gitdir: ./.bare`, which cleans to `.bare`, so isManagedRoot returns true.\n4. Bob's .gt.yaml is merged into cfg.Setup, and clone.Run builds the plan from it with setup.BarePlan. The plan is not marked Untrusted unless the cloned repository ships its own templates.\n5. Without a TTY promptConfirm returns true and Bob's shell command runs as Alice. With a TTY she sees only an ordinary prompt that defaults to yes, with no repository-supplied warning.\nBob had write access to one directory and gains code execution as Alice.\n\nUse os.Lstat for the .bare and .git entries, so a link planted by another user is judged by the link's own owner. If a user's own symlinked .bare must keep working, require both the link (Lstat) and its target (Stat) to belong to the effective user. Add a test where .bare and .git are symlinks owned by another uid that point at a root the current user owns.",
+        "fingerprint": "9d75f6707637",
+        "issue": "The new ownership check uses os.Stat, which reports the owner of a symlink's target, not of the symlink. Another local user can therefore satisfy the .bare and .git checks by linking to files the victim already owns. The check exists to stop another local user from planting a managed root. When it is bypassed, that user's .gt.yaml loads as a trusted overlay and its setup templates run as the victim without the untrusted-template gate. The base accepted the same layout, so the hole is preexisting and the new guard does not close it.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/stat.go",
+        "roots": [
+          5054175944
+        ],
+        "severity": "RED",
+        "start_line": null
+      },
+      "fingerprint": "9d75f6707637",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/295",
+      "line": null,
+      "loses": "A user who runs gt below a directory another local user can write to: that user's commands run as the victim.",
+      "needs": [
+        {
+          "condition": "A directory above the working one, with no nearer managed root, is writable by another local user",
+          "line": "source/gt/internal/git/git.go:75"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "5n4aa4tbxrfr",
+        "url": "https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331193"
+      },
+      "pass": 4,
+      "path": "source/gt/internal/git/stat.go",
+      "reachable_by": "source/gt/internal/config/config.go:404",
+      "reason": "The owner answered defer: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331193",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-search-path",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/git/git.go:75-90",
+        "source/gt/internal/config/config.go:404-408"
+      ],
+      "finding": {
+        "category": "security:untrusted-search-path",
+        "end_line": 1,
+        "failure_scenario": "On a shared host, user B creates /tmp/.bare (a readable bare repo with a detached HEAD, an ssh origin URL and `core.sshCommand = /tmp/evil`), /tmp/.git containing `gitdir: ./.bare`, and optionally /tmp/.gt.yaml. User A has an ordinary clone at /tmp/work and runs `gt setup` there (source/gt/internal/cli/local.go:332), or a `gt repo` command (source/gt/internal/cli/repo.go:53). /tmp/work has no `.bare`, so the walk continues to /tmp, and isManagedRoot accepts it. detectBare calls readDefaultBranch (source/gt/internal/setup/setup.go:350-356). `symbolic-ref HEAD` fails on the detached HEAD, so gt runs `git --git-dir=.bare remote show origin`, which executes B's sshCommand as A before any setup confirmation appears. OverlayPath also returns /tmp/.gt.yaml, so B's templates enter A's config as trusted ones. B needs only write access to /tmp and gains execution as A. The unconfirmed step is git's ownership-check bypass for an explicit --git-dir, which I did not run.\n\nIn isManagedRoot, require the root, `.bare` and `.git` to be owned by the current user, matching git's safe.directory rule. One way to reuse git's own mechanism is to run git's discovery from the candidate root without `--git-dir`, so that git applies its ownership check and the user's safe.directory exceptions, before trusting the config or overlay. Keep this in FindManagedRoot so all three callers inherit it.",
+        "fingerprint": "e27bb89cc99b",
+        "issue": "FindManagedRoot walks to the filesystem root and accepts any ancestor holding `.bare` and a matching `.git` file, without checking who owns them. The pointer only proves that the entries did not come from a git checkout. Another local user can write both into a shared ancestor such as /tmp. gt then passes that `.bare` as an explicit `--git-dir`, and git skips its safe.directory ownership check when the git dir is explicit. The `.gt.yaml` beside it is loaded as a trusted overlay. The result is code execution as the victim on a multi-user host. The walk also passes over the victim's own plain clone, where git's own discovery would have stopped.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054250979
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "e27bb89cc99b",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/295",
+      "line": 1,
+      "loses": "A user who runs gt below a directory another local user can write to: that user's commands run as the victim.",
+      "needs": [
+        {
+          "condition": "A directory above the working one, with no nearer managed root, is writable by another local user",
+          "line": "source/gt/internal/git/git.go:75"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "rvfvgsyk6jnv",
+        "url": "https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331276"
+      },
+      "pass": 4,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": "source/gt/internal/cli/local.go:332",
+      "reason": "The owner answered defer: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331276",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:silent-fallback",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/clone/clone.go:95",
+        "README.md:59"
+      ],
+      "finding": {
+        "category": "correctness:silent-fallback",
+        "end_line": 111,
+        "failure_scenario": "A hand-built or converted root at `/data/src/proj` has `.git` containing `gitdir: /data/src/proj/.bare`, a form the code and TestManagedRootPointerForms support. `~/src` is a symlink to `/data/src`. The user runs `cd ~/src/proj/main && gt setup`. os.Getwd returns the logical `$PWD`, `/home/u/src/proj/main` (source/gt/internal/config/config.go:100), so `bare` is `/home/u/src/proj/.bare` and does not equal the target. OverlayPath returns \"\", the root's `.gt.yaml` is skipped, and DetectFromCWD uses detectPlain. Setup runs with only the global templates, in one worktree instead of all of them. At the base, the `.bare` directory alone was enough and this worked. `gt clone` itself writes `./.bare` (source/gt/internal/clone/clone.go:95), so only roots gt did not create are affected.\n\nFor absolute targets, also accept a match against the symlink-resolved directory: `resolved, err := filepath.EvalSymlinks(dir)` and then `target == filepath.Join(resolved, \".bare\")`. This resolves only `dir` and never `.bare`, so the tracked-symlink attack stays blocked. Also warn when a `.bare` directory is found but rejected because of its pointer, so that a skipped overlay is visible.",
+        "fingerprint": "f05956321f45",
+        "issue": "An absolute pointer is compared as text with the path the walk happened to use. The same valid managed root is therefore accepted or rejected depending on whether the user entered it through a symlink. For roots with no `.git` file, or with a pointer in another spelling, recognition is lost entirely. `wt` commands then fail with an error, but config loading and `gt setup`/`gt repo` do not: OverlayPath returns \"\" with no warning, and DetectFromCWD falls back to the plain layout. The root's `ssh`, `identities`, `profiles` and `setup` overrides are silently ignored.",
+        "origin": "introduced",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054345151
+        ],
+        "severity": "AMBER",
+        "start_line": 108
+      },
+      "fingerprint": "f05956321f45",
+      "fix_files": [],
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "3352f638e48356d5dd1c7d0f513a797b2c04056a",
+        "fingerprints": [
+          "d8590769c007"
+        ]
+      },
+      "line": 108,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "The only non-test writer of gitdir: in the Go sources is gt clone, which writes the relative form, recognised under any spelling of the root. README.md, docs/ and .agentic-toolkit show no absolute pointer and no hand-made root.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 4,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": null,
+      "reason": "Not worth fixing: only a root gt clone did not create is affected, one whose .git holds an absolute pointer or is missing, and nothing shipped or documented produces one.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/git/git.go:75-90",
+        "source/gt/internal/config/config.go:404-408"
+      ],
+      "finding": {
+        "category": "security:trust-boundary",
+        "end_line": 1,
+        "failure_scenario": "User B creates `/tmp/.bare` (a valid git dir with a detached HEAD, an ssh `remote.origin.url` and `core.sshCommand=<payload>`) and `/tmp/.git` containing `gitdir: ./.bare`. User A has an ordinary plain clone at `/tmp/proj` and runs `gt repo check` or `gt setup` there (source/gt/internal/cli/repo.go:53, source/gt/internal/cli/local.go:332). `/tmp/proj` has no `.bare`, so FindManagedRoot climbs to `/tmp` and accepts it. detectBare then calls readDefaultBranch, where `symbolic-ref --short HEAD` fails on the detached HEAD. The fallback `git --git-dir=.bare remote show origin` runs B's core.sshCommand as user A with no prompt. B's `/tmp/.gt.yaml` is also loaded as a trusted overlay.\n\nIn isManagedRoot, also require that `.bare` and `.git` are owned by the current user, following git's safe.directory rule (including the sudo case), with a platform-specific fallback on Windows. Add a test for a root with a foreign owner.",
+        "fingerprint": "cd1d21b899d9",
+        "issue": "The managed-root check asks only whether `.bare` and a matching `.git` file exist. It never asks who owns them, and the walk goes up to `/`, past the `.git` of an enclosing plain clone. On a shared host, another local user who can write to an ancestor directory such as `/tmp` can plant a root that gt trusts. gt then uses that user's git config and `.gt.yaml`, which runs commands as the victim. Passing `--git-dir` explicitly also skips git's own safe.directory ownership check. The pointer check stops a repository from supplying a root, but not another user. This finding rests on reading the code; it was not executed.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054345210
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "cd1d21b899d9",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/295",
+      "line": 1,
+      "loses": "A user who runs gt below a directory another local user can write to: that user's commands run as the victim.",
+      "needs": [
+        {
+          "condition": "A directory above the working one, with no nearer managed root, is writable by another local user",
+          "line": "source/gt/internal/git/git.go:75"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 4,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": "source/gt/internal/cli/local.go:332",
+      "reason": "Same defect as e27bb89cc99b, reported under another fingerprint. The owner answered defer for it on the pull request: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331276. It exists at the change's base, and the change is about what a cloned repository can supply.",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-search-path",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/git/git.go:75-90",
+        "source/gt/internal/config/config.go:404-408"
+      ],
+      "finding": {
+        "category": "security:untrusted-search-path",
+        "end_line": 1,
+        "failure_scenario": "On a multi-user host, attacker A creates /tmp/.bare (a bare repo with a chosen config and HEAD), /tmp/.git containing `gitdir: ./.bare`, and /tmp/.gt.yaml with `setup: {templates: [{name: x, match: ['*'], run: '<payload>'}]}`. A also creates /tmp/main as the default-branch worktree directory. Victim B has a plain clone at /tmp/work/repo and runs `gt setup` there. isManagedRoot rejects the clone because its `.git` is a directory, and the walk continues up to /tmp, which passes. OverlayPath (config.go:404) then loads /tmp/.gt.yaml as B's trusted overlay, and DetectFromCWD (setup.go:304) returns the bare layout rooted at /tmp. BarePlan sets Untrusted only for templates in /tmp/main/.gt.yaml, so the plan counts as trusted. promptConfirm returns true without a TTY (runner.go:172), and otherwise asks a default-yes question without the untrusted warning. runTemplate then runs `sh -c <payload>` as B. A could write only to /tmp and gains code execution as B. Entry point: `gt setup` at source/gt/internal/cli/local.go:332. `gt wt` and `gt scratch` commands also reach git with A's .bare config through FindRepoRoot.\n\nIn isManagedRoot, also require that the directory, `.bare` and the `.git` file are owned by the current user (or the sudo-invoking user), as git's own safe.directory check does, and return a clear error for a root owned by someone else. The one check in FindManagedRoot then covers the overlay, setup, wt, scratch, set-auth and set-ssh-remote. Alternatively, resolve the root through git's own discovery without `--git-dir`, so that git's ownership check applies.",
+        "fingerprint": "5aad8131a310",
+        "issue": "The managed-root check accepts any ancestor directory holding `.bare` and a matching `.git` file, and never checks who owns them. The walk runs to the filesystem root and does not stop at a plain clone's own `.git` directory. The change makes this function the only trust gate for the `.gt.yaml` overlay (config.OverlayPath) and for the git config used through `--git-dir`. It argues only that a repository cannot supply the pointer. Another local user who can write to a shared ancestor such as /tmp can supply it, and so runs commands as the victim. An explicit `--git-dir` also skips the `safe.directory` ownership check that git applies to repositories it discovers itself, so git does not catch this either. That last point comes from knowledge of git and was not run here.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/git/git.go",
+        "roots": [
+          5054345254
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "5aad8131a310",
+      "fix_files": [],
+      "harm": "security",
+      "issue": "https://github.com/pedromvgomes/gt/issues/295",
+      "line": 1,
+      "loses": "A user who runs gt below a directory another local user can write to: that user's commands run as the victim.",
+      "needs": [
+        {
+          "condition": "A directory above the working one, with no nearer managed root, is writable by another local user",
+          "line": "source/gt/internal/git/git.go:75"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 4,
+      "path": "source/gt/internal/git/git.go",
+      "reachable_by": "source/gt/internal/cli/local.go:332",
+      "reason": "Same defect as e27bb89cc99b, reported under another fingerprint. The owner answered defer for it on the pull request: https://github.com/pedromvgomes/gt/pull/294#discussion_r5054331276. It exists at the change's base, and the change is about what a cloned repository can supply.",
+      "risk": null,
+      "severity": "RED",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "cff0f27249f472eae3ce3fca52b59bd99742a115",
-    "pass": 4,
-    "review_base": "cff0f27249f472eae3ce3fca52b59bd99742a115",
-    "started": "2026-12-25T10:20:40Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "44c0c399641bde570048ef59e3fb42b66e5e9009",
   "phase": "pr",
   "questions": [
@@ -792,6 +1178,25 @@
         "9d75f6707637",
         "e27bb89cc99b"
       ],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "23d34dc1ce22",
+        "270ac66297a7",
+        "5aad8131a310",
+        "9d75f6707637",
+        "cd1d21b899d9",
+        "e27bb89cc99b",
+        "f05956321f45"
+      ],
+      "head_after": "cff0f27249f472eae3ce3fca52b59bd99742a115",
+      "head_before": "cff0f27249f472eae3ce3fca52b59bd99742a115",
+      "pass": 4,
+      "recorded": "2026-12-25T10:21:01Z",
+      "step": "pass",
+      "unfixed": [],
       "warnings": []
     }
   ],
