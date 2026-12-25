@@ -1,0 +1,17 @@
+{
+  "branch": "claude/youthful-lovelace-6ujnyl",
+  "created": "2026-12-25T09:40:47Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "c1bc106d278e392cd529fe19918124d0817733e3",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-25T09:40:47Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
