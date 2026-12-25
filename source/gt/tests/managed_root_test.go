@@ -116,6 +116,30 @@ func TestWorktreeTrackingBareAsASymlinkIsNotAManagedRoot(t *testing.T) {
 	}
 }
 
+// A repository declaring a submodule gets git to write a relative pointer whose
+// ".." entries cancel to "<dir>/.bare" as text, but not on disk, when dir is
+// reached through a symlink the repository also tracks.
+func TestSubmodulePointerThroughASymlinkIsNotAManagedRoot(t *testing.T) {
+	root := t.TempDir()
+	layManagedRoot(t, root)
+	real := trackedBare(t, filepath.Join(root, "main", "a", "b", "c", "d"))
+	writeGitPointer(t, real, "gitdir: ../../../../../.bare/worktrees/main/modules/x/.bare\n")
+	link := filepath.Join(root, "main", "q", ".bare", "worktrees", "main", "modules", "x")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../../../a/b/c/d", link); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := filepath.EvalSymlinks(link); err != nil || got != real {
+		t.Fatalf("EvalSymlinks(link) = %q, %v; want %q", got, err, real)
+	}
+
+	if got, err := git.FindRepoRoot(link); got == link {
+		t.Errorf("FindRepoRoot() = %q, %v; want the symlinked directory rejected", got, err)
+	}
+}
+
 func TestManagedRootPointerForms(t *testing.T) {
 	root := t.TempDir()
 	layManagedRoot(t, root)

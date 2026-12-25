@@ -14,10 +14,13 @@ untrusted gate. Git refuses to track a path named `.git` at any depth
 (`TestGitRefusesToTrackAGitPointer`), so `isManagedRoot` in `source/gt/internal/git/git.go` also
 requires the `.git` file that `gt clone` writes.
 
-The pointer's target is compared with `<dir>/.bare` as cleaned text. Resolving symlinks or using
-`os.SameFile` reopens the hole: a repository can track `.bare` as a symlink to
-`../.bare/worktrees/main`, which is where its own worktree's `.git` file points
-(`TestWorktreeTrackingBareAsASymlinkIsNotAManagedRoot`).
+The pointer's target is compared as cleaned text, in two forms. A relative target must be `.bare`
+itself, never joined to `<dir>`: `<dir>` may be a symlinked path, so cancelling `..` as text
+disagrees with the filesystem, and the pointer git writes for a declared submodule can then read as
+`<dir>/.bare` (`TestSubmodulePointerThroughASymlinkIsNotAManagedRoot`). An absolute target must equal
+`<dir>/.bare`. Neither is resolved on disk: resolving symlinks or using `os.SameFile` accepts a
+repository that tracks `.bare` as a symlink to `../.bare/worktrees/main`, which is where its own
+worktree's `.git` file points (`TestWorktreeTrackingBareAsASymlinkIsNotAManagedRoot`).
 
 `config.OverlayPath`, `setup.DetectFromCWD` and `git.FindRepoRoot` all go through
 `git.FindManagedRoot`. A separate `.bare` lookup in any of them would bypass the check.

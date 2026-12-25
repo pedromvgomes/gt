@@ -100,13 +100,15 @@ func isManagedRoot(dir string) bool {
 	if !ok {
 		return false
 	}
-	target = strings.TrimSpace(target)
+	target = filepath.Clean(strings.TrimSpace(target))
+	// A relative pointer must name .bare itself: dir may be a symlinked path,
+	// so its ".." entries cannot be cancelled against dir as text. Neither form
+	// is resolved on disk: a repository can track .bare as a symlink to the git
+	// directory its own worktree's pointer names.
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(dir, target)
+		return target == ".bare"
 	}
-	// Compared as text, never resolved: a repository can track .bare as a
-	// symlink to the git directory its own worktree's pointer names.
-	return filepath.Clean(target) == bare
+	return target == bare
 }
 
 func ParseDefaultBranch(remoteShow string) string {
