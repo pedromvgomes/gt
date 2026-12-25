@@ -552,9 +552,7 @@ func TestPruneBranchesReturnsErrorOnPartialFailure(t *testing.T) {
 func makeManagedRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	return root
 }
 

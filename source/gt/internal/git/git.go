@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -49,21 +50,63 @@ func (ExecRunner) Run(ctx context.Context, dir string, args ...string) (Result, 
 	return result, fmt.Errorf("run git %s: %w", strings.Join(args, " "), err)
 }
 
+// FindRepoRoot returns the gt-managed root at or above start, as an absolute
+// path, or an error when there is none.
 func FindRepoRoot(start string) (string, error) {
 	dir, err := filepath.Abs(start)
 	if err != nil {
 		return "", fmt.Errorf("resolve current directory: %w", err)
 	}
+	root, ok := FindManagedRoot(dir)
+	if !ok {
+		return "", errors.New("not inside a gt-managed repository (no .bare directory with a .git file pointing to it found)")
+	}
+	return root, nil
+}
+
+// FindManagedRoot walks up from dir, an absolute path, to the nearest
+// gt-managed root: a directory holding .bare and the .git pointer file that
+// gt clone writes beside it.
+//
+// A .bare directory alone proves nothing, because a repository can track one.
+// Its checkout would then supply the git config and the .gt.yaml overlay gt
+// trusts, and so run commands as the user. Git refuses to track a path named
+// .git, so the pointer is what a repository cannot supply.
+func FindManagedRoot(dir string) (string, bool) {
 	for {
-		if isDir(filepath.Join(dir, ".bare")) {
-			return dir, nil
+		if isManagedRoot(dir) {
+			return dir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("not inside a gt-managed repository (no .bare directory found)")
+			return "", false
 		}
 		dir = parent
 	}
+}
+
+func isManagedRoot(dir string) bool {
+	bare := filepath.Join(dir, ".bare")
+	if !isDir(bare) {
+		return false
+	}
+	// In a plain clone .git is a directory, which fails to read as a file.
+	// #nosec G304 -- fixed name in a directory at or above the working one.
+	content, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	target, ok := strings.CutPrefix(string(content), "gitdir:")
+	if !ok {
+		return false
+	}
+	target = strings.TrimSpace(target)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	// Compared as text, never resolved: a repository can track .bare as a
+	// symlink to the git directory its own worktree's pointer names.
+	return filepath.Clean(target) == bare
 }
 
 func ParseDefaultBranch(remoteShow string) string {

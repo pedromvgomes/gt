@@ -301,7 +301,7 @@ func DetectFromCWD(ctx context.Context, runner git.Runner, cwd string) (Context,
 	if err != nil {
 		return Context{}, fmt.Errorf("resolve current directory: %w", err)
 	}
-	if root, ok := findBareRoot(absCWD); ok {
+	if root, ok := git.FindManagedRoot(absCWD); ok {
 		return detectBare(ctx, runner, root)
 	}
 	return detectPlain(ctx, runner, absCWD)
@@ -345,21 +345,6 @@ func detectPlain(ctx context.Context, runner git.Runner, cwd string) (Context, e
 		RepoName:      name,
 		RepoURL:       repoURL,
 	}, nil
-}
-
-func findBareRoot(start string) (string, bool) {
-	dir := start
-	for {
-		stat, err := os.Stat(filepath.Join(dir, ".bare"))
-		if err == nil && stat.IsDir() {
-			return dir, true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		dir = parent
-	}
 }
 
 func readDefaultBranch(ctx context.Context, runner git.Runner, root string) string {

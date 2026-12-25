@@ -68,9 +68,7 @@ func TestFromBareRootFillsContext(t *testing.T) {
 
 func TestDetectFromCWDBare(t *testing.T) {
 	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	nested := filepath.Join(root, "feature", "x")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)

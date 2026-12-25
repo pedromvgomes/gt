@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pedromvgomes/gt/v5/internal/git"
 	vconfig "go.vipengele.org/config"
 )
 
@@ -92,8 +93,8 @@ func Default() Config {
 }
 
 // OverlayPath returns the path of the .gt.yaml overlay for the working
-// directory: <root>/.gt.yaml, where root is the nearest directory at or above
-// it holding a .bare directory. It returns "" outside a managed root. The root
+// directory: <root>/.gt.yaml, where root is the gt-managed root at or above
+// it (see git.FindManagedRoot). It returns "" outside a managed root. The root
 // is found from the working directory alone; lookup is not consulted.
 func OverlayPath(_ func(string) (string, bool)) (string, error) {
 	wd, err := os.Getwd()
@@ -392,22 +393,17 @@ func ValidateSetup(s Setup) error {
 	return nil
 }
 
-// overlayPathFrom returns <root>/.gt.yaml for the nearest directory at or
-// above dir holding a .bare directory, or "" when there is none. The file
-// itself need not exist; a missing overlay sets nothing.
+// overlayPathFrom returns <root>/.gt.yaml for the gt-managed root at or above
+// dir, or "" when there is none. The file itself need not exist; a missing
+// overlay sets nothing.
 func overlayPathFrom(dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", dir, err)
 	}
-	for {
-		if stat, err := os.Stat(filepath.Join(dir, ".bare")); err == nil && stat.IsDir() {
-			return filepath.Join(dir, ".gt.yaml"), nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", nil
-		}
-		dir = parent
+	root, ok := git.FindManagedRoot(dir)
+	if !ok {
+		return "", nil
 	}
+	return filepath.Join(root, ".gt.yaml"), nil
 }

@@ -168,9 +168,7 @@ func TestMergeProfilesReplacesInPlaceAndAppends(t *testing.T) {
 func managedRoot(t *testing.T, overlay string) string {
 	t.Helper()
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".bare"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	layManagedRoot(t, root)
 	if overlay != "" {
 		if err := os.WriteFile(filepath.Join(root, ".gt.yaml"), []byte(overlay), 0o644); err != nil {
 			t.Fatal(err)
