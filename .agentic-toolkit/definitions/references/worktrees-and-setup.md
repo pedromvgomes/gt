@@ -45,6 +45,21 @@ The default-branch worktree is never touched by `wt list`/`wt nuke` **only
 because it lives outside `cfg.WorktreeTypes`** — no code protects it by name.
 Adding the default branch to the type list would make `nuke` delete it.
 
+## Removing a worktree
+
+`wt rm`, `wt nuke` and `scratch --delete` all decide through `inspect` in
+`internal/worktree/inspect.go` whether a removal loses something. Do not rely on
+the refusal of `git worktree remove` for that. It looks at uncommitted changes
+alone, it follows the user's `status.showUntrackedFiles`, and it refuses every
+worktree with a submodule, so gt passes `--force` for those once `inspect` found
+nothing. A new way to lose work belongs there, not in one command.
+
+- gt never passes a second `--force`: git asks for one only to override
+  `git worktree lock`.
+- The branch to delete is read from the worktree's `HEAD`, not from the
+  directory name. `.bare`'s own `HEAD` is detached and does not name the default
+  branch.
+
 ## The scratch worktree
 
 `<root>/scratch` is the one worktree for work that belongs on no branch.
@@ -61,7 +76,7 @@ state. `--reset` switches a detached scratch to `origin/<default>`, and a
 scratch that is on a branch is reset from a branch chosen at a prompt and ends
 detached there, with the local branch left untouched.
 `--branch` creates it on a new branch chosen at a prompt instead of detached.
-`--delete` removes it and a `scratch` branch. `--no-setup` and `--yes` apply to
+`--delete` removes it, and the branch it is on when that is `scratch`. `--no-setup` and `--yes` apply to
 the setup templates run in the new worktree (`setup.RunInNewWorktree`).
 
 `nuke` never collects it, since `scratch` is outside `cfg.WorktreeTypes`;

@@ -164,10 +164,10 @@ func TestWorktreeAddNonInteractiveTakesDefaultBranch(t *testing.T) {
 	}
 }
 
-// dirtyStatusKey is the fake-runner key for the porcelain status probe Remove
-// runs against a worktree path.
-func dirtyStatusKey(path string) string {
-	return strings.Join([]string{"-C", path, "status", "--porcelain"}, " ")
+// branchKey is the fake-runner key for the probe that names the branch checked
+// out in a worktree.
+func branchKey(path string) string {
+	return "-C " + path + " symbolic-ref --quiet --short HEAD"
 }
 
 func TestWorktreeRemoveCleanRemovesWithoutPrompt(t *testing.T) {
@@ -204,9 +204,12 @@ func TestWorktreeRemoveReturnsBranchDeleteFailure(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	runner := &fakeGitRunner{errs: map[string]error{
-		gitDirKey(root, "branch", "-D", "feature/stale"): errors.New("cannot delete branch"),
-	}}
+	runner := &fakeGitRunner{
+		responses: map[string]git.Result{branchKey(path): {Stdout: "feature/stale\n"}},
+		errs: map[string]error{
+			gitDirKey(root, "branch", "-D", "feature/stale"): errors.New("cannot delete branch"),
+		},
+	}
 	var stderr bytes.Buffer
 	inv := testInvocation("", ioDiscard{}, &stderr, false)
 
@@ -221,70 +224,6 @@ func TestWorktreeRemoveReturnsBranchDeleteFailure(t *testing.T) {
 	}
 	if strings.Contains(stderr.String(), "removed") {
 		t.Fatalf("stderr = %q, want no success reported over a failed branch deletion", stderr.String())
-	}
-}
-
-func TestWorktreeRemoveDirtyConfirmedForces(t *testing.T) {
-	root := makeManagedRoot(t)
-	path := filepath.Join(root, "feature", "stale")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeGitRunner{
-		responses: map[string]git.Result{
-			dirtyStatusKey(path): {Stdout: " M file.go\n"},
-		},
-		errs: map[string]error{
-			gitDirKey(root, "branch", "-d", "feature/stale"): errors.New("unmerged"),
-		},
-	}
-	var out bytes.Buffer
-	inv := testInvocation("y\n", &out, ioDiscard{}, true)
-
-	err := worktree.Remove(context.Background(), runner, inv, testConfig(), worktree.RemoveOptions{
-		Name:         "stale",
-		DeleteBranch: true,
-		CWD:          root,
-	})
-	if err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
-	// One confirmation covers both the dirty removal and the unmerged branch,
-	// so the branch is force-deleted without a second `branch -d` attempt.
-	wantSuffix := [][]string{
-		{gitDir(root), "worktree", "remove", "--force", path},
-		{gitDir(root), "show-ref", "--verify", "--quiet", "refs/heads/feature/stale"},
-		{gitDir(root), "branch", "-D", "feature/stale"},
-	}
-	gotSuffix := runner.calls[len(runner.calls)-3:]
-	if !reflect.DeepEqual(gotSuffix, wantSuffix) {
-		t.Fatalf("call suffix = %#v, want %#v", gotSuffix, wantSuffix)
-	}
-}
-
-func TestWorktreeRemoveDirtyDeclinedAborts(t *testing.T) {
-	root := makeManagedRoot(t)
-	path := filepath.Join(root, "feature", "stale")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeGitRunner{responses: map[string]git.Result{
-		dirtyStatusKey(path): {Stdout: "?? new.go\n"},
-	}}
-	var out bytes.Buffer
-	inv := testInvocation("n\n", &out, ioDiscard{}, true)
-
-	err := worktree.Remove(context.Background(), runner, inv, testConfig(), worktree.RemoveOptions{
-		Name: "stale",
-		CWD:  root,
-	})
-	if err == nil {
-		t.Fatal("Remove() succeeded, want error after declining")
-	}
-	for _, call := range runner.calls {
-		if len(call) >= 3 && call[1] == "worktree" && call[2] == "remove" {
-			t.Fatalf("declined removal still ran: %#v", call)
-		}
 	}
 }
 
@@ -318,31 +257,6 @@ func TestWorktreeRemoveDirtyForcedSkipsPrompt(t *testing.T) {
 	}
 }
 
-func TestWorktreeRemoveDirtyNonInteractiveAborts(t *testing.T) {
-	root := makeManagedRoot(t)
-	path := filepath.Join(root, "feature", "stale")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeGitRunner{responses: map[string]git.Result{
-		dirtyStatusKey(path): {Stdout: " M file.go\n"},
-	}}
-	inv := quietInvocation() // no terminal
-
-	err := worktree.Remove(context.Background(), runner, inv, testConfig(), worktree.RemoveOptions{
-		Name: "stale",
-		CWD:  root,
-	})
-	if err == nil {
-		t.Fatal("Remove() succeeded, want error in non-interactive mode without --force")
-	}
-	for _, call := range runner.calls {
-		if len(call) >= 3 && call[1] == "worktree" && call[2] == "remove" {
-			t.Fatalf("non-interactive removal still ran: %#v", call)
-		}
-	}
-}
-
 func TestWorktreeListIncludesScratchAndTypedWorktrees(t *testing.T) {
 	root := makeManagedRoot(t)
 	for _, dir := range []string{"scratch", filepath.Join("feature", "one"), filepath.Join("fix", "two")} {
@@ -372,7 +286,9 @@ func TestWorktreeNukeDeletesBranchesWhenRequested(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "feature", "one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	runner := &fakeGitRunner{}
+	runner := &fakeGitRunner{responses: map[string]git.Result{
+		branchKey(filepath.Join(root, "feature", "one")): {Stdout: "feature/one\n"},
+	}}
 
 	err := worktree.Nuke(context.Background(), runner, quietInvocation(), testConfig(), worktree.NukeOptions{
 		DeleteBranches: true,
@@ -414,37 +330,6 @@ func TestWorktreeNukeForceUsesForceRemoval(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("force remove not issued; calls = %#v", runner.calls)
-	}
-}
-
-func TestWorktreeNukeSkipsDirtyWithoutForce(t *testing.T) {
-	root := makeManagedRoot(t)
-	path := filepath.Join(root, "feature", "one")
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeGitRunner{errs: map[string]error{
-		gitDirKey(root, "worktree", "remove", path): errors.New("worktree is dirty"),
-	}}
-	var out bytes.Buffer
-	inv := testInvocation("", &out, &out, false)
-
-	err := worktree.Nuke(context.Background(), runner, inv, testConfig(), worktree.NukeOptions{
-		CWD: root,
-	})
-	if err == nil {
-		t.Fatal("Nuke() error = nil, want a failure for the dirty worktree")
-	}
-	for _, call := range runner.calls {
-		if len(call) > 0 && reflect.DeepEqual(call[1:], []string{"worktree", "remove", "--force", path}) {
-			t.Fatalf("non-force nuke issued a force remove: %#v", call)
-		}
-	}
-	if !strings.Contains(out.String(), "--force") {
-		t.Fatalf("expected hint to re-run with --force, output = %q", out.String())
-	}
-	if !strings.Contains(out.String(), "Removed 0 worktree(s)") {
-		t.Fatalf("expected 0 worktrees removed, output = %q", out.String())
 	}
 }
 

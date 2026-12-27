@@ -10,6 +10,7 @@ import (
 
 	"github.com/pedromvgomes/gt/v5/internal/git"
 	"github.com/pedromvgomes/gt/v5/internal/setup"
+	"github.com/pedromvgomes/gt/v5/internal/worktree"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -153,10 +154,20 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	if err != nil {
 		return err
 	}
-	_, onBranch := currentBranch(ctx, runner, path)
-	if !onBranch {
+	// Only a branch the user chose with --branch is asked about.
+	if _, onBranch := worktree.CheckedOutBranch(ctx, runner, path); !onBranch {
+		left, err := worktree.UnkeptCommits(ctx, runner, path)
+		if err != nil {
+			return err
+		}
 		if _, err := runner.Run(ctx, "", "-C", path, "switch", "--detach", "origin/"+defaultBranch); err != nil {
 			return err
+		}
+		if len(left) > 0 {
+			// Written directly: inv.Warning prints nothing under --quiet, and the
+			// reset succeeds.
+			_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
+				fmt.Sprintf("Left %d commit(s) that are on no branch. To keep them: git branch <name> %s", len(left), left[0])))
 		}
 		inv.Success("Scratch reset to origin/%s", defaultBranch)
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "\nLocation: %s\n", path)
@@ -188,15 +199,8 @@ func deleteScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation,
 	if !isDir(path) {
 		return errors.New("scratch worktree does not exist")
 	}
-	if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "remove", path); err != nil {
+	if err := worktree.RemoveScratch(ctx, runner, inv, root, path); err != nil {
 		return err
-	}
-	if exists, err := localBranchExists(ctx, runner, root, "scratch"); err != nil {
-		return err
-	} else if exists {
-		if _, err := runner.Run(ctx, "", gitDir(root), "branch", "-D", "scratch"); err != nil {
-			return err
-		}
 	}
 	inv.Success("Scratch worktree removed")
 	return nil
@@ -237,24 +241,6 @@ func resolveDefaultBranch(ctx context.Context, runner git.Runner, root string) (
 		return branch, nil
 	}
 	return "main", nil
-}
-
-// currentBranch returns the branch checked out in the worktree at path, and
-// whether there is one. symbolic-ref fails on a detached HEAD, which is how
-// scratch is created; `gt scratch --branch` puts it on a branch of the user's
-// choosing, which a reset has to keep rather than replace.
-func currentBranch(ctx context.Context, runner git.Runner, path string) (string, bool) {
-	result, err := runner.Run(ctx, "", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil {
-		return "", false // [lydite:exclude_from_mutation][the string is discarded: every caller reads it only when the bool is true]
-	}
-	branch := strings.TrimSpace(result.Stdout)
-	return branch, branch != ""
-}
-
-func localBranchExists(ctx context.Context, runner git.Runner, root, branch string) (bool, error) {
-	_, err := runner.Run(ctx, "", gitDir(root), "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	return err == nil, nil
 }
 
 func remoteRefExists(ctx context.Context, runner git.Runner, root, branch string) (bool, error) {

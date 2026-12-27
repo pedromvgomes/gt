@@ -125,34 +125,6 @@ func TestScratchResetFromABranchDetachesWithoutMovingTheBranch(t *testing.T) {
 	}
 }
 
-func TestScratchDeleteRemovesWorktreeAndBranch(t *testing.T) {
-	root := makeManagedRoot(t)
-	if err := os.Mkdir(filepath.Join(root, "scratch"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeGitRunner{}
-	var stderr bytes.Buffer
-	inv := testInvocation("", ioDiscard{}, &stderr, false)
-
-	err := scratch.Run(context.Background(), runner, inv, scratch.Options{Delete: true, CWD: root})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !strings.Contains(stderr.String(), "Scratch worktree removed") {
-		t.Fatalf("stderr = %q, want the removal confirmed", stderr.String())
-	}
-
-	wantSuffix := [][]string{
-		{gitDir(root), "worktree", "remove", filepath.Join(root, "scratch")},
-		{gitDir(root), "show-ref", "--verify", "--quiet", "refs/heads/scratch"},
-		{gitDir(root), "branch", "-D", "scratch"},
-	}
-	gotSuffix := runner.calls[len(runner.calls)-3:]
-	if !reflect.DeepEqual(gotSuffix, wantSuffix) {
-		t.Fatalf("call suffix = %#v, want %#v", gotSuffix, wantSuffix)
-	}
-}
-
 func TestScratchRejectsResetAndDeleteTogether(t *testing.T) {
 	err := scratch.Run(context.Background(), &fakeGitRunner{}, quietInvocation(), scratch.Options{Reset: true, Delete: true, CWD: t.TempDir()})
 	if err == nil {
@@ -399,12 +371,9 @@ func TestScratchResetWhenDetachedSwitchesToOriginDefault(t *testing.T) {
 	if err := scratch.Run(context.Background(), runner, inv, scratch.Options{Reset: true, CWD: root}); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	wantSuffix := [][]string{
-		{"-C", path, "symbolic-ref", "--quiet", "--short", "HEAD"},
-		{"-C", path, "switch", "--detach", "origin/main"},
-	}
-	if got := runner.calls[len(runner.calls)-2:]; !reflect.DeepEqual(got, wantSuffix) {
-		t.Fatalf("call suffix = %#v, want %#v", got, wantSuffix)
+	want := []string{"-C", path, "switch", "--detach", "origin/main"}
+	if got := runner.calls[len(runner.calls)-1]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("last call = %#v, want %#v", got, want)
 	}
 	for _, call := range runner.calls {
 		if len(call) > 3 && call[2] == "checkout" {

@@ -121,8 +121,8 @@ func newWorktreeAddCommand() *spec.Command {
 
 func newWorktreeRemoveCommand() *spec.Command {
 	var (
-		branch = spec.BoolFlag("branch", "also delete the local branch", spec.Shorthand("b"))
-		force  = spec.BoolFlag("force", "remove without prompting, even with uncommitted changes", spec.Shorthand("f"))
+		branch = spec.BoolFlag("branch", "also delete the local branch checked out in it", spec.Shorthand("b"))
+		force  = spec.BoolFlag("force", "remove without prompting, even when that loses uncommitted changes or commits", spec.Shorthand("f"))
 	)
 	return &spec.Command{
 		Name:    "rm",
@@ -170,8 +170,8 @@ func newWorktreeListCommand() *spec.Command {
 
 func newWorktreeNukeCommand() *spec.Command {
 	var (
-		branches = spec.BoolFlag("branches", "also delete corresponding local branches", spec.Shorthand("b"))
-		force    = spec.BoolFlag("force", "force removal, discarding uncommitted changes in dirty worktrees", spec.Shorthand("f"))
+		branches = spec.BoolFlag("branches", "also delete the local branches checked out in them", spec.Shorthand("b"))
+		force    = spec.BoolFlag("force", "remove even the worktrees that hold uncommitted changes or commits found nowhere else", spec.Shorthand("f"))
 	)
 	return &spec.Command{
 		Name:    "nuke",
@@ -219,7 +219,7 @@ func newWorktreePruneBranchesCommand() *spec.Command {
 func newScratchCommand() *spec.Command {
 	var (
 		reset   = spec.BoolFlag("reset", "reset scratch to origin's default branch, or to a chosen branch when scratch is on one", spec.Shorthand("r"))
-		del     = spec.BoolFlag("delete", "remove the scratch worktree and scratch branch", spec.Shorthand("d"))
+		del     = spec.BoolFlag("delete", "remove the scratch worktree, and its branch when that is called scratch", spec.Shorthand("d"))
 		branch  = spec.BoolFlag("branch", "create scratch on a new branch chosen at a prompt instead of detached")
 		noSetup = spec.BoolFlag("no-setup", "skip the repo's .gt.yaml setup templates")
 		yes     = spec.BoolFlag("yes", "skip the setup confirmation prompt")

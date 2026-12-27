@@ -89,15 +89,24 @@ Create a typed worktree and branch, for example `gt wt add feature/new-thing --f
 
 ### `gt wt rm [--branch] [--force] <name>`
 
-Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the matching local branch.
+Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and the default branch is never deleted.
 
-Before removing, gt checks whether the worktree has uncommitted changes (any `git status --porcelain` output — staged, unstaged, or untracked):
+Before removing, gt looks for what exists nowhere else:
 
-- A **clean** worktree is removed without prompting.
-- A **dirty** worktree prompts for confirmation in an interactive terminal (`Force delete and lose them? [y/N]`); answering no aborts with a non-zero exit and leaves the worktree untouched.
-- In a non-interactive session (no TTY) a dirty worktree aborts with an error instead of prompting — pass `--force`/`-f` to remove it anyway.
+- uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says, in the worktree and in its submodules;
+- commits on a detached `HEAD` that no branch or tag reaches;
+- commits and stashes in a submodule that are on none of its remotes, since a worktree has its own copy of each submodule's repository;
+- another worktree inside this one, for example below an ignored `.claude/worktrees/`.
 
-`--force`/`-f` skips the dirty check entirely and removes without prompting (use it in scripts and CI). A confirmed or forced removal also covers `--branch` deletion of an unmerged branch, so you are asked at most once.
+Then:
+
+- With none of them the worktree is removed without prompting. **Ignored files are deleted with it and not mentioned**, such as build output or a `.env`.
+- Otherwise gt names what it found and asks in an interactive terminal (`Force delete and lose them? [y/N]`); answering no aborts with a non-zero exit and leaves the worktree untouched.
+- Without a terminal it aborts with an error instead — pass `--force`/`-f` to remove it anyway.
+
+`--force`/`-f` skips the checks and removes without prompting (use it in scripts and CI). A confirmed or forced removal also covers `--branch`, so you are asked at most once. Without either, `--branch` asks before it deletes a branch that holds the only copy of a commit, and keeps it when there is no terminal.
+
+A worktree locked with `git worktree lock` is never removed, not even with `--force`: gt shows the reason for the lock, and `git worktree unlock` releases it.
 
 ### `gt wt list`
 
@@ -105,7 +114,7 @@ List typed worktrees and the scratch worktree, including the latest commit summa
 
 ### `gt wt nuke [--branches] [--force]`
 
-Remove all typed worktrees. Worktrees with uncommitted changes are skipped with a warning unless `--force`/`-f` is given, which removes them and discards those changes. With `--branches`/`-b`, force-delete the corresponding local branches. The scratch worktree is never removed and gt says it was kept.
+Remove all typed worktrees. A worktree in which [`gt wt rm`](#gt-wt-rm---branch---force-name) would ask is kept with a warning that says why, unless `--force`/`-f` is given, and a locked one is always kept. With `--branches`/`-b`, force-delete the local branches checked out in the removed worktrees, unpushed commits included. The scratch worktree is never removed and gt says it was kept.
 
 ### `gt wt prune-branches [--dry-run|-n]`
 
@@ -115,9 +124,9 @@ Delete local branches that do not have an active worktree, while preserving `mai
 
 Manage the top-level scratch worktree at `<root>/scratch`, the place for work that belongs on no feature branch. `gt clone` creates it detached at `origin/<default-branch>`, so nothing done there can land on a branch by accident; on a clone made without one, `gt scratch` creates it, and when it already exists prints its current commit. An existing scratch worktree is never reset implicitly, since it may hold uncommitted work. `gt wt nuke` and `gt wt prune-branches` keep it.
 
-- `--reset` switches a detached scratch to the current `origin/<default-branch>`. A scratch that is on a branch is reset from a branch chosen at a prompt, and ends detached at that branch's `origin` tip; the local branch is left where it was.
+- `--reset` switches a detached scratch to the current `origin/<default-branch>`, and names any commits made there that are on no branch, with the command that keeps them. A scratch that is on a branch is reset from a branch chosen at a prompt, and ends detached at that branch's `origin` tip; the local branch is left where it was.
 - `--branch` creates scratch on a new branch chosen at a prompt instead of detached.
-- `--delete` removes it plus the local `scratch` branch.
+- `--delete` removes it, and the branch it is on when that is called `scratch`. It asks as `gt wt rm --branch` does, and without a terminal it keeps a scratch that holds the only copy of something.
 - `--no-setup` skips the repository's own committed setup templates for the new worktree, and `--yes` skips their confirmation prompt.
 
 ### `gt shell-init <bash|zsh|fish>`
