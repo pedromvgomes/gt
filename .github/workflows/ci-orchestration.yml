@@ -64,7 +64,7 @@ jobs:
 
   preflight:
     needs: [attest]
-    if: needs.attest.outputs.validated != 'true'
+    if: "needs.attest.outputs.validated != 'true'"
     uses: ./.github/workflows/ci-preflight.yml
     # `inherit` rather than an enumerated `secrets:` block, and semgrep's
     # secrets-inherit rule is answered rather than silenced: gt renders this
@@ -85,7 +85,7 @@ jobs:
 
   build:
     needs: [attest, preflight]
-    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'"
     uses: ./.github/workflows/ci-build.yml
     # `inherit` rather than an enumerated `secrets:` block, and semgrep's
     # secrets-inherit rule is answered rather than silenced: gt renders this
@@ -106,7 +106,7 @@ jobs:
 
   test:
     needs: [attest, build, preflight]
-    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'"
     uses: ./.github/workflows/ci-test.yml
     # `inherit` rather than an enumerated `secrets:` block, and semgrep's
     # secrets-inherit rule is answered rather than silenced: gt renders this
