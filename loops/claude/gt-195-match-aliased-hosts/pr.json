@@ -2795,12 +2795,17 @@
       "severity": "AMBER",
       "test": "none, a document",
       "tracked": null
-    }
-  ],
-  "max": 5,
-  "open": {
-    "findings": {
-      "007b2e30ff2d": {
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:upgrade-contract",
+      "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "correctness:upgrade-contract",
         "failure_scenario": "The user's global config has a template with `match: [\"github.com:me/*\", \"github.com:*\"]` and a profile `personal` with `match: [\"github.com:*\"]`. Work repositories are cloned through `github-work`, and there is no `github-work:*` profile because until now nothing matched those clones. After upgrading, `gt clone git@github-work:acme/app.git` (source/gt/internal/cli/local.go:51 -> clone.Run) reaches BarePlan -> Select, where sshalias.URLs adds `git@github.com:acme/app.git`. The personal template now runs in the work checkout, and without a prompt when stdin is not a TTY, because global templates are trusted. ResolveProfile likewise exports the personal CODEX_HOME/CLAUDE_CONFIG_DIR into the work .envrc. The note tells this user to act only if an alias profile comes after a broad one, so they conclude nothing needs changing.",
         "fingerprint": "007b2e30ff2d",
@@ -2813,20 +2818,50 @@
         "severity": "AMBER",
         "start_line": 541
       },
-      "0ad35f960237": {
-        "category": "correctness:producer-consumer-mismatch",
-        "failure_scenario": "The config has `user_aliases: {work: {github.com: \" github-work\"}}`, which ValidateSSH accepts because it only rejects aliases that are empty after trimming. `gt set-ssh-remote` without `--user` (source/gt/internal/cli/local.go:301) calls setssh.Run -> ResolveAlias, takes the single-user case and gets `\" github-work\"`. It runs `git remote set-url origin \"git@ github-work:acme/app.git\"` and reports success. Later fetches fail on the malformed host. sshalias.URLs also does not match it, because it compares the untrimmed host `\" github-work\"` with the trimmed alias.",
-        "fingerprint": "0ad35f960237",
-        "issue": "The new hostsOf trims configured aliases when mapping an alias back to its host, and the new test uses `\" github-work\"` as a user alias. The forward path in ResolveAlias still returns the user_aliases value untrimmed, here and in promptForUserAlias, while its host_aliases and --user branches trim. A padded alias therefore passes validation and is written into origin with a space in the host. The value comes from the user's own config (`ssh.user_aliases`, declared at source/gt/internal/config/config.go:62), so the writer already controls the remote. The question is whether to close the gap at this return.",
-        "origin": "preexisting",
-        "path": "source/gt/internal/clone/clone.go",
-        "roots": [
-          5065834636
-        ],
-        "severity": "AMBER",
-        "start_line": 1
+      "fingerprint": "007b2e30ff2d",
+      "fix_files": [
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "47c048354d16cb9c8c9e2f0aef94d8b20792ada9",
+        "fingerprints": [
+          "f0f6246ff7dd",
+          "cf8f42b59c8c",
+          "ef6552fc30f1",
+          "4714e9482803"
+        ]
       },
-      "293a1b3cf403": {
+      "line": 541,
+      "loses": "templates and credentials of one account in another's clone",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "README.md",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The upgrade note covered one case of the wider match.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:silent-credential-fallback",
+      "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "security:silent-credential-fallback",
         "failure_scenario": "~/.ssh/config has `Host gh-work` / `Hostname github.com`, and the gt config lists profile `work` (match `github.com:acme/*`) and then profile `personal` (match `*`). The origin is `git@gh-work:acme/app.git`. The user, or a coding agent in a sandbox that denies reads of ~/.ssh, runs `gt set-auth --yes` (entry: source/gt/internal/cli/local.go:271, then setauth.go:121, profile.go:59). os.Open fails with a permission error and configured() returns it (sshconfig.go:49-54). configuredHost ignores it and returns the alias, so URLs yields only the aliased URL. `work` does not match and `personal` does. The .envrc that correctly pinned the work account is overwritten with the personal one. If there is no catch-all, the profile's exports are removed and tools use the ambient account. The output never says the SSH config could not be read. A scanner error on a line over 64 KiB takes the same path.",
         "fingerprint": "293a1b3cf403",
@@ -2839,7 +2874,88 @@
         "severity": "AMBER",
         "start_line": 74
       },
-      "52d8b95c987a": {
+      "fingerprint": "293a1b3cf403",
+      "fix_files": [
+        "source/gt/internal/sshalias/sshalias.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 74,
+      "loses": "the wrong account's credentials with nothing said",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "A read error was taken for no alias.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnUnreadableSSHConfigIsAnErrorOnlyWhereItIsNeeded",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:producer-consumer-mismatch",
+      "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:producer-consumer-mismatch",
+        "failure_scenario": "The config has `user_aliases: {work: {github.com: \" github-work\"}}`, which ValidateSSH accepts because it only rejects aliases that are empty after trimming. `gt set-ssh-remote` without `--user` (source/gt/internal/cli/local.go:301) calls setssh.Run -> ResolveAlias, takes the single-user case and gets `\" github-work\"`. It runs `git remote set-url origin \"git@ github-work:acme/app.git\"` and reports success. Later fetches fail on the malformed host. sshalias.URLs also does not match it, because it compares the untrimmed host `\" github-work\"` with the trimmed alias.",
+        "fingerprint": "0ad35f960237",
+        "issue": "The new hostsOf trims configured aliases when mapping an alias back to its host, and the new test uses `\" github-work\"` as a user alias. The forward path in ResolveAlias still returns the user_aliases value untrimmed, here and in promptForUserAlias, while its host_aliases and --user branches trim. A padded alias therefore passes validation and is written into origin with a space in the host. The value comes from the user's own config (`ssh.user_aliases`, declared at source/gt/internal/config/config.go:62), so the writer already controls the remote. The question is whether to close the gap at this return.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065834636
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "0ad35f960237",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "origin is set to a host that does not exist",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:301",
+      "reason": "Two of the paths did not trim the alias.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestResolveAliasTrimsAUserAlias",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:parsing",
+      "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "correctness:parsing",
         "failure_scenario": "`~/.ssh/config` contains `Host gitlab` with `Hostname %h.corp.example`, a form ssh_config(5) supports, and the gt profile `work` has `match: [\"gitlab.corp.example:team/*\"]`. For a clone whose origin is `git@gitlab:team/app.git`, `gt set-auth` calls ResolveProfile -> sshalias.URLs -> configuredHost, which returns `%h.corp.example`. The candidate is `git@%h.corp.example:team/app.git`, so the profile does not match. The .envrc is written without the work credential directory and no warning is shown, although ssh connects correctly. `Hostname github.com # work account` fails the same way, giving the host `github.com # work account`.",
         "fingerprint": "52d8b95c987a",
@@ -2851,61 +2967,35 @@
         ],
         "severity": "AMBER",
         "start_line": 1
-      }
-    },
-    "head": "47c048354d16cb9c8c9e2f0aef94d8b20792ada9",
-    "locks": {
-      "007b2e30ff2d": {
-        "category": "correctness:upgrade-contract",
-        "finding": "yes",
-        "harm": "silent",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
       },
-      "0ad35f960237": {
-        "category": "correctness:producer-consumer-mismatch",
-        "finding": "yes",
-        "harm": "silent",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "preexisting",
-        "severity": "AMBER"
-      },
-      "293a1b3cf403": {
-        "category": "security:silent-credential-fallback",
-        "finding": "yes",
-        "harm": "security",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "52d8b95c987a": {
-        "category": "correctness:parsing",
-        "finding": "yes",
-        "harm": "silent",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      }
-    },
-    "pass": 2,
-    "review_base": "5f23bfb8a4e56aea46755c6245054013c1fed282",
-    "started": "2026-12-27T10:42:14Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-27T10:51:19Z",
-        "errors": [
-          "the worktree holds changes no commit accounts for: M source/gt/internal/sshalias/sshalias.go"
-        ],
-        "head": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5"
-      }
-    ]
-  },
+      "fingerprint": "52d8b95c987a",
+      "fix_files": [
+        "source/gt/internal/sshalias/sshconfig.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a profile skipped with nothing said",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/sshalias/sshconfig.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The Hostname was taken as raw text.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestURLsAddTheHostAnAliasStandsFor",
+      "tracked": null
+    }
+  ],
+  "max": 5,
+  "open": null,
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
   "steps": [
@@ -2928,6 +3018,31 @@
       "head_before": "5f23bfb8a4e56aea46755c6245054013c1fed282",
       "pass": 1,
       "recorded": "2026-12-27T10:41:48Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+        "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2"
+      ],
+      "fingerprints": [
+        "007b2e30ff2d",
+        "0ad35f960237",
+        "293a1b3cf403",
+        "52d8b95c987a"
+      ],
+      "head_after": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
+      "head_before": "47c048354d16cb9c8c9e2f0aef94d8b20792ada9",
+      "other_commits": [
+        {
+          "commit": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
+          "reason": "refactor(sshalias): return the lookup's error in one place"
+        }
+      ],
+      "pass": 2,
+      "recorded": "2026-12-27T10:51:39Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
