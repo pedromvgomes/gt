@@ -306,6 +306,7 @@ func TestFleetCheckReportsDriftWithoutCountingItAsASweepFailure(t *testing.T) {
 func TestFleetSyncOpensPRsWithoutSuggestingASyncOrFailing(t *testing.T) {
 	gh := fleetRepoListGH("o/drift")
 	gh.responses["pr list --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+	gh.responses["pr edit https://github.com/o/drift/pull/1"] = ""
 	deps := gtcli.Deps{GH: gh, Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}}}
 
 	got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
@@ -318,23 +319,33 @@ func TestFleetSyncOpensPRsWithoutSuggestingASyncOrFailing(t *testing.T) {
 }
 
 // The pull request is where a fleet-wide major upgrade is approved, so the
-// notice has to be in it, and only for a major.
+// notice has to be in it, whether it is new or already open.
 func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
-	for recorded, want := range map[string]bool{"5.2.1": true, "6.0.0": false} {
-		gh := fleetRepoListGH("o/drift")
-		gh.responses["pr list --repo o/drift"] = ""
-		gh.responses["pr create --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
-		deps := gtcli.Deps{Version: "6.1.0", GH: gh,
-			Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
+	const url = "https://github.com/o/drift/pull/1"
+	for _, tc := range []struct {
+		name, recorded, open, call string
+		want                       bool
+	}{
+		{"new pull request", "5.2.1", "", "pr create", true},
+		{"already open", "5.2.1", url + "\n", "pr edit " + url, true},
+		{"same major", "6.0.0", "", "pr create", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := fleetRepoListGH("o/drift")
+			gh.responses["pr list --repo o/drift"] = tc.open
+			gh.responses[tc.call] = url + "\n"
+			deps := gtcli.Deps{Version: "6.1.0", GH: gh,
+				Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: tc.recorded}}
 
-		got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
+			got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
 
-		if got.code != vcli.ExitOK {
-			t.Fatalf("exit = %d, want %d; stderr = %q", got.code, vcli.ExitOK, got.stderr)
-		}
-		if has := strings.Contains(strings.Join(gh.calls, "\n"), "from gt v5 to v6"); has != want {
-			t.Errorf("from %s: notice in the pull request = %t, want %t: %q", recorded, has, want, gh.calls)
-		}
+			if got.code != vcli.ExitOK {
+				t.Fatalf("exit = %d, want %d; stderr = %q", got.code, vcli.ExitOK, got.stderr)
+			}
+			if has := strings.Contains(strings.Join(gh.calls, "\n"), "from gt v5 to v6"); has != tc.want {
+				t.Errorf("notice in the pull request = %t, want %t: %q", has, tc.want, gh.calls)
+			}
+		})
 	}
 }
 

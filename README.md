@@ -391,10 +391,6 @@ predecessor: `run-build=false` on its own still runs `test`, and
 each of them. A stage that fails or is cancelled does stop the stages after it,
 and so does a preflight that did not run.
 
-> **Before syncing with gt v6:** a `cd-preflight` that emits only
-> `run-publish=false` to hold back a delivery deploys without it being published.
-> Emit `run-deploy=false` and `run-verify=false` as well.
-
 The `lydite` job forwards entirely to lydite's own reusable pipeline —
 referral, scan, test and publish, orchestrated as one in
 `lydite/actions/.github/workflows/lydite.yml@v1`. `ci-test` is not upstream of
@@ -521,6 +517,19 @@ automation. Three consequences, all handled the same way:
 In each case the in-repo job does what its token allows, and the rest escalates
 to a local `gt repo fleet …` run using your own credentials. No long-lived
 token is stored anywhere.
+
+### Upgrading across a major
+
+A major can change what your own `ci-*` and `cd-*` files mean, and gt never
+edits those. `gt repo sync` warns when it moves a repository to a later major,
+and `gt repo fleet sync` says so in the pull request. Make these changes in the
+same pull request as the sync:
+
+- **To v6.** Each preflight output skips only its own stage. A `cd-preflight`
+  that emits only `run-publish=false` to hold back a delivery deploys without it
+  being published: emit `run-deploy=false` and `run-verify=false` as well. A
+  `ci-preflight` that emits only `run-build=false` or `run-test=false` runs the
+  later stages.
 
 ### Getting started
 

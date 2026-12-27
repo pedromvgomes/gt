@@ -157,15 +157,10 @@ func applyAndPropose(
 	// Identity passed per-invocation rather than assumed: the cache clone has
 	// no local config, and a machine without a global user.name would fail here
 	// with the whole sweep reported as an error.
-	message := "chore(gt): sync repository governance"
-	if notice != "" {
-		// Also in the commit: a pull request that is already open keeps its body.
-		message += "\n\n" + notice
-	}
 	if _, err := runner.Run(ctx, dir,
 		"-c", "user.name=gt",
 		"-c", "user.email=gt@users.noreply.github.com",
-		"commit", "-m", message); err != nil {
+		"commit", "-m", "chore(gt): sync repository governance"); err != nil {
 		return "", fmt.Errorf("commit: %w", err)
 	}
 	// Plain --force, not --force-with-lease: a fresh clone has no
@@ -175,19 +170,24 @@ func applyAndPropose(
 		return "", fmt.Errorf("push %s: %w", branch, err)
 	}
 
-	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
-		"--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
-	if err == nil {
-		if url := strings.TrimSpace(string(existing)); url != "" {
-			return url, nil
-		}
-	}
-
 	body := "Automated `gt repo fleet sync`, run locally because it updates files " +
 		"under `.github/workflows/` that `GITHUB_TOKEN` cannot write."
 	if notice != "" {
 		body += "\n\n" + notice
 	}
+
+	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
+		"--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
+	if err == nil {
+		if url := strings.TrimSpace(string(existing)); url != "" {
+			// The branch was just replaced, so the description has to be too.
+			if _, err := gh.Run(ctx, "pr", "edit", url, "--body", body); err != nil {
+				return "", fmt.Errorf("update the description of %s: %w", url, err)
+			}
+			return url, nil
+		}
+	}
+
 	created, err := gh.Run(ctx, "pr", "create", "--repo", repo,
 		"--head", branch,
 		"--title", "chore(gt): sync repository governance",
