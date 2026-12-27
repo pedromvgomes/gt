@@ -260,11 +260,46 @@
   "entries": [],
   "max": 5,
   "open": {
+    "findings": {
+      "4c3b8030c68c": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "The `pin` template function (source/gt/internal/repogov/render.go:454-467) returns `actions/checkout@<sha> # v7.0.1`, comment included. Someone editing a template quotes the scalar, e.g. `- uses: \"{{ pin \"actions/checkout\" }}\"` at templates/workflows/ci-orchestration.yml.tmpl:210. That renders `uses: \"actions/checkout@<sha> # v7.0.1\"`. yaml.v3 yields child.Value = `actions/checkout@<sha> # v7.0.1` and an empty LineComment, so usesRefs returns exactly the manifest string. `ref != want` is false, the action name before `@` still matches the expected list, and the test passes. On GitHub the step asks for the ref `<sha> # v7.0.1`, which does not exist, so the job fails in every repository that syncs the file. The trigger is a template edit; no current template quotes the value.",
+        "fingerprint": "4c3b8030c68c",
+        "issue": "usesRefs joins the YAML scalar value and its line comment with a space, so it cannot tell `uses: a@sha # v1` (value plus comment) from `uses: \"a@sha # v1\"` (one quoted scalar that contains the comment text). Both give the same string. The second is not a valid action reference, because the ref becomes `sha # v1`. TestManagedWorkflowActionsComeFromThePinManifest claims each action is written exactly as the manifest holds it, yet it passes on a rendered workflow whose actions cannot resolve. The line regex this diff replaces kept the quotes in the captured text, so it failed on this input. A passing test here hides a broken managed workflow that gt ships to every governed repository.",
+        "origin": "introduced",
+        "path": "source/gt/tests/repogov_render_test.go",
+        "roots": [
+          5065297247
+        ],
+        "severity": "AMBER",
+        "start_line": 668
+      }
+    },
     "head": "b273b6771c3ec270edb726c188b33634ffa9da6a",
+    "locks": {
+      "4c3b8030c68c": {
+        "category": "correctness:test-coverage",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 1,
     "review_base": null,
     "started": "2026-12-27T08:26:43Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-27T08:30:57Z",
+        "errors": [
+          "4c3b8030c68c: fixed by b273b6771c3e, which is not in this step's range"
+        ],
+        "head": "b273b6771c3ec270edb726c188b33634ffa9da6a"
+      }
+    ]
   },
   "phase": "pr",
   "steps": [],
