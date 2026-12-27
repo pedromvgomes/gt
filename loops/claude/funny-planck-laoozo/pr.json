@@ -280,16 +280,166 @@
       "path": "source/gt/tests/repogov_pipeline_test.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "A later edit inverts `!skip`, moves this block below the dry-run return or the confirmation prompt, or drops the notice from `message` in fleetsync.go:163. TestMajorUpgradeNotice still passes because it calls the helper directly, and TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest still passes because it searches only gh.calls, where the pr create body has the text. Users syncing from v5 to v6 then get no warning before their orchestrators change.",
+        "fingerprint": "215f102d7995",
+        "issue": "No test covers the notice as `gt repo sync` emits it, or its suppression under --skip-workflows. The copy added to the fleet commit message is untested too: the fleet test inspects only gh calls, never the git commit arguments. TestMajorUpgradeNotice checks the helper alone. These are the only warnings for a direct sync and for a fleet sync onto an already open pull request, so losing either would silently remove the safeguard for a breaking delivery change.",
+        "origin": "introduced",
+        "path": "source/gt/internal/cli/repo.go",
+        "roots": [
+          5064621769
+        ],
+        "severity": "AMBER",
+        "start_line": 222
+      },
+      "fingerprint": "215f102d7995",
+      "fix_files": [
+        "source/gt/tests/repogov_regression_test.go",
+        "source/gt/internal/repogov/fleetsync.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "670456f80900a1e6b3867eccf587990109e9b1df",
+        "fingerprints": [
+          "6d0c1f9ce9c2"
+        ]
+      },
+      "line": 222,
+      "loses": "the warning before a breaking sync can be dropped unnoticed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/cli/repo.go",
+      "reachable_by": "source/gt/internal/cli/repo.go:223",
+      "reason": "Nothing holds the command to emitting it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRepoSyncWarnsBeforeCrossingAMajor",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "An owner with a cd-preflight that emits only run-publish=false runs `gt repo sync` with gt 6 on a v5 repository and gets this warning from cli/repo.go:223. They open the changelog. Judging by the v5.0.0 and v4.0.0 entries, which toleo generates from Conventional Commits (references/release.md), it holds one line naming the change. Nothing there says run-publish=false now leaves deploy and verify running, so they confirm the sync and the next tag deploys an artefact that was never published. Unconfirmed step: the v6 entry does not exist yet and could be extended by hand.",
+        "fingerprint": "72084969d9ac",
+        "issue": "The notice sends the reader only to source/gt/CHANGELOG.md, but that file lists each breaking change as a single commit-subject line with no migration steps. The required action (also emit run-deploy=false and run-verify=false) is in README.md and ADR 0008, and the notice mentions neither. Someone who follows the notice therefore does not learn what to edit, and can still deploy an unpublished release.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/service.go",
+        "roots": [
+          5064621772
+        ],
+        "severity": "AMBER",
+        "start_line": 267
+      },
+      "fingerprint": "72084969d9ac",
+      "fix_files": [
+        "source/gt/internal/repogov/service.go",
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "670456f80900a1e6b3867eccf587990109e9b1df",
+        "fingerprints": [
+          "6d0c1f9ce9c2"
+        ]
+      },
+      "line": 267,
+      "loses": "the person syncing does not learn what to edit",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/service.go",
+      "reachable_by": "source/gt/internal/repogov/service.go:267",
+      "reason": "The changelog lists subjects, not steps.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRepoSyncWarnsBeforeCrossingAMajor",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The weekly reusable-sync.yml job (`gh pr create ... --head \"$BRANCH\"`, line 211) has an open pull request on gt/repo-sync in a repository recorded at gt 5.x whose cd-preflight emits only run-publish=false. The owner runs `gt repo fleet sync --owner o` with gt 6 (cli/repo_fleet.go:87). The branch is force-pushed with the v6 orchestrators, `pr list` returns the existing URL, and the function returns. The pull request description still says only 'Automated `gt repo sync`' and that workflow files could not be written. The owner merges from the description, and the next tag runs deploy without publish.",
+        "fingerprint": "67ccec3beeab",
+        "issue": "When a pull request is already open on the sync branch, applyAndPropose returns its URL before the body containing the major-upgrade notice is used. The notice then exists only in the commit message, and nothing is printed to the person running the sweep. The weekly in-repo job opens its pull request on this same branch, so an open one is an ordinary state. Whoever approves the pull request sees no warning that the merge changes what their cd-preflight means, and the harm is a deploy of something never published.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064621847
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "67ccec3beeab",
+      "fix_files": [
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/tests/cli_fleet_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "an open pull request is merged without the notice",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:165",
+      "reason": "The weekly job opens its pull request on the same branch.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "670456f80900a1e6b3867eccf587990109e9b1df",
-    "pass": 3,
-    "review_base": "cf4fdd11500d65dc48cfbc1d111c1aaa9c691dc7",
-    "started": "2026-12-27T05:12:06Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "steps": [
@@ -331,6 +481,23 @@
       "head_before": "cf4fdd11500d65dc48cfbc1d111c1aaa9c691dc7",
       "pass": 2,
       "recorded": "2026-12-27T05:12:04Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "c3936990180c23e9a1f64e648d810bc90ac40f9b"
+      ],
+      "fingerprints": [
+        "215f102d7995",
+        "67ccec3beeab",
+        "72084969d9ac"
+      ],
+      "head_after": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+      "head_before": "670456f80900a1e6b3867eccf587990109e9b1df",
+      "pass": 3,
+      "recorded": "2026-12-27T05:13:08Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
