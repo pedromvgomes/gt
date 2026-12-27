@@ -47,10 +47,11 @@ func hostsOf(ssh config.SSH, alias string) []string {
 }
 
 // The two forms of an SSH URL, as what precedes the host, the host and the rest.
-// A host in brackets fits neither, and is taken for no alias.
+// git reads all three schemes as ssh. A bracketed host of the second form can be
+// an alias, and is one that ssh is not asked about.
 var (
-	urlForm = regexp.MustCompile(`^(ssh://(?:[^/@]*@)?)([^:/\[]+)((?::\d+)?/.*)$`)
-	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/\[]+)(:/?[^/].*)$`)
+	urlForm = regexp.MustCompile(`^((?:git\+ssh|ssh\+git|ssh)://(?:[^/@]*@)?)([^:/\[]+)((?::\d+)?/.*)$`)
+	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)(\[[^\]]*\]|[^:/\[]+)(:/?[^/].*)$`)
 )
 
 // plainDestination is what ssh is asked about. It holds no character a shell acts
@@ -67,16 +68,20 @@ var plainDestination = regexp.MustCompile(`^(ssh://)?([\w.+~-]*@)?[\w.-]+(:\d+)?
 func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error) {
 	urls := []string{repoURL}
 	parts := scpForm.FindStringSubmatch(repoURL)
-	var port string
-	if parts == nil {
+	var destination string
+	if parts != nil {
+		destination = parts[1] + parts[2]
+	} else {
 		if parts = urlForm.FindStringSubmatch(repoURL); parts == nil {
 			return urls, nil
 		}
-		port, _, _ = strings.Cut(parts[3], "/")
+		_, user, _ := strings.Cut(parts[1], "://")
+		port, _, _ := strings.Cut(parts[3], "/")
+		destination = "ssh://" + user + parts[2] + port
 	}
 	hosts := hostsOf(ssh, parts[2])
 	if len(hosts) == 0 {
-		host, err := configuredHost(ctx, parts[1]+parts[2]+port)
+		host, err := configuredHost(ctx, destination)
 		if err != nil {
 			return nil, fmt.Errorf("look up %q as an SSH alias (ssh.host_aliases in gt's configuration can name its host): %w", parts[2], err)
 		}

@@ -76,12 +76,13 @@ func TestAnInvalidSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
 	writeSSHConfig(t, "NoSuchOption yes\n")
 	ssh := config.SSH{HostAliases: map[string]string{"github.com": "github-personal"}}
 	profiles := []config.Profile{{Name: "work", Match: []string{"github.com:acme/*"}}, {Name: "personal", Match: []string{"*"}}}
-	templates := config.Setup{Templates: []config.Template{{Name: "all", Match: []string{"*"}}}}
+	templates := config.Setup{Templates: []config.Template{{Name: "acme", Match: []string{"github.com:acme/*"}}}}
 
 	for url, fails := range map[string]bool{
 		"git@gh-work:acme/app.git":         true,
 		"git@github-personal:acme/app.git": false,
 		"https://github.com/acme/app":      false,
+		"git@github.com:acme/app.git":      false,
 	} {
 		if _, err := setauth.ResolveProfile(t.Context(), profiles, ssh, url, "", false); (err != nil) != fails {
 			t.Errorf("ResolveProfile(%s) error = %v, want an error: %v", url, err, fails)
@@ -102,7 +103,7 @@ func TestWhenSSHCannotBeAskedAboutAnAlias(t *testing.T) {
 	const origin = "git@gh-work:acme/app.git"
 	writeSSHConfig(t, "")
 	file := sshalias.ConfigPath
-	for _, unsafe := range []string{"git@$(x):acme/app.git", "$(x)@gh-work:acme/app.git", "ssh://a%24b@gh-work/acme/app.git"} {
+	for _, unsafe := range []string{"git@$(x):acme/app.git", "$(x)@gh-work:acme/app.git", "ssh://a%24b@gh-work/acme/app.git", "git@[gh-work]:acme/app.git"} {
 		if _, err := sshalias.URLs(t.Context(), config.SSH{}, unsafe); err == nil {
 			t.Errorf("%s is passed to ssh", unsafe)
 		}
@@ -123,15 +124,32 @@ func TestWhenSSHCannotBeAskedAboutAnAlias(t *testing.T) {
 	}
 }
 
+// With the user's own file ssh gets no -F, which would hide the system's.
+func TestSSHReadsItsOwnConfiguration(t *testing.T) {
+	home, bin := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	prev := sshalias.ConfigPath
+	sshalias.ConfigPath = filepath.Join(home, ".ssh", "config")
+	t.Cleanup(func() { sshalias.ConfigPath = prev })
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\n[ \"$*\" = '-G -- git@gh-work' ] && echo hostname github.com\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got, err := sshalias.URLs(t.Context(), config.SSH{}, "git@gh-work:acme/app.git")
+	if err != nil || !slices.Contains(got, "git@github.com:acme/app.git") {
+		t.Errorf("URLs() = %q, %v", got, err)
+	}
+}
+
 func TestCloneStopsBeforeItCreatesAnythingWhenItCannotSelect(t *testing.T) {
 	writeSSHConfig(t, "NoSuchOption yes\n")
-	all := []string{"*"}
+	acme := []string{"github.com:acme/*"}
 	for name, tc := range map[string]struct {
 		cfg  config.Config
 		opts clone.Options
 	}{
-		"profile":  {config.Config{Profiles: []config.Profile{{Name: "p", Match: all}}}, clone.Options{NoSetup: true}},
-		"template": {config.Config{Setup: config.Setup{Templates: []config.Template{{Name: "t", Match: all}}}}, clone.Options{NoSetupAuth: true}},
+		"profile":  {config.Config{Profiles: []config.Profile{{Name: "p", Match: acme}}}, clone.Options{NoSetup: true}},
+		"template": {config.Config{Setup: config.Setup{Templates: []config.Template{{Name: "t", Match: acme}}}}, clone.Options{NoSetupAuth: true}},
 	} {
 		folder := filepath.Join(t.TempDir(), "app")
 		tc.opts.RepoURL, tc.opts.Folder = "git@gh-work:acme/app.git", folder

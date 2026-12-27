@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/setup"
-	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 // EnvVar is one resolved export line. Values are already expanded; escaping
@@ -58,15 +56,13 @@ func ResolveProfile(ctx context.Context, profiles []config.Profile, ssh config.S
 		}
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
-	if !slices.ContainsFunc(profiles, func(p config.Profile) bool { return len(p.Match) > 0 }) {
-		return Profile{}, nil
-	}
-	urls, err := sshalias.URLs(ctx, ssh, repoURL)
-	if err != nil {
-		return Profile{}, err
-	}
+	matches := setup.Matcher(ctx, ssh, repoURL)
 	for _, p := range profiles {
-		if setup.MatchAny(p.Match, urls...) {
+		ok, err := matches(p.Match)
+		if err != nil {
+			return Profile{}, err
+		}
+		if ok {
 			return resolve(p)
 		}
 	}

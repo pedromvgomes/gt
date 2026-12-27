@@ -24,7 +24,7 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
     shellinit/            # gt shell-init: the bash/zsh/fish function and RecordCD (the GT_CD_FILE hand-off)
     setauth/              # gt set-auth: the managed .envrc, GH_TOKEN, environment profiles
     setssh/               # gt set-ssh-remote: rewrite a clone's remote to an SSH alias
-    setup/                # setup templates: Context, Select, MatchURL, MatchAny, Plan, Execute, ExecuteInWorktrees, WorktreeTargets, RunInNewWorktree
+    setup/                # setup templates: Context, Select, MatchURL, Matcher, Plan, Execute, ExecuteInWorktrees, WorktreeTargets, RunInNewWorktree
     repospec/             # spec.go alone: .gt-repo.yaml's types, Default(), Parse, validation
     repogov/              # everything that acts on a spec — see governance.md
       detect.go           #   ecosystem detection for `repo init`

@@ -38,17 +38,27 @@ type Options struct {
 	DryRunSetup bool
 }
 
-// checkSelection rejects a selection of a profile or of templates before
-// anything lands on disk. Cloning is not idempotent: one made only at the
-// post-clone steps fails with the folder already created, and the obvious retry
-// then dies on "folder already exists" instead of repeating the real error.
-func checkSelection(ctx context.Context, cfg config.Config, repoURL string, opts Options) error {
+// checkProfileSelection rejects a profile selection before anything lands on
+// disk. Cloning is not idempotent: a name validated only at the post-clone auth
+// step fails with the folder already created, and the obvious retry then dies
+// on "folder already exists" instead of repeating the real error.
+func checkProfileSelection(ctx context.Context, cfg config.Config, opts Options) error {
 	selected := strings.TrimSpace(opts.Profile)
 	if opts.NoSetupAuth && (selected != "" || opts.NoProfile) {
 		return errors.New("--profile and --no-profile need the post-clone auth step; drop --no-setup-auth")
 	}
+	if selected == "" {
+		return nil
+	}
+	_, err := setauth.ResolveProfile(ctx, cfg.Profiles, cfg.SSH, "", selected, opts.NoProfile)
+	return err
+}
+
+// checkMatch rejects, for the same reason, a URL that the profiles or the
+// templates cannot be matched against.
+func checkMatch(ctx context.Context, cfg config.Config, repoURL string, opts Options) error {
 	if !opts.NoSetupAuth {
-		if _, err := setauth.ResolveProfile(ctx, cfg.Profiles, cfg.SSH, repoURL, selected, opts.NoProfile); err != nil {
+		if _, err := setauth.ResolveProfile(ctx, cfg.Profiles, cfg.SSH, repoURL, strings.TrimSpace(opts.Profile), opts.NoProfile); err != nil {
 			return err
 		}
 	}
@@ -63,11 +73,14 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if opts.ForceSSH && opts.NoSSH {
 		return errors.New("--ssh and --no-ssh are mutually exclusive")
 	}
+	if err := checkProfileSelection(ctx, cfg, opts); err != nil {
+		return err
+	}
 	repoURL, err := ResolveRepoURL(inv, cfg, opts)
 	if err != nil {
 		return err
 	}
-	if err := checkSelection(ctx, cfg, repoURL, opts); err != nil {
+	if err := checkMatch(ctx, cfg, repoURL, opts); err != nil {
 		return err
 	}
 	folder := opts.Folder

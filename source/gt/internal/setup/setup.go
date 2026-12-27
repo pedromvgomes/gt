@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
@@ -450,32 +451,39 @@ func Select(ctx context.Context, cfg config.Config, repoURL string, opts SelectO
 		}
 		return out, nil
 	}
-	if !slices.ContainsFunc(cfg.Setup.Templates, func(t config.Template) bool { return len(t.Match) > 0 }) {
-		return nil, nil
-	}
-	urls, err := sshalias.URLs(ctx, cfg.SSH, repoURL)
-	if err != nil {
-		return nil, err
-	}
+	matches := Matcher(ctx, cfg.SSH, repoURL)
 	var out []config.Template
 	for _, t := range cfg.Setup.Templates {
-		if MatchAny(t.Match, urls...) {
+		ok, err := matches(t.Match)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			out = append(out, t)
 		}
 	}
 	return out, nil
 }
 
-// MatchAny reports whether one of the patterns matches one of the URLs.
-func MatchAny(patterns []string, urls ...string) bool {
-	for _, pattern := range patterns {
-		for _, u := range urls {
-			if MatchURL(pattern, u) {
-				return true
-			}
+// Matcher returns the test of whether one of some patterns matches repoURL or,
+// where its host is an SSH alias, the same URL with the host that stands for. The
+// alias is looked up once, and only when the answer depends on it, so that a
+// pattern for the URL as it is needs no working ssh.
+func Matcher(ctx context.Context, ssh config.SSH, repoURL string) func(patterns []string) (bool, error) {
+	resolve := sync.OnceValues(func() ([]string, error) { return sshalias.URLs(ctx, ssh, repoURL) })
+	return func(patterns []string) (bool, error) {
+		if matchAny(patterns, repoURL) || len(patterns) == 0 {
+			return len(patterns) > 0, nil
 		}
+		urls, err := resolve()
+		return matchAny(patterns, urls...), err
 	}
-	return false
+}
+
+func matchAny(patterns []string, urls ...string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return slices.ContainsFunc(urls, func(u string) bool { return MatchURL(pattern, u) })
+	})
 }
 
 // MatchURL applies a glob pattern to repoURL as a substring match. `*` matches
