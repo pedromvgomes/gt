@@ -3,6 +3,7 @@
 package sshalias
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,39 +45,51 @@ func hostsOf(ssh config.SSH, alias string) []string {
 // The two forms of an SSH URL, as what precedes the host, the host and the rest.
 var (
 	urlForm = regexp.MustCompile(`^(ssh://(?:[^/@]*@)?)([^:/]+)([:/].*)$`)
-	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/]+)(:.*)$`)
+	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/]+)(:/?[^/].*)$`)
 )
 
 // URLs returns every URL a match pattern is tested against: repoURL, followed by
 // the same URL for each host its own host is an SSH alias of. A pattern written
 // for github.com applies to a clone whose origin is git@github-personal:... that
-// way.
-func URLs(ssh config.SSH, repoURL string) []string {
+// way. ~/.ssh/config is read only for a host gt's configuration does not name as
+// an alias. When it cannot be read that is an error, because a match skipped in
+// silence would hand the repository to another account's profile.
+func URLs(ssh config.SSH, repoURL string) ([]string, error) {
 	urls := []string{repoURL}
 	parts := urlForm.FindStringSubmatch(repoURL)
 	if parts == nil {
 		parts = scpForm.FindStringSubmatch(repoURL)
 	}
 	if parts == nil {
-		return urls
+		return urls, nil
 	}
-	for _, host := range append(hostsOf(ssh, parts[2]), configuredHost(parts[2])) {
+	hosts := hostsOf(ssh, parts[2])
+	if len(hosts) == 0 {
+		host, err := configuredHost(parts[2])
+		if err != nil {
+			return nil, fmt.Errorf("look up %q as an SSH alias (ssh.host_aliases in gt's configuration can name its host): %w", parts[2], err)
+		}
+		hosts = []string{host}
+	}
+	for _, host := range hosts {
 		if u := parts[1] + host + parts[3]; !slices.Contains(urls, u) {
 			urls = append(urls, u)
 		}
 	}
-	return urls
+	return urls, nil
 }
 
 // configuredHost is the host ~/.ssh/config gives name, or name itself. As in
-// ssh, the first Hostname given for a name counts. A file that cannot be read
-// has no answer: ssh needs the same file to reach the alias.
-func configuredHost(name string) string {
-	entries, _ := configured()
+// ssh, the first Hostname given for a name counts.
+func configuredHost(name string) (string, error) {
+	entries, err := configured()
+	if err != nil {
+		return "", err
+	}
 	for _, e := range entries {
 		if e.Alias == name && e.Hostname != name {
-			return strings.ToLower(e.Hostname)
+			return strings.ToLower(e.Hostname), nil
 		}
 	}
-	return name
+	return name, nil
 }

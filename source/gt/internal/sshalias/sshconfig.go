@@ -69,7 +69,7 @@ func configured() ([]HostEntry, error) {
 			if alias == "" || strings.ContainsAny(alias, "*?!") {
 				continue
 			}
-			resolved := entry.Hostname
+			resolved := strings.ReplaceAll(entry.Hostname, "%h", alias)
 			if resolved == "" {
 				resolved = alias
 			}
@@ -106,8 +106,9 @@ func configured() ([]HostEntry, error) {
 			// follow the directive.
 			flush()
 		case "hostname":
-			if inBlock && entry.Hostname == "" {
-				entry.Hostname = value
+			// The first field, since a comment may follow it.
+			if fields := strings.Fields(value); inBlock && entry.Hostname == "" && len(fields) > 0 {
+				entry.Hostname = strings.Trim(fields[0], `"`)
 			}
 		case "identityfile":
 			if inBlock && entry.Identity == "" {

@@ -12,12 +12,14 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
 	"github.com/pedromvgomes/gt/v5/internal/setauth"
+	"github.com/pedromvgomes/gt/v5/internal/setup"
 	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n  Hostname gitlab.com\n"+
-		"Host github-found\n  Hostname gitlab.com\nHost corp\n  Hostname gitlab.corp\n")
+		"Host github-found\n  Hostname gitlab.com\nHost corp\n  Hostname gitlab.%h # work\n"+
+		"Host quoted\n  Hostname\n  Hostname \"github.com\"\n")
 	ssh := config.SSH{
 		HostAliases: map[string]string{"github.com": " github-personal "},
 		UserAliases: map[string]map[string]string{"work": {"github.com": " github-work"}},
@@ -26,6 +28,7 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		"git@github-personal:acme/app.git":          "git@github.com:acme/app.git",
 		"git@github-work:acme/app.git":              "git@github.com:acme/app.git",
 		"git@github-found:acme/app.git":             "git@github.com:acme/app.git",
+		"git@quoted:acme/app.git":                   "git@github.com:acme/app.git",
 		"git@corp:acme/app.git":                     "git@gitlab.corp:acme/app.git",
 		"github-work:acme/app@v2.git":               "github.com:acme/app@v2.git",
 		"ssh://git@github-work/acme/app.git":        "ssh://git@github.com/acme/app.git",
@@ -41,8 +44,8 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		if canonical != "" {
 			want = append(want, canonical)
 		}
-		if got := sshalias.URLs(ssh, in); !slices.Equal(got, want) {
-			t.Errorf("URLs(%q) = %q, want %q", in, got, want)
+		if got, err := sshalias.URLs(ssh, in); err != nil || !slices.Equal(got, want) {
+			t.Errorf("URLs(%q) = %q, %v, want %q", in, got, err, want)
 		}
 	}
 }
@@ -54,12 +57,55 @@ func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
 	}
 	want := []string{"git@github-work:a/b", "git@github.com:a/b", "git@www.github.com:a/b", "git@a.github.com:a/b", "git@b.github.com:a/b", "git@c.github.com:a/b"}
 	for range 20 {
-		if got := sshalias.URLs(ssh, want[0]); !slices.Equal(got, want) {
-			t.Fatalf("URLs() = %q, want %q", got, want)
+		if got, err := sshalias.URLs(ssh, want[0]); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("URLs() = %q, %v, want %q", got, err, want)
 		}
 		if got := sshalias.CanonicalHost(ssh, "github-work"); got != "github.com" {
 			t.Fatalf("CanonicalHost() = %q, want github.com", got)
 		}
+	}
+}
+
+// Without the file gt cannot know which profile the origin belongs to, and the
+// next one that matches may hold another account's credentials.
+func TestAnUnreadableSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
+	prev := sshalias.ConfigPath
+	sshalias.ConfigPath = t.TempDir() // a directory cannot be read as a file
+	t.Cleanup(func() { sshalias.ConfigPath = prev })
+	ssh := config.SSH{HostAliases: map[string]string{"github.com": "github-personal"}}
+	profiles := []config.Profile{{Name: "work", Match: []string{"github.com:acme/*"}}, {Name: "personal", Match: []string{"*"}}}
+	templates := config.Setup{Templates: []config.Template{{Name: "all", Match: []string{"*"}}}}
+
+	for url, fails := range map[string]bool{
+		"git@gh-work:acme/app.git":         true,
+		"git@github-personal:acme/app.git": false,
+		"https://github.com/acme/app":      false,
+	} {
+		if _, err := setauth.ResolveProfile(profiles, ssh, url, "", false); (err != nil) != fails {
+			t.Errorf("ResolveProfile(%s) error = %v, want an error: %v", url, err, fails)
+		}
+		if _, err := setup.Select(config.Config{SSH: ssh, Setup: templates}, url, setup.SelectOptions{}); (err != nil) != fails {
+			t.Errorf("Select(%s) error = %v, want an error: %v", url, err, fails)
+		}
+		if _, err := setauth.ResolveProfile(nil, ssh, url, "", false); err != nil {
+			t.Errorf("ResolveProfile(%s) without profiles: %v", url, err)
+		}
+		if _, err := setup.Select(config.Config{SSH: ssh}, url, setup.SelectOptions{}); err != nil {
+			t.Errorf("Select(%s) without templates: %v", url, err)
+		}
+	}
+}
+
+func TestResolveAliasTrimsAUserAlias(t *testing.T) {
+	ssh := config.SSH{UserAliases: map[string]map[string]string{"work": {"github.com": " github-work "}}}
+	one, err := clone.ResolveAlias(testInvocation("", ioDiscard{}, ioDiscard{}, false), ssh, "github.com", "")
+	if err != nil || one != "github-work" {
+		t.Errorf("with one user: %q, %v", one, err)
+	}
+	ssh.UserAliases["me"] = map[string]string{"github.com": " github-me "}
+	picked, err := clone.ResolveAlias(testInvocation("1\n", ioDiscard{}, ioDiscard{}, true), ssh, "github.com", "")
+	if err != nil || picked != "github-me" {
+		t.Errorf("picked from a prompt: %q, %v", picked, err)
 	}
 }
 

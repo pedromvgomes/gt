@@ -399,7 +399,7 @@ func ResolveAlias(inv *spec.Invocation, ssh config.SSH, host, user string) (stri
 		}
 		return resolveFromSSHConfig(inv, host)
 	case 1:
-		return ssh.UserAliases[users[0]][host], nil
+		return strings.TrimSpace(ssh.UserAliases[users[0]][host]), nil
 	default:
 		return promptForUserAlias(inv, ssh.UserAliases, host, users)
 	}
@@ -469,7 +469,7 @@ func promptForUserAlias(inv *spec.Invocation, userAliases map[string]map[string]
 	if err != nil || n < 1 || n > len(users) {
 		return "", fmt.Errorf("invalid choice %q", answer)
 	}
-	return userAliases[users[n-1]][host], nil
+	return strings.TrimSpace(userAliases[users[n-1]][host]), nil
 }
 
 func DeriveFolder(raw string) (string, error) {

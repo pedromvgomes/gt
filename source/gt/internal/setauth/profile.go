@@ -56,7 +56,13 @@ func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit
 		}
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
-	urls := sshalias.URLs(ssh, repoURL)
+	if len(profiles) == 0 {
+		return Profile{}, nil
+	}
+	urls, err := sshalias.URLs(ssh, repoURL)
+	if err != nil {
+		return Profile{}, err
+	}
 	for _, p := range profiles {
 		if setup.MatchAny(p.Match, urls...) {
 			return resolve(p)
