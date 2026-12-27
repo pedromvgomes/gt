@@ -656,16 +656,280 @@
       "severity": "AMBER",
       "test": "TestWorktreeAddLeavesABranchCheckedOutElsewhereAlone",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "Two `gt clone <url>` runs for the same repository start together (two terminals or two agent sessions in one directory; the entry point is the `gt clone` command). Both pass os.Stat(folder) at clone.go:82 with not-exist. Run A's git creates folder/.bare. Run B's `git clone --bare` then fails because the destination already exists and is not empty. B returns the error with usable == false, and its defer removes the whole folder while A is still cloning into it. A fails or loses its data, so neither run leaves a clone. Without this defer, B fails and A completes.",
+        "fingerprint": "e00d812c2cdd",
+        "issue": "The cleanup deletes `folder` on any failure, on the assumption that this run created it. The only basis is an earlier os.Stat, and nothing claims the folder atomically. When another process creates the folder between the Stat and git's own mkdir, this run's `git clone` fails and the deferred RemoveAll recursively deletes a directory it never created. The loss is another gt process's clone, so it is normally recoverable by cloning again.",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065177734
+        ],
+        "severity": "AMBER",
+        "start_line": 93
+      },
+      "fingerprint": "e00d812c2cdd",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "lands_on": {
+        "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+        "fingerprints": [
+          "137ed7856962",
+          "52bdedb127ca",
+          "4fec1bc8598f"
+        ]
+      },
+      "line": 93,
+      "loses": "a second clone into the same folder deletes the first one's",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 3,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "Ownership was inferred from an earlier check.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The user has a global core.hooksPath or init.templateDir with a post-checkout hook that exits non-zero, for example one that calls a tool that is not installed. `gt clone` downloads a large repository and `git worktree add main main` checks out every file. The hook then exits 1, so the command returns non-zero. Run returns at line 146 with usable == false and the defer removes .bare and the populated main/. Each retry downloads everything again and deletes it again.",
+        "fingerprint": "218c4d5737e7",
+        "issue": "`usable` is set only after `git worktree add` exits zero, so a checkout that finished but returned non-zero makes gt delete the complete clone, object store included. `git worktree add` returns the post-checkout hook's exit status, and a failing smudge filter also makes it fail after all objects are downloaded. The user loses a full download and cannot get a clone by retrying, because the same failure deletes it each time. Without the cleanup, the bare repository and checkout stay on disk and can be repaired. I could not run git here to confirm the hook exit status.",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065177738
+        ],
+        "severity": "AMBER",
+        "start_line": 148
+      },
+      "fingerprint": "218c4d5737e7",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "lands_on": {
+        "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+        "fingerprints": [
+          "137ed7856962",
+          "52bdedb127ca",
+          "4fec1bc8598f"
+        ]
+      },
+      "line": 148,
+      "loses": "a complete download deleted because a hook failed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 3,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "Cleanup ran past the download.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A contributor opens pull request 7 from a fork branch `feature/x`, with maintainer edits off. The user runs `gh pr checkout 7`, leaving local `feature/x` with remote=origin and merge=refs/pull/7/head, then frees the branch. Origin also has its own `feature/x`, which already contains the pull request's commits plus others. `gt wt add feature/x` finds the branch local and onOrigin, reads remote `origin`, counts 0 ahead and N behind, and runs `branch --force` to refs/remotes/origin/feature/x. The user reviews or tests origin's branch believing it is the pull request, with no warning. If the two diverged instead, a misleading divergence warning is printed.",
+        "fingerprint": "7ba5a705a7ca",
+        "issue": "Only `branch.<name>.remote` is read to decide whether the branch corresponds to origin's branch of the same name; `branch.<name>.merge` is ignored. A pull request branch can have remote `origin` with merge `refs/pull/N/head`. `gh pr checkout` records that for a fork whose maintainers cannot push. Such a branch passes the check and is compared with, and can be moved to, origin's unrelated branch of the same name. The worktree then silently holds different code from the pull request. The test covers only the fork recorded by URL.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5065177743
+        ],
+        "severity": "AMBER",
+        "start_line": 457
+      },
+      "fingerprint": "7ba5a705a7ca",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+        "fingerprints": [
+          "26dca5461efb",
+          "993364e5fec3"
+        ]
+      },
+      "line": 457,
+      "loses": "a pull request branch moved to an unrelated branch",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "Only half of the upstream was read.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddKeepsAnUpstreamTheUserChose",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:error-path-cleanup",
+      "commit": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:error-path-cleanup",
+        "failure_scenario": "The user runs `gt clone git@github.com:owner/repo.git` (cli/local.go:67) with the wrong SSH key loaded. `git clone --bare --single-branch <url> repo/.bare` creates `repo/` and `repo/.bare`, then the transport fails. Git removes `repo/.bare` and exits 128. Run returns at line 94, before the defer exists. The user loads the right key and runs the same command: os.Stat(\"repo\") succeeds and gt answers `folder \"repo\" already exists` until the user deletes the directory by hand. The added retry test only fails the `fetch` step, so it does not cover this.",
+        "fingerprint": "bcaa4d948998",
+        "issue": "The new cleanup is registered only after `git clone` succeeds, on the stated assumption that git removes what a failed clone leaves. The clone target is `<folder>/.bare`. On failure git deletes the git directory it made (`.bare`), not the leading directories it created for it. The empty `<folder>` therefore stays, and the retry stops on the `folder already exists` check. The most common clone failures (bad credentials, mistyped URL, network drop) are the case the cleanup misses, and the comment says they are covered. When the context is cancelled, exec.CommandContext also SIGKILLs git, so git runs no cleanup and a partial `.bare` can remain. Confidence is medium because git could not be run here; the claim rests on git's clone cleanup behaviour.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5064841549
+        ],
+        "severity": "AMBER",
+        "start_line": 103
+      },
+      "fingerprint": "bcaa4d948998",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+        "fingerprints": [
+          "26dca5461efb",
+          "993364e5fec3"
+        ]
+      },
+      "line": 103,
+      "loses": "a clone that fails to authenticate cannot be retried",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "As the owner directed (https://github.com/pedromvgomes/gt/pull/304#discussion_r5065167112): the cleanup is registered before git clone runs.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAFailedCloneCanBeRetried",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:silent-stale-branch",
+      "commit": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:silent-stale-branch",
+        "failure_scenario": "In a gt worktree the user runs `git branch --track feature/b main`, or `git switch -c feature/b main` with `branch.autoSetupMerge=always`. Git records branch.feature/b.remote = `.`. The branch is pushed to origin as feature/b, and a colleague pushes more commits. With no worktree for it, the user runs `gt wt add feature/b` (cli/local.go:109). `config --get` succeeds with `.`, which is not `origin`, so the function returns nil. The worktree is created at the old commit, reports success, and never says it is behind origin/feature/b.",
+        "fingerprint": "93a647b97c62",
+        "issue": "syncWithOrigin treats every `branch.<name>.remote` other than the literal `origin` as another remote and returns without syncing or warning. Git writes `.` there when a branch tracks a local branch, which is not another remote. Such a branch stays behind origin's branch of the same name with no message. That is the silent staleness this function exists to remove, and it contradicts the README, which exempts only a branch that 'tracks another remote'.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5064841557
+        ],
+        "severity": "AMBER",
+        "start_line": 457
+      },
+      "fingerprint": "93a647b97c62",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+        "fingerprints": [
+          "26dca5461efb",
+          "993364e5fec3"
+        ]
+      },
+      "line": 457,
+      "loses": "a branch tracking a local one stays behind unnoticed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "As the owner directed (https://github.com/pedromvgomes/gt/pull/304#discussion_r5065167159): a remote of . is brought up to origin's.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddKeepsAnUpstreamTheUserChose",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
-    "pass": 3,
-    "review_base": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
-    "started": "2026-12-27T07:53:18Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
   "questions": [
@@ -730,6 +994,25 @@
       "head_before": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
       "pass": 2,
       "recorded": "2026-12-27T06:18:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "5dd14cf2642b27bd08c7016d901a4195ee74d8e1"
+      ],
+      "fingerprints": [
+        "218c4d5737e7",
+        "7ba5a705a7ca",
+        "93a647b97c62",
+        "bcaa4d948998",
+        "e00d812c2cdd"
+      ],
+      "head_after": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
+      "head_before": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+      "pass": 3,
+      "recorded": "2026-12-27T07:58:47Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
