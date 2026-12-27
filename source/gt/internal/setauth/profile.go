@@ -37,8 +37,7 @@ func (p Profile) Empty() bool {
 //
 // Precedence: --no-profile, then an explicit --profile name, then the first
 // configured profile whose match patterns accept repoURL, as it is or with an SSH
-// alias replaced by its host, a pattern that needs the alias's name going before
-// the rest. Anything else resolves to the empty profile. There is deliberately no prompt: set-auth
+// alias replaced by its host. Anything else resolves to the empty profile. There is deliberately no prompt: set-auth
 // runs from clone hooks and CI, where a question is a hang, and the config
 // already holds the answer.
 func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit string, noProfile bool) (Profile, error) {
@@ -57,20 +56,7 @@ func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit
 		}
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
-	alias, urls := sshalias.Resolve(ssh, repoURL)
-	if alias != "" {
-		// A pattern that needs the alias's name was written for the alias, so it
-		// wins over an earlier one that covers the whole host. NUL stands in for
-		// the name because a wildcard matches it and no pattern names it.
-		unnamed := strings.ReplaceAll(repoURL, alias, "\x00")
-		for _, p := range profiles {
-			for _, pattern := range p.Match {
-				if setup.MatchURL(pattern, repoURL) && !setup.MatchURL(pattern, unnamed) {
-					return resolve(p)
-				}
-			}
-		}
-	}
+	urls := sshalias.URLs(ssh, repoURL)
 	for _, p := range profiles {
 		if setup.MatchAny(p.Match, urls...) {
 			return resolve(p)

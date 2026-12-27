@@ -106,7 +106,7 @@ func configured() ([]HostEntry, error) {
 			// follow the directive.
 			flush()
 		case "hostname":
-			if inBlock {
+			if inBlock && entry.Hostname == "" {
 				entry.Hostname = value
 			}
 		case "identityfile":
