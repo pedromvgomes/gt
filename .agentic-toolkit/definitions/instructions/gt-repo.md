@@ -31,7 +31,7 @@ read them all; do not start work in one of these areas without reading its row.
 | [`base-freshness.md`](agentic/references/base-freshness.md) | `repogov/settings.go`, branch protection, or strict required checks |
 | [`dependabot.md`](agentic/references/dependabot.md) | `repogov/fleet.go`, `fleetsync.go`, or `templates/workflows/dependabot-auto-merge.yml.tmpl` |
 | [`worktrees-and-setup.md`](agentic/references/worktrees-and-setup.md) | `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` |
-| [`release.md`](agentic/references/release.md) | `.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, signing, or cutting a release |
+| [`release.md`](agentic/references/release.md) | `.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the reusable workflows' "Install gt" steps, signing, or cutting a release |
 
 ## Prescriptive rules
 
