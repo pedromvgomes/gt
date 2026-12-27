@@ -257,7 +257,7 @@ profiles:
 ```
 
 - gt attaches no meaning to the names or the values. It exports what you list and nothing else, so a CLI it has never heard of needs no gt release — just another entry under `env`.
-- `match` uses the same glob syntax as setup templates, checked against the repo's `origin` URL. When its host is an SSH alias, from `ssh` in this file or a `Host` in `~/.ssh/config`, the URL with the host the alias stands for is checked too, so `github.com:acme/*` also matches `git@github-work:acme/app.git`. Selection is **first match wins** over the list, so order matters: list a profile for one alias, such as `github-work:*`, before one that covers all of `github.com`. A profile with no `match` never applies on its own; select it with `--profile <name>`.
+- `match` uses the same glob syntax as setup templates, checked against the repo's `origin` URL. When its host is an SSH alias, from `ssh` in this file or a `Host` in `~/.ssh/config`, the URL with the host the alias stands for is checked too, so `github.com:acme/*` also matches `git@github-work:acme/app.git`. From `~/.ssh/config` gt reads only a literal `Host` name with an unquoted `Hostname`, in that file itself; list an alias that comes from a wildcard, a `Match` or an `Include` under `ssh`. Selection is **first match wins** over the list, so order matters: list a profile for one alias, such as `github-work:*`, before one that covers all of `github.com`. A profile with no `match` never applies on its own; select it with `--profile <name>`.
 - **Nothing is opt-out by default.** With no configured profile matching, the `.envrc` is byte-identical to the profile-less output, so running `gt set-auth` across existing clones rewrites none of them. Use `match: ["*"]` for a catch-all, and `--no-profile` (or the reserved name `none`) to escape it for one repo.
 - Values get a leading `~/` or `$HOME` expanded and are then emitted literally into `export VAR="..."`, with `"`, `$`, `` ` `` and `\` escaped. gt does not check that a path exists — both agent CLIs create their profile directory on first use, so a fresh clone legitimately precedes it.
 - There is no prompt. `gt clone` and `gt set-auth` run from clone hooks and CI, where a question is a hang; the config already holds the answer.
@@ -535,6 +535,13 @@ next time a sync replaces it:
     back with it alone deploys something that was never published.
   - `run-deploy=false` leaves `verify` running.
   - `run-build=false` leaves `test` and `end2end` running.
+
+Your own gt configuration can need a change too:
+
+- **To v6.** A profile for `github.com` also matches an origin that uses an SSH
+  alias of it. If a profile for the alias, such as `github-work:*`, comes after a
+  broad `github.com:*`, move it before that one. Otherwise `gt clone` and
+  `gt set-auth` pick the broad one, and its credentials, for the aliased clone.
 
 ### Getting started
 

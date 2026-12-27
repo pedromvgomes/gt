@@ -19,8 +19,8 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n  Hostname gitlab.com\n"+
 		"Host github-found\n  Hostname gitlab.com\nHost corp\n  Hostname gitlab.corp\n")
 	ssh := config.SSH{
-		HostAliases: map[string]string{"github.com": "github-personal"},
-		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work"}},
+		HostAliases: map[string]string{"github.com": " github-personal "},
+		UserAliases: map[string]map[string]string{"work": {"github.com": " github-work"}},
 	}
 	for in, canonical := range map[string]string{
 		"git@github-personal:acme/app.git":          "git@github.com:acme/app.git",

@@ -25,13 +25,13 @@ func CanonicalHost(ssh config.SSH, host string) string {
 func hostsOf(ssh config.SSH, alias string) []string {
 	var shared, users []string
 	for host, a := range ssh.HostAliases {
-		if a == alias {
+		if strings.TrimSpace(a) == alias {
 			shared = append(shared, host)
 		}
 	}
 	for _, hosts := range ssh.UserAliases {
 		for host, a := range hosts {
-			if a == alias {
+			if strings.TrimSpace(a) == alias {
 				users = append(users, host)
 			}
 		}
