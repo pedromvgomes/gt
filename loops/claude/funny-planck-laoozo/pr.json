@@ -8,7 +8,7 @@
       "category": "correctness:fail-open-on-skipped-preflight",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "superseded",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/scaffolds/preflight.yml.tmpl:32-46",
@@ -118,25 +118,65 @@
       "path": "source/gt/tests/repogov_pipeline_test.go",
       "reason": "The comment said the opposite of what an empty output does.",
       "severity": "GREEN"
-    }
-  ],
-  "max": 5,
-  "open": {
-    "findings": {
-      "6d0c1f9ce9c2": {
-        "category": "correctness:unsafe-upgrade",
-        "failure_scenario": "A governed repository's cd-preflight.yml emits only `run-publish=false` to hold a delivery; at the base that also skipped deploy and verify through the implicit success(). The maintainer runs `gt repo fleet sync` with the new version. applyAndPropose (source/gt/internal/repogov/fleetsync.go:180-184) opens a PR titled `chore(gt): sync repository governance` with a generic body, and cd-preflight.yml is left alone because it is a scaffold. The PR merges. On the next tag push publish is skipped, `!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')` is true, run-deploy is empty, and cd-deploy.yml runs with contents: write and inherited secrets against an artefact that does not exist or is stale. If the deploy leaf does not itself fail, cd-gate is green. The trigger is the repository's own cd-preflight.yml; no such governed repository is present in this tree, so that use is unconfirmed.",
-        "fingerprint": "6d0c1f9ce9c2",
-        "issue": "The guard reverses what an existing `run-publish=false` means for deploy and verify, and nothing in the tool tells the repository owner. Where a cd-preflight relied on the skip propagating, the next sync turns a held-back delivery into a real deploy of a version that was never published. ADR 0008 accepts the semantics and says the owner must edit cd-preflight.yml before syncing, but that precondition is stated only in gt's own ADR. The README describes the new rule without saying that existing preflights need changing, and the sync pull request body is a fixed generic sentence.",
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:fail-open-on-skipped-preflight",
+      "commit": "0faa318f0518420d2955924714665a4cdaee1e44",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:fail-open-on-skipped-preflight",
+        "failure_scenario": "A governed repository puts a job-level `if:` on the only job in its own cd-preflight.yml, for example `if: github.event_name == 'push'`, to keep workflow_dispatch runs from delivering. On a dispatch, the called workflow's only job is skipped, so the preflight job's result is `skipped` and its outputs are empty. At the base, publish, deploy and verify were all skipped. With this guard, failure() is false, needs.*.result contains no 'cancelled', and '' != 'false' is true, so publish and deploy run. The file belongs to the governed repository, and I found no in-tree instance. The step I could not confirm by running it is that GitHub reports the calling job as `skipped` when every job in the called workflow is skipped.",
+        "fingerprint": "cf7d7e66e046",
+        "issue": "The guard treats a skipped preflight the same as a skipped sibling stage. If preflight itself is skipped its outputs are empty, every `run-<stage> != 'false'` holds, and all stages run. Before the change, a skipped preflight stopped every gated stage through the implicit success(). In CD that turns a delivery that was held back into a full publish and deploy.",
         "origin": "introduced",
         "path": "source/gt/internal/repogov/pipeline.go",
         "roots": [
-          5064607783
+          5064514010
         ],
         "severity": "AMBER",
-        "start_line": 205
+        "start_line": 28
       },
-      "8601788dd7d9": {
+      "fingerprint": "cf7d7e66e046",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go",
+        "source/gt/tests/repogov_pipeline_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 28,
+      "loses": "a delivery held back by a skipped preflight runs",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:205",
+      "reason": "A preflight that did not run has decided nothing.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestSkippedStageDoesNotSkipTheStagesAfterIt",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:fail-open-gate",
+      "commit": "0faa318f0518420d2955924714665a4cdaee1e44",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
         "category": "security:fail-open-gate",
         "failure_scenario": "A governed repository owns `cd-preflight.yml` (a scaffold gt never rewrites) and has put a job-level condition on its only job, e.g. `if: github.ref_type == 'tag'` or an actor check, to hold back deliveries. Someone starts `gt CD` through `workflow_dispatch` (cd-orchestration.yml.tmpl:20) from a branch whose tree is attested. verify-attestation succeeds. The preflight job's `if:` is false, so the called workflow has no job that ran and the `preflight` call concludes `skipped` with empty outputs. For `publish`, `!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')` is true and `'' != 'false'` is true, so it runs; deploy and verify follow. At the base the condition had no status-check function, so the skipped preflight stopped publish, deploy and verify. No repository in this tree has such a preflight; the shipped stub has no job-level `if:`. The unconfirmed step is that GitHub reports a reusable-workflow call whose jobs are all skipped as `skipped`; if it reported `success`, the base would have failed the same way.",
         "fingerprint": "8601788dd7d9",
@@ -149,69 +189,101 @@
         "severity": "AMBER",
         "start_line": 1
       },
-      "cf7d7e66e046": {
-        "category": "correctness:fail-open-on-skipped-preflight",
-        "failure_scenario": "A governed repository puts a job-level `if:` on the only job in its own cd-preflight.yml, for example `if: github.event_name == 'push'`, to keep workflow_dispatch runs from delivering. On a dispatch, the called workflow's only job is skipped, so the preflight job's result is `skipped` and its outputs are empty. At the base, publish, deploy and verify were all skipped. With this guard, failure() is false, needs.*.result contains no 'cancelled', and '' != 'false' is true, so publish and deploy run. The file belongs to the governed repository, and I found no in-tree instance. The step I could not confirm by running it is that GitHub reports the calling job as `skipped` when every job in the called workflow is skipped.",
-        "fingerprint": "cf7d7e66e046",
-        "issue": "The guard treats a skipped preflight the same as a skipped sibling stage. If preflight itself is skipped its outputs are empty, every `run-<stage> != 'false'` holds, and all stages run. Before the change, a skipped preflight stopped every gated stage through the implicit success(). In CD that turns a delivery that was held back into a full publish and deploy.",
+      "fingerprint": "8601788dd7d9",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go",
+        "source/gt/tests/repogov_pipeline_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "a delivery held back by a skipped preflight runs with write access",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:205",
+      "reason": "A preflight that did not run has decided nothing.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestSkippedStageDoesNotSkipTheStagesAfterIt",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:unsafe-upgrade",
+      "commit": "670456f80900a1e6b3867eccf587990109e9b1df",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:unsafe-upgrade",
+        "failure_scenario": "A governed repository's cd-preflight.yml emits only `run-publish=false` to hold a delivery; at the base that also skipped deploy and verify through the implicit success(). The maintainer runs `gt repo fleet sync` with the new version. applyAndPropose (source/gt/internal/repogov/fleetsync.go:180-184) opens a PR titled `chore(gt): sync repository governance` with a generic body, and cd-preflight.yml is left alone because it is a scaffold. The PR merges. On the next tag push publish is skipped, `!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')` is true, run-deploy is empty, and cd-deploy.yml runs with contents: write and inherited secrets against an artefact that does not exist or is stale. If the deploy leaf does not itself fail, cd-gate is green. The trigger is the repository's own cd-preflight.yml; no such governed repository is present in this tree, so that use is unconfirmed.",
+        "fingerprint": "6d0c1f9ce9c2",
+        "issue": "The guard reverses what an existing `run-publish=false` means for deploy and verify, and nothing in the tool tells the repository owner. Where a cd-preflight relied on the skip propagating, the next sync turns a held-back delivery into a real deploy of a version that was never published. ADR 0008 accepts the semantics and says the owner must edit cd-preflight.yml before syncing, but that precondition is stated only in gt's own ADR. The README describes the new rule without saying that existing preflights need changing, and the sync pull request body is a fixed generic sentence.",
         "origin": "introduced",
         "path": "source/gt/internal/repogov/pipeline.go",
         "roots": [
-          5064514010
+          5064607783
         ],
         "severity": "AMBER",
-        "start_line": 28
-      }
+        "start_line": 205
+      },
+      "fingerprint": "6d0c1f9ce9c2",
+      "fix_files": [
+        "source/gt/internal/repogov/service.go",
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo.go",
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 205,
+      "loses": "a held-back delivery deploys an unpublished version after the sync",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:98",
+      "reason": "The person syncing is told nothing about a break that needs a change by hand.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest",
+      "tracked": null
     },
-    "head": "cf4fdd11500d65dc48cfbc1d111c1aaa9c691dc7",
-    "locks": {
-      "6d0c1f9ce9c2": {
-        "category": "correctness:unsafe-upgrade",
-        "finding": "yes",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "8601788dd7d9": {
-        "category": "security:fail-open-gate",
-        "finding": "yes",
-        "harm": "security",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      },
-      "cb6d957698ae": {
-        "category": "correctness:misleading-comment",
-        "finding": "yes",
-        "origin": "preexisting",
-        "severity": "GREEN"
-      },
-      "cf7d7e66e046": {
-        "category": "correctness:fail-open-on-skipped-preflight",
-        "finding": "yes",
-        "needs": "",
-        "not_dismissed": "yes",
-        "origin": "introduced",
-        "severity": "AMBER"
-      }
-    },
-    "pass": 2,
-    "review_base": "77a5ffce9f8508e7e55ab433a516779fcf185b0e",
-    "started": "2026-12-27T05:07:56Z",
-    "step": "pass",
-    "violations": [
-      {
-        "at": "2026-12-27T05:09:11Z",
-        "errors": [
-          "cf7d7e66e046: harm 'wrong-result' is not one of none|security|data|silent",
-          "6d0c1f9ce9c2: harm 'wrong-result' is not one of none|security|data|silent"
-        ],
-        "head": "670456f80900a1e6b3867eccf587990109e9b1df"
-      }
-    ]
-  },
+    {
+      "category": "correctness:misleading-comment",
+      "commit": "0faa318f0518420d2955924714665a4cdaee1e44",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "cb6d957698ae",
+      "fix_files": [],
+      "line": 1,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/tests/repogov_pipeline_test.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
+  "max": 5,
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "steps": [
@@ -235,6 +307,24 @@
       ],
       "pass": 1,
       "recorded": "2026-12-27T04:51:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "0faa318f0518420d2955924714665a4cdaee1e44",
+        "670456f80900a1e6b3867eccf587990109e9b1df"
+      ],
+      "fingerprints": [
+        "6d0c1f9ce9c2",
+        "8601788dd7d9",
+        "cf7d7e66e046"
+      ],
+      "head_after": "670456f80900a1e6b3867eccf587990109e9b1df",
+      "head_before": "cf4fdd11500d65dc48cfbc1d111c1aaa9c691dc7",
+      "pass": 2,
+      "recorded": "2026-12-27T05:12:04Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
