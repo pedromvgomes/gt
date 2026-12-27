@@ -166,13 +166,31 @@ func TestWorktreeAddLeavesALocalOnlyBranchAlone(t *testing.T) {
 func TestWorktreeAddRefusesFromForAnExistingBranch(t *testing.T) {
 	f := newOriginFixture(t)
 	gitOut(t, f.root, "branch", "--no-track", "feature/mine", "main")
+	for spec, where := range map[string]string{"feature/mine": "locally", "feature/old": "on origin"} {
+		_, err := f.add(spec, "main")
 
-	_, err := f.add("feature/mine", "feature/old")
-
-	if err == nil || !strings.Contains(err.Error(), "feature/mine") || !strings.Contains(err.Error(), "--from") {
-		t.Errorf("error = %v, want it to name the branch and --from", err)
+		if err == nil || !strings.Contains(err.Error(), `"`+spec+`" already exists `+where) {
+			t.Errorf("error = %v, want it to say that %s exists %s", err, spec, where)
+		}
+		if _, statErr := os.Stat(filepath.Join(f.root, spec)); !os.IsNotExist(statErr) {
+			t.Errorf("the worktree %s was created: %v", spec, statErr)
+		}
 	}
-	if _, statErr := os.Stat(filepath.Join(f.root, "feature/mine")); !os.IsNotExist(statErr) {
-		t.Errorf("the worktree was created: %v", statErr)
+}
+
+func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
+	f := newOriginFixture(t)
+	gitOut(t, f.root, "branch", "--track", "feature/old", "origin/main")
+	f.push("feature/old", "o2")
+	if _, err := f.add("feature/old", ""); err == nil {
+		dir := filepath.Join(f.root, "feature/old")
+		if got := gitOut(t, dir, "rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/main" {
+			t.Errorf("upstream = %q, want origin/main", got)
+		}
+		if got := gitOut(t, dir, "log", "-1", "--format=%s"); got != "o2" {
+			t.Errorf("at %q, want o2", got)
+		}
+	} else {
+		t.Fatal(err)
 	}
 }

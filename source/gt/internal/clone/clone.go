@@ -62,13 +62,15 @@ func dropBranchCopies(ctx context.Context, runner git.Runner, folder, defaultBra
 	if err != nil {
 		return err
 	}
-	args := []string{"--git-dir=.bare", "branch", "--quiet", "-D", "--"}
 	copies := slices.DeleteFunc(strings.Fields(result.Stdout), func(b string) bool { return b == defaultBranch })
-	if len(copies) == 0 {
-		return nil
+	// In batches: a repository can have more branches than one command line holds.
+	for batch := range slices.Chunk(copies, 500) {
+		args := append([]string{"--git-dir=.bare", "branch", "--quiet", "-D", "--"}, batch...)
+		if _, err := runner.Run(ctx, folder, args...); err != nil {
+			return err
+		}
 	}
-	_, err = runner.Run(ctx, folder, append(args, copies...)...)
-	return err
+	return nil
 }
 
 func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg config.Config, opts Options) error {

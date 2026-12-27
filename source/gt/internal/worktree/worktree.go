@@ -94,18 +94,22 @@ func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation
 		return addExisting(ctx, runner, inv, root, worktreePath, branch)
 	}
 
-	if opts.From != "" {
-		return addFromSource(ctx, runner, inv, root, worktreePath, branch, opts.From, true)
-	}
-
 	if exists, err := remoteRefExists(ctx, runner, root, branch); err != nil {
 		return err
 	} else if exists {
+		if opts.From != "" {
+			return fmt.Errorf("branch %q already exists on origin, so it cannot be created from %s: "+
+				"drop --from to check it out, or choose another name", branch, opts.From)
+		}
 		if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", "--track", "-b", branch, worktreePath, "origin/"+branch); err != nil {
 			return err
 		}
 		printCreated(inv, worktreePath, "", false)
 		return nil
+	}
+
+	if opts.From != "" {
+		return addFromSource(ctx, runner, inv, root, worktreePath, branch, opts.From, true)
 	}
 
 	defaultBranch, err := defaultBranch(ctx, runner, root)
@@ -421,36 +425,59 @@ func ParseSpec(spec string, types []string) (string, string, error) {
 	return "", "", fmt.Errorf("invalid worktree type %q", typ) // [lydite:exclude_from_mutation][type and name are discarded: every caller returns on the non-nil error without reading them]
 }
 
-// addExisting checks out a branch that already exists locally and, when origin
-// has it too, brings it up to origin's. A fetch moves only refs/remotes, so the
-// local branch can be behind without anything saying so. A branch that has
-// commits of its own is never moved.
+// addExisting checks out a branch that already exists locally, brought up to
+// origin's when origin has it too. The branch is moved before the worktree
+// exists, so a failure leaves nothing for a retry to trip over.
 func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch string) error {
 	onOrigin, err := remoteRefExists(ctx, runner, root, branch)
 	if err != nil {
 		return err
 	}
 	if onOrigin {
-		upstream, err := runner.Run(ctx, "", gitDir(root), "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch)
-		if err != nil {
+		if err := syncWithOrigin(ctx, runner, inv, root, branch); err != nil {
 			return err
-		}
-		if strings.TrimSpace(upstream.Stdout) == "" {
-			if _, err := runner.Run(ctx, "", gitDir(root), "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
-				return err
-			}
 		}
 	}
 	if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", path, branch); err != nil {
 		return err
 	}
-	if onOrigin {
-		if _, err := runner.Run(ctx, path, "merge", "--ff-only", "--quiet", "refs/remotes/origin/"+branch); err != nil {
-			inv.Warning("Branch %q has diverged from origin/%s and was left as it is: %v", branch, branch, err)
-		}
-	}
 	printCreated(inv, path, "", false)
 	return nil
+}
+
+// syncWithOrigin gives a local branch an upstream when it has none and
+// fast-forwards it to origin's. A fetch moves only refs/remotes, so the branch
+// can be behind without anything saying so. A branch with commits of its own is
+// never moved.
+func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, branch string) error {
+	local, remote := "refs/heads/"+branch, "refs/remotes/origin/"+branch
+	upstream, err := runner.Run(ctx, "", gitDir(root), "for-each-ref", "--format=%(upstream)", local)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(upstream.Stdout) == "" {
+		if _, err := runner.Run(ctx, "", gitDir(root), "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
+			return err
+		}
+	}
+	counts, err := runner.Run(ctx, "", gitDir(root), "rev-list", "--left-right", "--count", local+"..."+remote)
+	if err != nil {
+		return err
+	}
+	var ahead, behind int
+	if _, err := fmt.Sscan(counts.Stdout, &ahead, &behind); err != nil {
+		return fmt.Errorf("compare %s with origin: %w", branch, err)
+	}
+	switch {
+	case behind == 0:
+		return nil
+	case ahead > 0:
+		inv.Warning("Branch %q has diverged from origin/%s and was left as it is", branch, branch)
+		return nil
+	}
+	// branch -f refuses a branch that is checked out in another worktree.
+	_, err = runner.Run(ctx, "", gitDir(root), "branch", "--force", "--no-track", branch, remote)
+	return err
 }
 
 func addFromSource(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch, source string, newBranch bool) error {

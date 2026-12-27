@@ -85,7 +85,7 @@ Flags:
 
 ### `gt wt add <type/name> [--from <branch>]`
 
-Create a typed worktree and branch, for example `gt wt add feature/new-thing --from main`. A branch that is already on origin is checked out at its current commit there. One that exists locally is reused: it is fast-forwarded to origin's when it is behind, and left as it is, with a warning, when the two have diverged. `--from` only applies to a new branch, so it is an error when the branch exists locally. The repository's own committed setup templates run inside the new worktree (`GT_SETUP_PHASE=worktree`). With [shell integration](#gt-shell-init-bashzshfish) the shell changes into the worktree once setup succeeds; a failed add leaves it where it was.
+Create a typed worktree and branch, for example `gt wt add feature/new-thing --from main`. A branch that is already on origin is checked out at its current commit there. One that exists locally is reused: it is fast-forwarded to origin's when it is behind, and left as it is, with a warning, when the two have diverged. `--from` only applies to a new branch, so it is an error when the branch already exists, locally or on origin. The repository's own committed setup templates run inside the new worktree (`GT_SETUP_PHASE=worktree`). With [shell integration](#gt-shell-init-bashzshfish) the shell changes into the worktree once setup succeeds; a failed add leaves it where it was.
 
 ### `gt wt rm [--branch] [--force] <name>`
 
