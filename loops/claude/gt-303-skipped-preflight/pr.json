@@ -1,17 +1,236 @@
 {
   "branch": "claude/gt-303-skipped-preflight",
   "created": "2026-12-27T14:22:50Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`.gt-repo.yaml` has `pipeline.ci.stages: [build, test]`, which validateStages accepts and TestDisabledStageCollapsesOutOfDependencies renders. The repository's ci-build.yml has a job-level `if:` that skips the build for some pull requests. On such a pull request `build` is skipped. `test` has `needs: [attest, build]` and `if: needs.attest.outputs.validated != 'true'` with no status-check function, so the implicit success() skips it too. The gate evaluates `needs.build.result != 'success' && needs.test.result != 'success' && needs.attest.outputs.validated != 'true'` as true, so ci-gate fails and the pull request is blocked. At the origin base the same run passed the gate. CD behaves the same way: with stages [publish, deploy], skipping publish by its own `if:` skips deploy and turns cd-gate red.",
+        "fingerprint": "683061c9eeba",
+        "issue": "In a pipeline without preflight, one stage file's own `if:` can fail the required gate, which contradicts both this comment and the README (\"An `if:` on the job of a single stage file is your decision to skip that stage: the gate passes\"). buildStages adds afterSkipGuard only when preflight is enabled. Without it, a CI stage's condition is the attestation guard alone and a CD stage has no `if:`. GitHub's implicit success() therefore skips every stage that needs the skipped one. All results are then 'skipped', nothingRan is true, and the gate exits 1. Affected pull requests cannot merge without an admin bypass, and the error tells the user that every stage's job was skipped when they skipped only one.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5066754413
+        ],
+        "severity": "RED",
+        "start_line": 353
+      },
+      "fingerprint": "683061c9eeba",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 353,
+      "loses": "a pull request blocked by one stage's own if:",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:353",
+      "reason": "Without preflight a skipped stage still skipped the next ones.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:gate-bypass",
+        "failure_scenario": "A repository uses the default stages [preflight, build, test, end2end]. Its ci-build.yml, ci-test.yml and ci-end2end.yml each have `if: ${{ !github.event.pull_request.draft }}` on their only job. A contributor opens a draft pull request from a branch in the repository. Preflight succeeds and all three stages are skipped. `needs.preflight.result != 'success'` is false, so `ci-gate` passes and posts `gt/validated-tree` for the tree. When the pull request is marked ready, reusable-attest.yml matches that tree and reports validated=true, so every stage is skipped again. The gate is green and the pull request can merge untested. The draft state is chosen by the pull request author. I found no repository in the tree with this configuration.",
+        "fingerprint": "f407967aa1e2",
+        "issue": "When a preflight stage exists, which is the default, the condition looks only at preflight and ignores whether any stage ran. If every stage file skips its own job, the gate passes and attests a tree that nothing built or tested. The same skips fail the gate when there is no preflight. The change documents this in the README as a caveat (\"the gate passes, and the same tree is not tested when the pull request is ready\"), but the base threat model does not list it as an accepted risk, and it protects the meaning of `gt/validated-tree`. The repository's maintainers write the `if:`, so this is a gap to confirm rather than an escalation: is it worth closing here? Overlaps with correctness.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5066754415
+        ],
+        "severity": "AMBER",
+        "start_line": 356
+      },
+      "fingerprint": "f407967aa1e2",
+      "fix_files": [
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 356,
+      "loses": "an untested tree is attested",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:356",
+      "reason": "The owner decided that an if: in a stage file is the repository's own decision.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:gate-bypass",
+        "failure_scenario": "`.gt-repo.yaml` has `pipeline.ci.stages: [build, test, end2end]` and `independent_stages: [end2end]`; `validateStages` and `validateIndependentStages` in spec.go accept both. The only job of the repository's own ci-build.yml has `if: ${{ !github.event.pull_request.draft }}`. A contributor opens a draft pull request from a branch in the repository. `build` is skipped. `test` needs [attest, build] and its `if:` is only `needs.attest.outputs.validated != 'true'`, so the implicit success() skips it too. `end2end` needs only `attest` and succeeds. `needs.end2end.result != 'success'` is false, so the new check does not fire. `ci-gate` goes green and records the tree. On ready_for_review, `attest` finds the matching tree and skips every stage, so the pull request can merge although its test suite never ran. The trigger is the draft state chosen by the pull request author. I found no repository in the tree with this configuration.",
+        "fingerprint": "4d6d78fb2d0a",
+        "issue": "Without a preflight stage, the gate only asks that one stage succeeded. A stage that was skipped only because its predecessor was skipped therefore still counts as passed, and the tree is attested as `gt/validated-tree`. Without preflight, `buildStages` does not add `afterSkipGuard`, so each stage's `if:` is only the attest guard. GitHub adds an implicit success() to it, and one skipped `build` also skips `test`. Nobody decided to skip `test`, and the README says skipping a stage does not skip the stages after it. The threat model lists the meaning of a green `ci-gate` and `gt/validated-tree` as a protected asset. The harm is that an untested tree can merge and later runs skip it as validated. Overlaps with correctness.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5066754416
+        ],
+        "severity": "AMBER",
+        "start_line": 359
+      },
+      "fingerprint": "4d6d78fb2d0a",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 359,
+      "loses": "an untested tree is attested",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:359",
+      "reason": "Without preflight a skipped stage still skipped the next ones.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A repository uses the default stages with the stub ci-preflight. The jobs in ci-build.yml, ci-test.yml and ci-end2end.yml each carry `if: github.event.pull_request.draft == false`. A draft pull request is opened: preflight succeeds and all three stages are skipped. `needs.preflight.result != 'success'` is false, so the gate passes and posts gt/validated-tree on the head. On ready_for_review, reusable-attest.yml finds the matching tree and reports validated=true, so every stage is skipped again. The pull request merges with none of its stages ever run, and CD's verify-attestation accepts the tree. Trigger: the repository's own stage files; none in this tree carries such an `if:`.",
+        "fingerprint": "84f20e604cba",
+        "issue": "The gate still passes, and still attests the tree, when preflight succeeds but every real stage was skipped by its own file's `if:`. With preflight enabled, nothingRan looks only at needs.preflight.result, so this comment's claim that a pipeline that ran nothing without preflight's decision does not pass is untrue. The harm is a green ci-gate and a `gt/validated-tree` status on code no stage tested, which the threat model lists as a protected asset (docs/THREAT_MODEL.md, \"The meaning of a green gate\"). The same all-skipped state fails the gate when there is no preflight. Whoever writes the `if:` already has push access and can make a check green, so this is a silent mistake, not a privilege gain. The README documents the outcome as a caveat, so the owner should decide whether to close the gap in the gate.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        "roots": [
+          5066754418
+        ],
+        "severity": "AMBER",
+        "start_line": 184
+      },
+      "fingerprint": "84f20e604cba",
+      "fix_files": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 184,
+      "loses": "a reader trusts a gate that asks less",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:184",
+      "reason": "The comment claimed more than the condition does.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a comment",
+      "tracked": null
+    },
+    {
+      "category": "correctness",
+      "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "3bb9ddb67e74",
+      "fix_files": [],
+      "line": 360,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reason": "",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "e705c4427f8b51800d15c6d764519d6149e0bc31",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T14:22:50Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "43c5062830b1a640364bb5e094c42e36ef6a3304"
+      ],
+      "fingerprints": [
+        "4d6d78fb2d0a",
+        "683061c9eeba",
+        "84f20e604cba",
+        "f407967aa1e2"
+      ],
+      "head_after": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+      "head_before": "e705c4427f8b51800d15c6d764519d6149e0bc31",
+      "pass": 1,
+      "recorded": "2026-12-27T14:30:38Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
