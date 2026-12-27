@@ -871,7 +871,7 @@ func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 						return
 					}
 					for decided, wantAttested := range map[string]bool{"true": true, "false": false} {
-						cmd := exec.Command("bash", "-c", "git() { echo tree; }\ngh() { echo attested >&2; }\n"+step.Run)
+						cmd := exec.Command("bash", "-c", "git() { echo tree; }\ngh() { echo attested >&2; }\n"+regexp.MustCompile(`\$\{\{.*?\}\}`).ReplaceAllString(step.Run, "x"))
 						cmd.Env = append(os.Environ(), "DECIDED="+decided, "REPO=o/r", "SHA=abc")
 						out, err := cmd.CombinedOutput()
 						if err != nil || strings.Contains(string(out), "attested\n") != wantAttested || strings.Contains(string(out), "::warning::") == wantAttested {
