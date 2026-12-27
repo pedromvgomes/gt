@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-266-no-silent-worktree-loss",
+  "created": "2026-12-27T23:39:49Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "baddc63271f17ff2685e41cf614300f1fbc8418d",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T23:39:49Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
