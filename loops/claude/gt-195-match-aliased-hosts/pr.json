@@ -2799,11 +2799,112 @@
   ],
   "max": 5,
   "open": {
+    "findings": {
+      "007b2e30ff2d": {
+        "category": "correctness:upgrade-contract",
+        "failure_scenario": "The user's global config has a template with `match: [\"github.com:me/*\", \"github.com:*\"]` and a profile `personal` with `match: [\"github.com:*\"]`. Work repositories are cloned through `github-work`, and there is no `github-work:*` profile because until now nothing matched those clones. After upgrading, `gt clone git@github-work:acme/app.git` (source/gt/internal/cli/local.go:51 -> clone.Run) reaches BarePlan -> Select, where sshalias.URLs adds `git@github.com:acme/app.git`. The personal template now runs in the work checkout, and without a prompt when stdin is not a TTY, because global templates are trusted. ResolveProfile likewise exports the personal CODEX_HOME/CLAUDE_CONFIG_DIR into the work .envrc. The note tells this user to act only if an alias profile comes after a broad one, so they conclude nothing needs changing.",
+        "fingerprint": "007b2e30ff2d",
+        "issue": "The v6 upgrade note covers only the ordering of two profiles. The same change widens setup-template matching, and it also applies a broad profile where no alias profile exists. Neither is mentioned. After upgrading, commands and credential directories meant for one account can start applying to clones made through another account's alias, and a user who follows the note exactly gets no warning.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5065834570
+        ],
+        "severity": "AMBER",
+        "start_line": 541
+      },
+      "0ad35f960237": {
+        "category": "correctness:producer-consumer-mismatch",
+        "failure_scenario": "The config has `user_aliases: {work: {github.com: \" github-work\"}}`, which ValidateSSH accepts because it only rejects aliases that are empty after trimming. `gt set-ssh-remote` without `--user` (source/gt/internal/cli/local.go:301) calls setssh.Run -> ResolveAlias, takes the single-user case and gets `\" github-work\"`. It runs `git remote set-url origin \"git@ github-work:acme/app.git\"` and reports success. Later fetches fail on the malformed host. sshalias.URLs also does not match it, because it compares the untrimmed host `\" github-work\"` with the trimmed alias.",
+        "fingerprint": "0ad35f960237",
+        "issue": "The new hostsOf trims configured aliases when mapping an alias back to its host, and the new test uses `\" github-work\"` as a user alias. The forward path in ResolveAlias still returns the user_aliases value untrimmed, here and in promptForUserAlias, while its host_aliases and --user branches trim. A padded alias therefore passes validation and is written into origin with a space in the host. The value comes from the user's own config (`ssh.user_aliases`, declared at source/gt/internal/config/config.go:62), so the writer already controls the remote. The question is whether to close the gap at this return.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065834636
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "293a1b3cf403": {
+        "category": "security:silent-credential-fallback",
+        "failure_scenario": "~/.ssh/config has `Host gh-work` / `Hostname github.com`, and the gt config lists profile `work` (match `github.com:acme/*`) and then profile `personal` (match `*`). The origin is `git@gh-work:acme/app.git`. The user, or a coding agent in a sandbox that denies reads of ~/.ssh, runs `gt set-auth --yes` (entry: source/gt/internal/cli/local.go:271, then setauth.go:121, profile.go:59). os.Open fails with a permission error and configured() returns it (sshconfig.go:49-54). configuredHost ignores it and returns the alias, so URLs yields only the aliased URL. `work` does not match and `personal` does. The .envrc that correctly pinned the work account is overwritten with the personal one. If there is no catch-all, the profile's exports are removed and tools use the ambient account. The output never says the SSH config could not be read. A scanner error on a line over 64 KiB takes the same path.",
+        "fingerprint": "293a1b3cf403",
+        "issue": "configuredHost discards the error from reading ~/.ssh/config, so alias resolution fails silently and profile selection carries on as if the alias stood for nothing. The selected profile decides which credential store (CLAUDE_CONFIG_DIR, CODEX_HOME) the checkout's .envrc pins, so a failed read leaves the checkout on a later catch-all profile's account, or on whatever account the launching shell exports, with no message giving the reason. The comment justifies this with 'ssh needs the same file to reach the alias', but `gt set-auth` and `gt setup` never call ssh: they only read the origin URL from git config. No attacker is needed or gains anything; the person running gt already holds all the credentials involved, so the question is whether the silent gap is worth closing where it starts. Overlaps with correctness (swallowed error).",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065834573
+        ],
+        "severity": "AMBER",
+        "start_line": 74
+      },
+      "52d8b95c987a": {
+        "category": "correctness:parsing",
+        "failure_scenario": "`~/.ssh/config` contains `Host gitlab` with `Hostname %h.corp.example`, a form ssh_config(5) supports, and the gt profile `work` has `match: [\"gitlab.corp.example:team/*\"]`. For a clone whose origin is `git@gitlab:team/app.git`, `gt set-auth` calls ResolveProfile -> sshalias.URLs -> configuredHost, which returns `%h.corp.example`. The candidate is `git@%h.corp.example:team/app.git`, so the profile does not match. The .envrc is written without the work credential directory and no warning is shown, although ssh connects correctly. `Hostname github.com # work account` fails the same way, giving the host `github.com # work account`.",
+        "fingerprint": "52d8b95c987a",
+        "issue": "The Hostname value is taken as raw text, and URLs now relies on it to choose profiles and templates. OpenSSH expands `%h` in Hostname and recent versions ignore a trailing `# comment`; gt does neither. The derived URL then has a bogus host, no pattern matches, and the profile or template is silently skipped. The README lists the unsupported forms (wildcard, Match, Include, quoted Hostname) but not these. The user writes this file on their own machine, so this is a silent correctness failure and not a privilege issue. The question is whether to handle these forms at the parser or document them.",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshconfig.go",
+        "roots": [
+          5065834690
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      }
+    },
     "head": "47c048354d16cb9c8c9e2f0aef94d8b20792ada9",
+    "locks": {
+      "007b2e30ff2d": {
+        "category": "correctness:upgrade-contract",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "0ad35f960237": {
+        "category": "correctness:producer-consumer-mismatch",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "preexisting",
+        "severity": "AMBER"
+      },
+      "293a1b3cf403": {
+        "category": "security:silent-credential-fallback",
+        "finding": "yes",
+        "harm": "security",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      },
+      "52d8b95c987a": {
+        "category": "correctness:parsing",
+        "finding": "yes",
+        "harm": "silent",
+        "needs": "",
+        "not_dismissed": "yes",
+        "origin": "introduced",
+        "severity": "AMBER"
+      }
+    },
     "pass": 2,
     "review_base": "5f23bfb8a4e56aea46755c6245054013c1fed282",
     "started": "2026-12-27T10:42:14Z",
-    "step": "pass"
+    "step": "pass",
+    "violations": [
+      {
+        "at": "2026-12-27T10:51:19Z",
+        "errors": [
+          "the worktree holds changes no commit accounts for: M source/gt/internal/sshalias/sshalias.go"
+        ],
+        "head": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5"
+      }
+    ]
   },
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
