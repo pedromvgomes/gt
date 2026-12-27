@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +76,9 @@ func (f fakeFleetGit) Run(_ context.Context, _ string, args ...string) (git.Resu
 	}
 	return git.Result{}, nil
 }
+
+// driftPRLookup is how a sync asks for o/drift's own open sync pull request.
+const driftPRLookup = "api repos/o/drift/pulls?state=open&head=o%3Agt%2Frepo-sync"
 
 const workflowPRList = `[{"number":7,"title":"bump actions/checkout from 4.1.0 to 4.2.0",` +
 	`"files":[{"path":".github/workflows/ci.yml"}],"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false}]`
@@ -307,7 +308,7 @@ func TestFleetCheckReportsDriftWithoutCountingItAsASweepFailure(t *testing.T) {
 
 func TestFleetSyncOpensPRsWithoutSuggestingASyncOrFailing(t *testing.T) {
 	gh := fleetRepoListGH("o/drift")
-	gh.responses["pr list --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+	gh.responses[driftPRLookup] = "https://github.com/o/drift/pull/1\n"
 	deps := gtcli.Deps{GH: gh, Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}}}
 
 	got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
@@ -323,7 +324,7 @@ func TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor(t *testing.T) {
 	for recorded, want := range map[string]bool{"5.2.1": true, "6.0.0": false} {
 		for _, sub := range []string{"check", "sync"} {
 			gh := fleetRepoListGH("o/drift")
-			gh.responses["pr list --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+			gh.responses[driftPRLookup] = "https://github.com/o/drift/pull/1\n"
 			gh.responses["pr edit"] = ""
 			deps := gtcli.Deps{Version: "6.1.0", GH: gh,
 				Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
@@ -352,17 +353,17 @@ func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
 		{name: "new", recorded: "5.2.1", call: "pr create", told: true, warned: true},
 		{name: "already open", recorded: "5.2.1", open: url, call: "pr edit " + url, told: true, warned: true},
 		{name: "same major", recorded: "6.0.0", call: "pr create"},
-		{name: "same major, already open", recorded: "6.0.0", open: url, call: "pr list"},
+		{name: "same major, already open", recorded: "6.0.0", open: url, call: driftPRLookup},
 		// The branch is pushed by then, so the warning matters more, not less.
 		{name: "create refused", recorded: "5.2.1", call: "pr create", err: refused, told: true, warned: true},
 		{name: "edit refused", recorded: "5.2.1", open: url, call: "pr edit " + url, err: refused, told: true, warned: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := fleetRepoListGH("o/drift")
-			gh.responses["pr list --repo o/drift"] = tc.open
+			gh.responses[driftPRLookup] = tc.open
 			if tc.err != nil {
 				gh.errs = map[string]error{tc.call: tc.err}
-			} else if tc.call != "pr list" {
+			} else if tc.call != driftPRLookup {
 				gh.responses[tc.call] = url + "\n"
 			}
 			deps := gtcli.Deps{Version: "6.1.0", GH: gh,
@@ -386,42 +387,22 @@ func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
 	}
 }
 
-// A fork can open a pull request from a branch with the sync branch's name.
-func TestSyncPullRequestLookupsIgnoreForks(t *testing.T) {
-	jq, err := exec.LookPath("jq")
-	if err != nil {
-		t.Skip("jq not installed")
-	}
+// A fork can open a pull request from a branch with the sync branch's name, so
+// both lookups have to name the owner of the branch.
+func TestSyncPullRequestLookupsNameTheOwner(t *testing.T) {
 	workflow, err := os.ReadFile("../../../.github/workflows/reusable-sync.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertContains(t, "reusable-sync.yml", string(workflow), `-f head="${GITHUB_REPOSITORY_OWNER}:${BRANCH}"`)
+	assertOmits(t, "reusable-sync.yml", string(workflow), "gh pr list")
+
 	gh := fleetRepoListGH("o/drift")
-	gh.responses["pr create"] = "https://github.com/o/drift/pull/2\n"
-	gh.responses["pr list"] = ""
+	gh.responses[driftPRLookup] = "https://github.com/o/drift/pull/1\n"
 	runFleetLoud(t, gtcli.Deps{GH: gh, Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}}},
 		"repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
-
-	for name, text := range map[string]string{
-		"fleet sync": strings.Join(gh.calls, "\n"), "reusable-sync.yml": string(workflow),
-	} {
-		filter := regexp.MustCompile(`--jq '?(\[\.\[\] \|.*// empty)`).FindStringSubmatch(text)
-		if filter == nil {
-			t.Fatalf("%s: found no filter on the pull request lookup in %q", name, text)
-		}
-		for in, want := range map[string]string{
-			`[{"url":"7","number":7,"isCrossRepository":true}]`:                                                  "",
-			`[{"url":"7","number":7,"isCrossRepository":true},{"url":"8","number":8,"isCrossRepository":false}]`: "8",
-			`[]`: "",
-		} {
-			// #nosec G204 -- the filter comes from this repository.
-			cmd := exec.Command(jq, "-r", filter[1])
-			cmd.Stdin = strings.NewReader(in)
-			out, err := cmd.CombinedOutput()
-			if err != nil || strings.TrimSpace(string(out)) != want {
-				t.Errorf("%s: %s picked %q, %v, want %q", name, in, out, err, want)
-			}
-		}
+	if !gh.called(driftPRLookup) || gh.called("pr create") {
+		t.Errorf("calls = %q, want the lookup by owner and no new pull request", gh.calls)
 	}
 }
 

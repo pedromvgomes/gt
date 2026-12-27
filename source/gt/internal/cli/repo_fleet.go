@@ -116,7 +116,7 @@ func printFleetResults(inv *spec.Invocation, results []repogov.FleetResult, appl
 		}
 		// Outside the switch: a sync can fail after its branch is pushed.
 		if r.Upgrade != "" {
-			inv.Warning("%s: %s", r.Repo, r.Upgrade)
+			warnUpgrade(inv, r.Repo+": "+r.Upgrade)
 		}
 	}
 

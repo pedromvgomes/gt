@@ -503,10 +503,10 @@ func TestSettingsSkipBranchProtectionWhereThePlanHasNoRulesets(t *testing.T) {
 // whose origin names o/demo, with gh answered by the fake.
 func runRepoSettings(t *testing.T, gh repogov.GH, args ...string) appRun {
 	t.Helper()
-	return runRepo(t, gtcli.Deps{GH: gh}, "{}\n", append([]string{"settings"}, args...)...)
+	return runRepo(t, gtcli.Deps{GH: gh}, "{}\n", append([]string{"repo", "settings"}, args...)...)
 }
 
-// runRepo runs `gt repo <args>` inside a fresh repository whose origin names
+// runRepo runs `gt <args>` inside a fresh repository whose origin names
 // o/demo and whose .gt-repo.yaml holds spec.
 func runRepo(t *testing.T, deps gtcli.Deps, spec string, args ...string) appRun {
 	t.Helper()
@@ -526,11 +526,11 @@ func runRepo(t *testing.T, deps gtcli.Deps, spec string, args ...string) appRun 
 	env, _ := appEnv(t)
 	t.Chdir(repo)
 	env.WorkDir = repo
-	a := vcli.New(app.Identity())
+	a := vcli.New(app.Identity(), vcli.WithQuiet())
 	for _, cmd := range gtcli.Commands(deps) {
 		a.Add(cmd)
 	}
-	return runApp(t, a, env, append([]string{"repo"}, args...)...)
+	return runApp(t, a, env, args...)
 }
 
 // A --skip-workflows run renders no workflow, so it moves the repository to no
@@ -539,10 +539,13 @@ func TestRepoSyncWarnsBeforeCrossingAMajor(t *testing.T) {
 	deps := gtcli.Deps{Version: "6.0.0"}
 	const spec = "gt_version: 5.2.1\n"
 
-	got := runRepo(t, deps, spec, "sync", "--dry-run")
+	got := runRepo(t, deps, spec, "repo", "sync", "--dry-run")
 	assertContains(t, "stderr", got.stderr, "from gt v5 to v6", "#upgrading-across-a-major")
 
-	got = runRepo(t, deps, spec, "sync", "--dry-run", "--skip-workflows")
+	got = runRepo(t, deps, spec, "--quiet", "repo", "sync", "--dry-run")
+	assertContains(t, "stderr", got.stderr, "from gt v5 to v6")
+
+	got = runRepo(t, deps, spec, "repo", "sync", "--dry-run", "--skip-workflows")
 	assertOmits(t, "stderr", got.stderr, "from gt v5 to v6")
 }
 

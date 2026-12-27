@@ -3,6 +3,7 @@ package repogov
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,18 +182,20 @@ func applyAndPropose(
 		body += "\n\n" + notice
 	}
 
-	// --head matches the branch name in a fork too, and anyone can use it.
-	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
-		"--head", branch, "--state", "open", "--json", "url,isCrossRepository",
-		"--jq", "[.[] | select(.isCrossRepository | not)][0].url // empty")
+	// head= names the owner, so GitHub leaves out a fork's pull request from a
+	// branch of the same name, which anyone can open. `gh pr list --head` takes
+	// the branch name alone.
+	owner, _, _ := strings.Cut(repo, "/")
+	existing, err := gh.Run(ctx, "api",
+		"repos/"+repo+"/pulls?state=open&head="+url.QueryEscape(owner+":"+branch), "--jq", ".[0].html_url // empty")
 	if err == nil {
-		if url := strings.TrimSpace(string(existing)); url != "" {
+		if pr := strings.TrimSpace(string(existing)); pr != "" {
 			if notice != "" {
-				if _, err := gh.Run(ctx, "pr", "edit", url, "--body", body); err != nil {
-					return "", fmt.Errorf("%s was updated, but its description does not say that it crosses a major: %w", url, err)
+				if _, err := gh.Run(ctx, "pr", "edit", pr, "--body", body); err != nil {
+					return "", fmt.Errorf("%s was updated, but its description does not say that it crosses a major: %w", pr, err)
 				}
 			}
-			return url, nil
+			return pr, nil
 		}
 	}
 

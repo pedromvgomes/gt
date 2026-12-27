@@ -221,7 +221,7 @@ func newRepoSyncCommand(d Deps) *spec.Command {
 			}
 			// A --skip-workflows run renders no workflow, so it moves no major.
 			if notice := repogov.MajorUpgradeNotice(report.Spec.GTVersion, govOpts.GTVersion); notice != "" && !skip {
-				inv.Warning("%s", notice)
+				warnUpgrade(inv, notice)
 			}
 			if dryRun.Get(inv) {
 				// Same exit code as `check` for the same state. Returning 0
@@ -250,6 +250,12 @@ func newRepoSyncCommand(d Deps) *spec.Command {
 			return nil
 		},
 	}
+}
+
+// warnUpgrade prints a MajorUpgradeNotice. It writes to stderr itself because
+// inv.Warning prints nothing under --quiet, and the sync succeeds either way.
+func warnUpgrade(inv *spec.Invocation, notice string) {
+	_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(notice))
 }
 
 func confirmSync(inv *spec.Invocation, drifted []repogov.Result) (bool, error) {
