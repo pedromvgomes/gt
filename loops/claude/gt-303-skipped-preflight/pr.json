@@ -1980,6 +1980,28 @@
       "pass": 5,
       "relay_run": 52185479557,
       "thread": 5068959279
+    },
+    {
+      "closed": false,
+      "finding": "a483853d53b9",
+      "id": "nbzcee7tbj4p",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 5
+    },
+    {
+      "closed": false,
+      "finding": "bd68561b7f5f",
+      "id": "j4lq7ouvcev4",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 6
     }
   ],
   "raised": [
