@@ -385,7 +385,9 @@ you say otherwise. A skipped stage passes the gate, but preflight itself has to
 run: a job-level `if:` that skips it leaves nothing that ran, and the gate fails.
 An `if:` on the job of any other stage file skips that stage and the gate passes,
 but the tree is not recorded as validated: a later run tests it again, and a tag
-of it is not delivered. Skip through preflight what never has to run for a tree.
+of it is not delivered. Skip through preflight what never has to run for a tree. gt sees only a stage
+whose every job was skipped, so give a job with an `if:` a stage file of its own
+or put the same `if:` on all jobs of the file.
 `cd-preflight` does the same for `run-publish`, `run-deploy` and `run-verify`.
 
 Each output decides its own stage and no other. Skipping a stage does not skip
@@ -547,8 +549,8 @@ next time a sync replaces it:
   to run for a draft. Do not emit `"false"` for them: the tree then counts as
   validated, and is not tested when the pull request is ready.
 - **To v6.** A tree with a stage that an `if:` in its own file skipped is not
-  recorded as validated. When such a stage is skipped on every run, no tag of the
-  repository is delivered: emit `"false"` for it in `ci-preflight` instead.
+  recorded as validated. When no run of a tree has all stages, because one is
+  skipped on every run or each on another event, no tag of it is delivered: emit `"false"` for them in `ci-preflight` instead.
 
 Your own gt configuration can need a change too:
 

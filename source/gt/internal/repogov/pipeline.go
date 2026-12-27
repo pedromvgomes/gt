@@ -372,7 +372,8 @@ func nothingRan(stages []string, guard string) string {
 // everySkipDecided is the condition a tree is attested on: each stage ran, or
 // preflight said to skip it. The `if:` of a stage's own file can depend on more
 // than the tree, on a pull request being a draft for one, so a later run of the
-// same tree has to ask it again.
+// same tree has to ask it again. A stage with several jobs reports skipped only
+// when all of them were, so one that skips some of them passes for one that ran.
 func everySkipDecided(stages []stageJob) string {
 	preflight := slices.ContainsFunc(stages, func(s stageJob) bool { return s.Name == repospec.StagePreflight })
 	var conds []string

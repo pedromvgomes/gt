@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -835,6 +836,25 @@ func TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight(t *testing.T) {
 	}
 }
 
+func TestAReadyPullRequestRunsAgain(t *testing.T) {
+	titles := repospec.Default()
+	titles.ConventionalCommits.Enabled = true
+	none := repospec.Default()
+	none.ConventionalCommits.Enabled = false
+	for _, spec := range []repospec.Spec{titles, none} {
+		var wf struct {
+			On map[string]struct{ Types []string } `yaml:"on"`
+		}
+		if err := yaml.Unmarshal(pipelineFiles(t, spec)[".github/workflows/ci-orchestration.yml"], &wf); err != nil {
+			t.Fatal(err)
+		}
+		types := wf.On["pull_request"].Types
+		if !slices.Contains(types, "ready_for_review") || !slices.Contains(types, "synchronize") {
+			t.Errorf("titles enforced %v: types = %q", spec.ConventionalCommits.Enabled, types)
+		}
+	}
+}
+
 // An attested tree is not tested again. The `if:` of a stage's own file can depend
 // on the event, so a tree it left a stage out of is not one that passed.
 func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
@@ -854,7 +874,10 @@ func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 			spec.Pipeline.CI.Stages = tc.stages
 			var wf struct {
 				Jobs map[string]struct {
-					Steps []struct{ Name, If string } `yaml:"steps"`
+					Steps []struct {
+						Name, Run string
+						Env       map[string]string
+					} `yaml:"steps"`
 				} `yaml:"jobs"`
 			}
 			if err := yaml.Unmarshal(pipelineFiles(t, spec)[".github/workflows/ci-orchestration.yml"], &wf); err != nil {
@@ -862,8 +885,17 @@ func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 			}
 			for _, step := range wf.Jobs["ci-gate"].Steps {
 				if step.Name == "Attest the validated tree" {
-					if step.If != tc.want {
-						t.Errorf("if = %q\nwant %q", step.If, tc.want)
+					if step.Env["DECIDED"] != tc.want {
+						t.Errorf("DECIDED = %q\nwant %q", step.Env["DECIDED"], tc.want)
+					}
+					if tc.want == "" {
+						return
+					}
+					cmd := exec.Command("bash", "-c", "git() { echo attested; exit 1; }\n"+step.Run)
+					cmd.Env = append(os.Environ(), "DECIDED=false")
+					out, err := cmd.CombinedOutput()
+					if err != nil || !strings.Contains(string(out), "::warning::") || strings.Contains(string(out), "attested") {
+						t.Errorf("an undecided skip does not end the step with a warning: %v\n%s", err, out)
 					}
 					return
 				}

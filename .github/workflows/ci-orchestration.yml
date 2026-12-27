@@ -18,6 +18,9 @@ name: gt CI
 on:
   # No `branches:` filter: a PR stacked onto a feature branch must run CI too.
   pull_request:
+    # `ready_for_review` asks a stage's own `if:` again once a draft is ready:
+    # without it the green gate of the draft, which can have left stages out,
+    # is the one the pull request merges on.
     # `edited` is load-bearing: without it, correcting a rejected title leaves
     # the check red until an unrelated push.
     types: [opened, synchronize, reopened, edited, ready_for_review]
@@ -216,10 +219,6 @@ jobs:
       # Records the tree this run validated, so a later push or tag can prove
       # the same content already passed rather than re-running to find out.
       - name: Attest the validated tree
-        # Not when a stage was skipped by its own file: the reason can be the
-        # event and not the tree, a draft for one, and a later run has to ask
-        # again. A tree that was validated already keeps its attestation.
-        if: ${{ needs.attest.outputs.validated == 'true' || ((needs.build.result != 'skipped' || needs.preflight.outputs.run-build == 'false') && (needs.test.result != 'skipped' || needs.preflight.outputs.run-test == 'false')) }}
         # Read-only GITHUB_TOKEN (fork PRs, and every Dependabot event) cannot
         # POST a status. Losing the attestation only costs a re-run on the
         # default branch; failing the gate would block the PR entirely.
@@ -228,8 +227,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # A tree that was validated already keeps its attestation.
+          DECIDED: ${{ needs.attest.outputs.validated == 'true' || ((needs.build.result != 'skipped' || needs.preflight.outputs.run-build == 'false') && (needs.test.result != 'skipped' || needs.preflight.outputs.run-test == 'false')) }}
         run: |
           set -euo pipefail
+          # A stage's own `if:` can depend on the event and not on the tree, on a
+          # draft for one, so a later run has to ask it again.
+          if [[ "$DECIDED" != "true" ]]; then
+            echo "::warning::tree not recorded as validated, because an if: in a stage's own file skipped it. A tag of this tree is not delivered. To skip a stage for good, emit run-<stage>=false in ci-preflight."
+            exit 0
+          fi
           # For a pull_request event HEAD is refs/pull/N/merge, so this is the
           # tree of the merged result — which is exactly what a squash merge
           # puts on the default branch.
