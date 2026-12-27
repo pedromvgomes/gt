@@ -334,3 +334,38 @@ func TestCloneThatGuessesTheDefaultBranchLeavesTheRealOneFree(t *testing.T) {
 		t.Errorf("the real default branch cannot be checked out: %v", err)
 	}
 }
+
+type commitAfterCompare struct {
+	git.ExecRunner
+	commit func()
+}
+
+func (r commitAfterCompare) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	result, err := r.ExecRunner.Run(ctx, dir, args...)
+	if slices.Contains(args, "rev-list") {
+		r.commit()
+	}
+	return result, err
+}
+
+func TestWorktreeAddKeepsACommitThatArrivesDuringTheAdd(t *testing.T) {
+	f := newOriginFixture(t)
+	gitOut(t, f.root, "branch", "feature/old", "origin/feature/old")
+	f.push("feature/old", "o2")
+	var arrived string
+	runner := commitAfterCompare{commit: func() {
+		arrived = gitOut(t, f.root, "commit-tree", "-p", "feature/old", "-m", "arrived", "feature/old^{tree}")
+		gitOut(t, f.root, "update-ref", "refs/heads/feature/old", arrived)
+	}}
+	t.Chdir(f.root)
+	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
+
+	err := worktree.Add(context.Background(), runner, inv, testConfig(), worktree.AddOptions{Spec: "feature/old", NoSetup: true})
+
+	if err == nil {
+		t.Error("Add() moved a branch that was no longer behind")
+	}
+	if got := gitOut(t, f.root, "rev-parse", "feature/old"); got != arrived {
+		t.Errorf("feature/old is at %s, want the commit that arrived, %s", got, arrived)
+	}
+}

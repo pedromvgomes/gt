@@ -480,8 +480,9 @@ func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation
 			fmt.Sprintf("Branch %q has diverged from origin/%s and was left as it is", branch, branch)))
 		return nil
 	}
-	// branch -f refuses a branch that is checked out in another worktree.
-	_, err = runner.Run(ctx, "", gitDir(root), "branch", "--force", "--no-track", branch, remote)
+	// A fetch from the repository into itself moves the branch only when that is
+	// still a fast-forward, and refuses one checked out in another worktree.
+	_, err = runner.Run(ctx, "", gitDir(root), "fetch", "--no-tags", filepath.Join(root, ".bare"), remote+":"+local)
 	return err
 }
 
