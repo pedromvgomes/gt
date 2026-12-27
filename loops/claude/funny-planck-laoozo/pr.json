@@ -436,16 +436,174 @@
       "severity": "AMBER",
       "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-input",
+      "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:untrusted-input",
+        "failure_scenario": "A governed public repository records gt_version 5.x. Anyone with a GitHub account forks it, pushes a branch named `gt/repo-sync` (the public default, fleetsync.go:47) containing a malicious workflow change, and opens a PR titled `chore(gt): sync repository governance`. The maintainer runs `gt repo fleet sync --owner o` with v6 (entry: source/gt/internal/cli/repo_fleet.go:87). gt pushes the real branch to origin, then runs `gh pr list --head gt/repo-sync --state open --jq .[0].url`. The fork PR is returned: it is the only match, or it is newer than the genuine PR and so listed first. gt runs `gh pr edit <fork PR> --body <automated text + notice>` and returns that URL, so repo_fleet.go:112-113 prints `o/repo  N file(s) to change -> <fork PR>`. No PR is created for the real branch, and an already open genuine PR never receives the notice. The maintainer follows the printed link, sees gt's description on a workflow-changing PR, and merges the attacker's code.",
+        "fingerprint": "1c81374653f2",
+        "issue": "The PR that `fleet sync` edits is chosen by head branch name alone. `gh pr list --head` matches the head ref name of fork pull requests too, so an outsider's PR from a branch named `gt/repo-sync` is taken for gt's own. The new `gh pr edit` then uses the operator's credentials to write gt's \"Automated `gt repo fleet sync`\" text and the major-upgrade notice onto that PR. The genuine branch gets no new PR, or keeps a description without the notice. Harm: an outsider gains the operator's endorsement on a PR that is expected to change `.github/workflows/`, and the CLI prints it as the sync result. Merging it runs attacker workflow code with the repository's secrets. Separately, the warning about deploying unpublished artefacts misses the PR it was written for. Matching the wrong PR and returning its URL existed before; writing to it and misplacing the notice are new. The threat model calls forks untrusted, and its untrusted-input table says of another path that \"a fork can use the same branch name (ADR 0007)\". Overlaps with correctness (wrong PR selected).",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064634581
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "1c81374653f2",
+      "fix_files": [
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo_fleet.go",
+        "source/gt/tests/cli_fleet_test.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "a pull request from a fork carries a trusted gt description",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:183",
+      "reason": "The sweep has no need to write to a pull request it did not open.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": "TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`gt repo fleet sync --owner o` runs while o/x has an open gt/repo-sync pull request. The push at line 169 succeeds and `gh pr list` returns the URL. `gh pr edit` then exits non-zero, for example from a transient API error, or from an older gh whose `pr edit` queries deprecated classic-project fields (that gh behaviour is from memory, not confirmed here). applyAndPropose returns \"\" and an error, sweepOne sets res.Err, and printFleetResults (source/gt/internal/cli/repo_fleet.go:102-104) counts the repository as failed. The sync did land on the open pull request. At the base the same state returned the URL as success.",
+        "fingerprint": "69d0f7817247",
+        "issue": "When a sync pull request is already open, a failure to edit its description now fails the whole repository, although the branch has already been force-pushed and the pull request updated. The error return drops the URL, so the sweep reports the repository as one that could not be swept and exits non-zero, with no pull request link in the results row. The edit runs on every re-sync, including when there is no major-upgrade notice.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064634493
+        ],
+        "severity": "AMBER",
+        "start_line": 183
+      },
+      "fingerprint": "69d0f7817247",
+      "fix_files": [
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo_fleet.go",
+        "source/gt/tests/cli_fleet_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+        "fingerprints": [
+          "215f102d7995",
+          "72084969d9ac",
+          "67ccec3beeab"
+        ]
+      },
+      "line": 183,
+      "loses": "a sync that landed is reported as failed without its link",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:183",
+      "reason": "The failing call is not needed.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A v5 repository's cd-preflight emits only `run-deploy=false` for a publish-only release, and relies on verify being skipped with deploy. The owner runs `gt repo sync` with v6, sees the notice (source/gt/internal/cli/repo.go:223), opens this section, finds no mention of run-deploy, and merges. On the next tag push publish succeeds and deploy is skipped. The verify condition (`!failure()`, no cancelled dependency, preflight success, run-verify unset) holds, so cd-verify runs against an environment that did not receive the release. It either fails cd-gate or reports the previously deployed version as verified.",
+        "fingerprint": "4dc9c7620b2c",
+        "issue": "The v6 upgrade list, which MajorUpgradeNotice tells every upgrading owner to follow, omits one affected case and names one that is not affected. For CD it covers only `run-publish=false`. A `cd-preflight` emitting only `run-deploy=false` also changes behaviour: `verify` needs `deploy`, so in v5 the implicit success() skipped it, and in v6 it runs with nothing deployed. For CI it says `run-test=false` alone now runs later stages, but no stage needs `test` (ciWiring gives end2end only build and preflight), so nothing changes there. An owner who follows the list exactly can still ship a delivery whose verify stage checks the wrong deployment.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5064634492
+        ],
+        "severity": "AMBER",
+        "start_line": 528
+      },
+      "fingerprint": "4dc9c7620b2c",
+      "fix_files": [
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+        "fingerprints": [
+          "215f102d7995",
+          "72084969d9ac",
+          "67ccec3beeab"
+        ]
+      },
+      "line": 528,
+      "loses": "verify runs against an environment that got no release",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "README.md",
+      "reachable_by": "README.md:528",
+      "reason": "The upgrade list left out run-deploy.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
-    "pass": 4,
-    "review_base": "670456f80900a1e6b3867eccf587990109e9b1df",
-    "started": "2026-12-27T05:16:00Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "steps": [
@@ -504,6 +662,23 @@
       "head_before": "670456f80900a1e6b3867eccf587990109e9b1df",
       "pass": 3,
       "recorded": "2026-12-27T05:13:08Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "87d8e39c446b805ccac0d83b1841fdfb9dec0298"
+      ],
+      "fingerprints": [
+        "1c81374653f2",
+        "4dc9c7620b2c",
+        "69d0f7817247"
+      ],
+      "head_after": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "head_before": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
+      "pass": 4,
+      "recorded": "2026-12-27T05:19:19Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
