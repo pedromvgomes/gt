@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-303-skipped-preflight",
+  "created": "2026-12-27T14:22:50Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "e705c4427f8b51800d15c6d764519d6149e0bc31",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T14:22:50Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
