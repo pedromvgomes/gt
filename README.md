@@ -89,13 +89,13 @@ Create a typed worktree and branch, for example `gt wt add feature/new-thing --f
 
 ### `gt wt rm [--branch] [--force] <name>`
 
-Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and the default branch is never deleted.
+Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and a worktree that was switched to the default branch leaves that branch alone.
 
 Before removing, gt looks for what exists nowhere else:
 
 - uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says, in the worktree and in its submodules;
 - commits on a detached `HEAD` that no branch or tag reaches;
-- commits and stashes in a submodule that are on none of its remotes, since a worktree has its own copy of each submodule's repository;
+- commits and stashes in a submodule that its remote does not have, since a worktree has its own copy of each submodule's repository. The remote is asked when a local tag is all that holds a commit;
 - another worktree inside this one, for example below an ignored `.claude/worktrees/`.
 
 Then:
@@ -104,9 +104,9 @@ Then:
 - Otherwise gt names what it found and asks in an interactive terminal (`Force delete and lose them? [y/N]`); answering no aborts with a non-zero exit and leaves the worktree untouched.
 - Without a terminal it aborts with an error instead — pass `--force`/`-f` to remove it anyway.
 
-`--force`/`-f` skips the checks and removes without prompting (use it in scripts and CI). A confirmed or forced removal also covers `--branch`, so you are asked at most once. Without either, `--branch` asks before it deletes a branch that holds the only copy of a commit, and keeps it when there is no terminal.
+`--force`/`-f` skips the checks and removes without prompting (use it in scripts and CI). With `--branch`, commits that are on that branch and nowhere else are part of the same question, and `--force` deletes them. Without a terminal and without `--force` the worktree is removed and such a branch is kept, with a warning.
 
-A worktree locked with `git worktree lock` is never removed, not even with `--force`: gt shows the reason for the lock, and `git worktree unlock` releases it.
+A worktree locked with `git worktree lock` is not removed, not even with `--force`, and neither is one that has a locked worktree inside it: gt shows the reason for the lock, and `git worktree unlock` releases it.
 
 ### `gt wt list`
 

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
@@ -152,64 +154,50 @@ func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg co
 		return fmt.Errorf("worktree %q not found", opts.Name)
 	}
 
-	// --force skips the checks, so confirmed also stands for a loss the user
-	// accepted in advance.
-	confirmed, gitForce := opts.Force, opts.Force
-	if !opts.Force {
-		r, err := inspect(ctx, runner, root, path)
+	t := target{Path: path, Label: fmt.Sprintf("worktree %q", opts.Name), Force: opts.Force, Flag: "--force"}
+	if opts.DeleteBranch {
+		t.Branch, err = branchToDelete(ctx, runner, root, path, typ+"/"+opts.Name, func() (string, error) {
+			return defaultBranch(ctx, runner, root)
+		})
 		if err != nil {
 			return err
 		}
-		if confirmed, err = confirmLosses(inv, fmt.Sprintf("worktree %q", opts.Name), r, "--force"); err != nil {
-			return err
-		}
-		gitForce = confirmed || r.Submodules
-	}
-
-	var branch string
-	if opts.DeleteBranch {
-		if branch, err = branchToDelete(ctx, runner, root, path, typ+"/"+opts.Name); err != nil {
-			return err
+		if t.Branch == "" {
+			inv.Warning("Worktree %q is on no branch that can be deleted", opts.Name)
 		}
 	}
-	if err := removeWorktree(ctx, runner, root, path, gitForce); err != nil {
+	if err := removeAsking(ctx, runner, inv, root, t); err != nil {
 		return err
 	}
-
-	if opts.DeleteBranch {
-		if branch == "" {
-			inv.Warning("Worktree %q was on no branch that can be deleted", opts.Name)
-		} else if err := deleteBranch(ctx, runner, inv, root, branch, confirmed); err != nil {
-			return err
-		}
-	}
-
 	inv.Success("Worktree %q removed", opts.Name)
 	return nil
 }
 
 // branchToDelete returns the branch checked out at path, which is not always
-// own, the one the directory is named after. It is empty for a detached HEAD,
-// and for the default branch, which goes with no worktree. Only a branch other
-// than own can be that one, so origin is asked in no other case.
-func branchToDelete(ctx context.Context, runner git.Runner, root, path, own string) (string, error) {
+// own, the one the directory is named after. It is empty when there is none to
+// delete: HEAD is detached, the branch has no commit yet, or another branch is
+// checked out and it is the default one. keep answers which that is by asking
+// origin, so it is called for no worktree still on its own branch.
+func branchToDelete(ctx context.Context, runner git.Runner, root, path, own string, keep func() (string, error)) (branch string, err error) {
 	branch, onBranch := CheckedOutBranch(ctx, runner, path)
-	if !onBranch || branch == own {
+	if !onBranch {
+		return "", nil
+	}
+	if exists, err := localBranchExists(ctx, runner, root, branch); err != nil || !exists {
+		return "", err
+	}
+	if branch == own {
 		return branch, nil
 	}
-	keep, err := defaultBranch(ctx, runner, root)
-	if err != nil {
-		return "", err // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
-	}
-	if branch == keep {
-		return "", nil
+	kept, err := keep()
+	if err != nil || branch == kept {
+		return "", err
 	}
 	return branch, nil
 }
 
 // removeWorktree runs `git worktree remove`. force lets it remove a worktree
-// with uncommitted changes or a submodule. A locked worktree stays: git asks
-// for a second --force there, and its refusal gives the reason for the lock.
+// with uncommitted changes or a submodule.
 func removeWorktree(ctx context.Context, runner git.Runner, root, path string, force bool) error {
 	args := []string{gitDir(root), "worktree", "remove"}
 	if force {
@@ -219,28 +207,7 @@ func removeWorktree(ctx context.Context, runner git.Runner, root, path string, f
 	return err
 }
 
-// deleteBranch deletes the local branch a removed worktree was on. Unless force
-// is set (via --force or a confirmed removal, so that one operation asks once),
-// it asks first when the branch holds commits that nothing else does.
-func deleteBranch(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, branch string, force bool) error {
-	if !force {
-		only, err := revList(ctx, runner, []string{gitDir(root)}, "refs/heads/"+branch,
-			"--not", "--exclude="+branch, "--branches", "--remotes", "--tags")
-		if err != nil {
-			return fmt.Errorf("check branch %q: %w", branch, err)
-		}
-		if len(only) > 0 {
-			confirmed, err := inv.Confirm(fmt.Sprintf("Branch %q has %d commit(s) that are nowhere else (%s). Force delete?", branch, len(only), only[0]),
-				spec.ConfirmOptions{Default: spec.DefaultNo})
-			if err != nil {
-				return err
-			}
-			if !confirmed {
-				inv.Warning("Branch %q was not deleted", branch)
-				return nil
-			}
-		}
-	}
+func deleteBranch(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, branch string) error {
 	if _, err := runner.Run(ctx, "", gitDir(root), "branch", "-D", branch); err != nil {
 		return err
 	}
@@ -283,8 +250,9 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 	failed := 0
 	branchFailed := 0
 	branches := make([]string, 0, len(items))
+	keep := sync.OnceValues(func() (string, error) { return defaultBranch(ctx, runner, root) })
 	for _, item := range items {
-		branch, err := nukeOne(ctx, runner, root, item, opts)
+		branch, err := nukeOne(ctx, runner, root, item, opts, keep)
 		if err != nil {
 			inv.Warning("Kept worktree at %s: %v", item.Path, err)
 			failed++
@@ -298,8 +266,10 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 	if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "prune"); err != nil {
 		return err
 	}
-	for _, branch := range branches {
-		if err := deleteBranch(ctx, runner, inv, root, branch, true); err != nil {
+	// --ignore-other-worktrees puts one branch in two worktrees.
+	slices.Sort(branches)
+	for _, branch := range slices.Compact(branches) {
+		if err := deleteBranch(ctx, runner, inv, root, branch); err != nil {
 			inv.Warning("Failed to delete branch %q: %v", branch, err)
 			branchFailed++
 		}
@@ -322,10 +292,14 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 
 // nukeOne removes one worktree unless that loses something or git refuses, and
 // returns the branch to delete with it, if any.
-func nukeOne(ctx context.Context, runner git.Runner, root string, item item, opts NukeOptions) (branch string, err error) {
+func nukeOne(ctx context.Context, runner git.Runner, root string, item item, opts NukeOptions, keep func() (string, error)) (branch string, err error) {
+	nested, err := nestedWorktrees(ctx, runner, root, item.Path)
+	if err != nil {
+		return branch, err
+	}
 	force := opts.Force
 	if !force {
-		r, err := inspect(ctx, runner, root, item.Path)
+		r, err := inspect(ctx, runner, item.Path, nested)
 		if err != nil {
 			return branch, err
 		}
@@ -335,7 +309,7 @@ func nukeOne(ctx context.Context, runner git.Runner, root string, item item, opt
 		force = r.Submodules
 	}
 	if opts.DeleteBranches {
-		if branch, err = branchToDelete(ctx, runner, root, item.Path, item.Label); err != nil {
+		if branch, err = branchToDelete(ctx, runner, root, item.Path, item.Label, keep); err != nil {
 			return branch, err
 		}
 	}

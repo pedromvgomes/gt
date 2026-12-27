@@ -167,7 +167,7 @@ func TestWorktreeAddNonInteractiveTakesDefaultBranch(t *testing.T) {
 // branchKey is the fake-runner key for the probe that names the branch checked
 // out in a worktree.
 func branchKey(path string) string {
-	return "-C " + path + " symbolic-ref --quiet --short HEAD"
+	return "-C " + path + " symbolic-ref --quiet HEAD"
 }
 
 func TestWorktreeRemoveCleanRemovesWithoutPrompt(t *testing.T) {
@@ -205,7 +205,7 @@ func TestWorktreeRemoveReturnsBranchDeleteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeGitRunner{
-		responses: map[string]git.Result{branchKey(path): {Stdout: "feature/stale\n"}},
+		responses: map[string]git.Result{branchKey(path): {Stdout: "refs/heads/feature/stale\n"}},
 		errs: map[string]error{
 			gitDirKey(root, "branch", "-D", "feature/stale"): errors.New("cannot delete branch"),
 		},
@@ -287,7 +287,7 @@ func TestWorktreeNukeDeletesBranchesWhenRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeGitRunner{responses: map[string]git.Result{
-		branchKey(filepath.Join(root, "feature", "one")): {Stdout: "feature/one\n"},
+		branchKey(filepath.Join(root, "feature", "one")): {Stdout: "refs/heads/feature/one\n"},
 	}}
 
 	err := worktree.Nuke(context.Background(), runner, quietInvocation(), testConfig(), worktree.NukeOptions{

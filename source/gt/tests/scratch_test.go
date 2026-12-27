@@ -76,7 +76,7 @@ func TestScratchResetOnABranchDetachesAtTheSelectedBranch(t *testing.T) {
 		gitDirKey(root, "remote", "show", "origin"): {
 			Stdout: "  HEAD branch: main\n",
 		},
-		"-C " + path + " symbolic-ref --quiet --short HEAD": {Stdout: "scratch\n"},
+		"-C " + path + " symbolic-ref --quiet HEAD": {Stdout: "refs/heads/scratch\n"},
 	}}
 	var stderr bytes.Buffer
 	inv := testInvocation("develop\n", ioDiscard{}, &stderr, true)
@@ -113,7 +113,7 @@ func TestScratchResetFromABranchDetachesWithoutMovingTheBranch(t *testing.T) {
 	if err := scratch.Run(context.Background(), runner, create, scratch.Options{CWD: root, Branch: true, NoSetup: true}); err != nil {
 		t.Fatalf("Run(--branch) error = %v", err)
 	}
-	runner.responses["-C "+path+" symbolic-ref --quiet --short HEAD"] = git.Result{Stdout: "scratch-exp\n"}
+	runner.responses["-C "+path+" symbolic-ref --quiet HEAD"] = git.Result{Stdout: "refs/heads/scratch-exp\n"}
 
 	reset := testInvocation("develop\n", ioDiscard{}, ioDiscard{}, true)
 	if err := scratch.Run(context.Background(), runner, reset, scratch.Options{CWD: root, Reset: true}); err != nil {
@@ -362,7 +362,7 @@ func TestScratchResetWhenDetachedSwitchesToOriginDefault(t *testing.T) {
 			gitDirKey(root, "remote", "show", "origin"): {Stdout: "  HEAD branch: main\n"},
 		},
 		errs: map[string]error{
-			"-C " + path + " symbolic-ref --quiet --short HEAD": errors.New("detached"),
+			"-C " + path + " symbolic-ref --quiet HEAD": errors.New("detached"),
 		},
 	}
 	var stderr bytes.Buffer

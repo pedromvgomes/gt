@@ -22,7 +22,7 @@ Packages are in `source/gt/internal/`.
 | `config` | the user's configuration and its validation | nothing internal |
 | `sshalias` | maps between a host and the SSH aliases that stand for it | `config` |
 | `git` | the runner every `git` call goes through, and finding the bare root | nothing internal |
-| `clone`, `worktree`, `scratch` | create and remove the layout | `git`, `setup`; `clone` also `config`, `scratch`, `setauth`, `sshalias`; `worktree` also `config`, `shellinit` |
+| `clone`, `worktree`, `scratch` | create and remove the layout | `git`, `setup`; `clone` also `config`, `scratch`, `setauth`, `sshalias`; `worktree` also `config`, `shellinit`; `scratch` also `worktree` |
 | `setup` | chooses, confirms and runs setup templates | `config`, `git`, `shellinit`, `sshalias` |
 | `setauth`, `setssh` | write `.envrc`; rewrite the remote | `config`, `git`, `sshalias`; `setauth` also `setup`, `setssh` also `clone` |
 | `shellinit` | the shell function that lets `gt` change directory | nothing internal |

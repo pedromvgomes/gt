@@ -88,25 +88,37 @@ var losses = []struct {
 		f.commit(path, "one")
 		f.commit(path, "two")
 	}},
-	{"worktree below an ignored directory", "another worktree inside it (.claude/worktrees/inner)", func(f lossFixture, path string) {
+	{"worktree below an ignored directory", `another worktree inside it (".claude/worktrees/inner")`, func(f lossFixture, path string) {
 		writeFile(f.t, path, ".gitignore", ".claude/\n")
 		gitOut(f.t, path, "add", ".gitignore")
 		gitOut(f.t, path, "commit", "-q", "-m", "ignore")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/ignore")
 		gitOut(f.t, path, "worktree", "add", "-q", "-b", "inner", ".claude/worktrees/inner")
 	}},
-	{"unpushed submodule commit", "1 unpushed commit(s) in a submodule (", func(f lossFixture, path string) {
+	{"unpushed submodule commit", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
 		sub := f.addSubmodule(path)
 		f.commit(sub, "inside")
 		gitOut(f.t, path, "commit", "-q", "-am", "bump")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
 	}},
-	{"unpushed commit of a submodule that is not checked out any more", "1 unpushed commit(s) in a submodule (", func(f lossFixture, path string) {
+	{"unpushed commit of a submodule that is not checked out any more", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
 		sub := f.addSubmodule(path)
 		f.commit(sub, "inside")
 		gitOut(f.t, path, "commit", "-q", "-am", "bump")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
 		gitOut(f.t, path, "submodule", "deinit", "-q", "--all")
+	}},
+	{"submodule commit that only a local tag holds", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
+		sub := f.addSubmodule(path)
+		f.commit(sub, "inside")
+		gitOut(f.t, sub, "tag", "local")
+		gitOut(f.t, path, "commit", "-q", "-am", "bump")
+		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
+	}},
+	{"submodule whose remote does not answer", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
+		sub := f.addSubmodule(path)
+		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
+		gitOut(f.t, sub, "remote", "set-url", "origin", filepath.Join(f.t.TempDir(), "gone"))
 	}},
 	{"untracked file the configuration of a submodule hides", "uncommitted changes", func(f lossFixture, path string) {
 		sub := f.addSubmodule(path)
@@ -170,7 +182,7 @@ func TestWorktreeRemoveAsksOnce(t *testing.T) {
 	writeFile(t, f.path, "new.go", "new")
 
 	out, err := f.rm("n\n", worktree.RemoveOptions{DeleteBranch: true})
-	if err == nil || !strings.Contains(out, `worktree "x" has uncommitted changes. Force delete and lose them?`) {
+	if err == nil || !strings.Contains(out, `worktree "x" has uncommitted changes, 1 commit(s) on branch "feature/x" and nowhere else (`) {
 		t.Fatalf("error = %v, output = %q, want the question and a failure", err, out)
 	}
 	f.assertExists(f.path, true)
@@ -207,18 +219,34 @@ func TestCleanWorktreeWithASubmoduleIsRemovedWithoutForce(t *testing.T) {
 	}
 }
 
+// git looks at the lock of the worktree it is asked to remove and at no other.
 func TestLockedWorktreeStaysEvenWithForce(t *testing.T) {
-	f := newLossFixture(t)
-	gitOut(t, f.root, "worktree", "lock", "--reason", "keep: usb", f.path)
-	for _, force := range []bool{false, true} {
-		if _, err := f.rm("", worktree.RemoveOptions{Force: force}); err == nil || !strings.Contains(err.Error(), "keep: usb") {
-			t.Errorf("rm, force %v: error = %v, want the reason for the lock", force, err)
-		}
-		if out, err := f.nuke(worktree.NukeOptions{Force: force}); err == nil || !strings.Contains(out, "keep: usb") {
-			t.Errorf("nuke, force %v: error = %v, output = %q, want the reason for the lock", force, err, out)
-		}
+	const inner = ".claude/worktrees/inner"
+	for name, locked := range map[string]string{"itself": "", "one inside it": inner} {
+		t.Run(name, func(t *testing.T) {
+			f := newLossFixture(t)
+			gitOut(t, f.path, "worktree", "add", "-q", "-b", "inner", inner)
+			gitOut(t, f.root, "worktree", "lock", "--reason", "keep: usb", filepath.Join(f.path, locked))
+			for _, force := range []bool{false, true} {
+				if _, err := f.rm("y\n", worktree.RemoveOptions{Force: force}); err == nil || !strings.Contains(err.Error(), `is locked (reason: "keep: usb")`) {
+					t.Errorf("rm, force %v: error = %v, want the reason for the lock", force, err)
+				}
+				if out, err := f.nuke(worktree.NukeOptions{Force: force}); err == nil || !strings.Contains(out, `is locked (reason: "keep: usb")`) {
+					t.Errorf("nuke, force %v: error = %v, output = %q, want the reason for the lock", force, err, out)
+				}
+			}
+			f.assertExists(filepath.Join(f.path, inner), true)
+		})
 	}
-	f.assertExists(f.path, true)
+}
+
+// A lock elsewhere is none of the removed worktree's business.
+func TestALockOnAnotherWorktreeDoesNotMatter(t *testing.T) {
+	f := newLossFixture(t)
+	gitOut(t, f.root, "worktree", "lock", filepath.Join(f.root, "scratch"))
+	if _, err := f.rm("", worktree.RemoveOptions{}); err != nil {
+		t.Error(err)
+	}
 }
 
 // The directory is named after the branch it was created with, and another one
@@ -249,7 +277,7 @@ func TestTheBranchDeletedIsTheOneCheckedOut(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
-				if says := strings.Contains(out, "was on no branch that can be deleted"); command == "rm" && says != (tc.name == "none" || tc.name == "the default branch") {
+				if says := strings.Contains(out, "is on no branch that can be deleted"); command == "rm" && says != (tc.name == "none" || tc.name == "the default branch") {
 					t.Errorf("output = %q, want it to say when no branch is deleted", out)
 				}
 				f.assertExists(f.path, false)
@@ -278,35 +306,54 @@ func TestRemovalStopsWhenTheDefaultBranchIsUnknown(t *testing.T) {
 // A branch is asked about when it holds the only copy of a commit, whether or
 // not it is merged.
 func TestBranchWithTheOnlyCopyOfACommitIsKept(t *testing.T) {
+	unpushed := func(f lossFixture) { f.commit(f.path, "work") }
 	for _, tc := range []struct {
 		name, answer string
 		prepare      func(f lossFixture)
-		want         string
+		removed      bool
+		branches     string
+		says         string
 	}{
-		{"nothing committed", "", func(lossFixture) {}, "main"},
+		{"nothing committed", "", func(lossFixture) {}, true, "main", `Deleted branch "feature/x"`},
 		{"pushed", "", func(f lossFixture) {
 			f.commit(f.path, "work")
 			gitOut(f.t, f.path, "push", "-q", "origin", "HEAD")
-		}, "main"},
-		{"unpushed without a terminal", "", func(f lossFixture) { f.commit(f.path, "work") }, "feature/x main"},
-		{"unpushed, declined", "n\n", func(f lossFixture) { f.commit(f.path, "work") }, "feature/x main"},
-		{"unpushed, confirmed", "y\n", func(f lossFixture) { f.commit(f.path, "work") }, "main"},
+		}, true, "main", `Deleted branch "feature/x"`},
+		{"with a tag of the same name", "", func(f lossFixture) { gitOut(f.t, f.path, "tag", "feature/x") }, true, "main", `Deleted branch "feature/x"`},
+		{"unpushed without a terminal", "", unpushed, true, "feature/x main", `Branch "feature/x" was not deleted: 1 commit(s) are nowhere else (`},
+		{"unpushed, declined", "n\n", unpushed, false, "feature/x main", "Force delete and lose them?"},
+		{"unpushed, confirmed", "y\n", unpushed, true, "main", `Deleted branch "feature/x"`},
+		{"without a commit", "", func(f lossFixture) { gitOut(f.t, f.path, "switch", "-q", "--orphan", "fresh") }, true, "feature/x main", "is on no branch that can be deleted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLossFixture(t)
 			tc.prepare(f)
 			out, err := f.rm(tc.answer, worktree.RemoveOptions{DeleteBranch: true})
-			if err != nil {
-				t.Fatal(err)
+			if (err == nil) != tc.removed {
+				t.Fatalf("error = %v, want the worktree removed: %v", err, tc.removed)
 			}
-			f.assertExists(f.path, false)
-			if got := f.branches(); got != tc.want {
-				t.Errorf("branches = %q, want %q", got, tc.want)
+			f.assertExists(f.path, !tc.removed)
+			if got := f.branches(); got != tc.branches {
+				t.Errorf("branches = %q, want %q", got, tc.branches)
 			}
-			if kept := tc.want != "main"; strings.Contains(out, `Deleted branch "feature/x"`) == kept || strings.Contains(out, "was not deleted") != kept {
-				t.Errorf("output = %q, want it to say what became of the branch", out)
+			if !strings.Contains(out, tc.says) {
+				t.Errorf("output = %q, want %q", out, tc.says)
 			}
 		})
+	}
+}
+
+func TestNukeDeletesABranchCheckedOutTwiceOnce(t *testing.T) {
+	f := newLossFixture(t)
+	if _, err := f.add("feature/y", "main"); err != nil {
+		t.Fatal(err)
+	}
+	gitOut(t, filepath.Join(f.root, "feature", "y"), "checkout", "-q", "--ignore-other-worktrees", "feature/x")
+	if out, err := f.nuke(worktree.NukeOptions{DeleteBranches: true}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := f.branches(); got != "feature/y main" {
+		t.Errorf("branches = %q, want feature/x alone deleted", got)
 	}
 }
 

@@ -54,8 +54,12 @@ alone, it follows the user's `status.showUntrackedFiles`, and it refuses every
 worktree with a submodule, so gt passes `--force` for those once `inspect` found
 nothing. A new way to lose work belongs there, not in one command.
 
-- gt never passes a second `--force`: git asks for one only to override
-  `git worktree lock`.
+- `removeAsking` works out every loss, the branch's included, before it removes
+  anything, and asks once. A question after the removal comes too late.
+- A lock holds even with `--force`, and `nestedWorktrees` looks for one below the
+  worktree too, because git does not. gt never passes git a second `--force`.
+- A submodule's local tags are no copy of a commit: its repository goes with the
+  worktree. The superproject's tags are, since they are in `.bare`.
 - The branch to delete is read from the worktree's `HEAD`, not from the
   directory name. `.bare`'s own `HEAD` is detached and does not name the default
   branch.
