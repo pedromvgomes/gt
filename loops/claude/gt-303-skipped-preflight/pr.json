@@ -892,6 +892,7 @@
   "phase": "pr",
   "questions": [
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "8173a6a2233e",
       "id": "gb6jha3rwzpy",
@@ -901,9 +902,11 @@
         "stop"
       ],
       "pass": 4,
-      "relay_run": 52171641802
+      "relay_run": 52171641802,
+      "thread": 5068485198
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "eda3524eb3ef",
       "id": "3ahefdf3rsbt",
@@ -913,9 +916,11 @@
         "stop"
       ],
       "pass": 4,
-      "relay_run": 52171641802
+      "relay_run": 52171641802,
+      "thread": 5068485202
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "f8a8f9b46ae1",
       "id": "3frtjsxar57n",
@@ -925,9 +930,11 @@
         "stop"
       ],
       "pass": 4,
-      "relay_run": 52171641802
+      "relay_run": 52171641802,
+      "thread": 5068485206
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "e7f7c5db5ccb",
       "id": "lmlvup4jkiui",
@@ -937,9 +944,11 @@
         "stop"
       ],
       "pass": 4,
-      "relay_run": 52171641802
+      "relay_run": 52171641802,
+      "thread": 5068485208
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "cf52520efdb6",
       "id": "i6p4vy3frsdu",
@@ -949,7 +958,8 @@
         "stop"
       ],
       "pass": 4,
-      "relay_run": 52171641802
+      "relay_run": 52171641802,
+      "thread": 5068485290
     }
   ],
   "steps": [
