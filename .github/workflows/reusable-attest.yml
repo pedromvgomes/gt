@@ -159,8 +159,6 @@ jobs:
             echo "Nothing may be published from a tree that has not passed the gate."
             echo "Either the tag points at a commit CI never validated, or the tree"
             echo "changed after it was validated. Push the commit through CI first."
-            echo "If CI did run, an if: in a stage file left that stage out: see the"
-            echo "warning of its ci-gate job."
             exit 1
           fi
 

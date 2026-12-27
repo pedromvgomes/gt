@@ -168,7 +168,7 @@ jobs:
             echo "::error::a required stage was cancelled"; exit 1
           fi
           if [[ "${{ needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true' }}" == "true" ]]; then
-            echo "::error::no stage ran"; exit 1
+            echo "::error::no stage ran, because ci-preflight was skipped"; exit 1
           fi
 ```
 
@@ -291,8 +291,7 @@ attestation from the PR that produced it:
   `gt/validated-tree` onto the pushed commit itself.
 
 Either way the default-branch commit ends up carrying an attestation, which is
-what makes the next part possible. The exception is a run in which a stage's own
-`if:` skipped it (see "The preflight contract").
+what makes the next part possible.
 
 ### CD verifies rather than trusts
 
@@ -429,15 +428,6 @@ missing one. A skipped *preflight* is not: a repository's own `if:` on that job
 skips every stage without a decision about any of them, and a green gate would
 attest a tree nothing tested. The gate fails on it, unless the tree was already
 validated and gt itself skipped the pipeline.
-A stage that its own file skips passes too, but the tree is not attested. That
-`if:` can depend on more than the tree, on the event for one, so a later run of
-the same tree has to ask it again. What preflight skips holds for the tree.
-
-A draft is never attested, and its gate fails on such a stage. A stage with
-several jobs reports success when only some were skipped, and a green gate holds
-until the run that starts when the draft is ready reports. Either would let a
-pull request merge without the jobs a draft left out. The cost is a full run when
-a draft is ready.
 
 ## `ci-gate` is a job, not a file
 

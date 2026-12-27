@@ -5,10 +5,6 @@
 #
 # It is called by {{ .Orchestrator }} and must keep `workflow_call`, or the
 # orchestrator loses the stage.
-#
-# An `if:` that skips a job has to be on every job of this file. The orchestrator
-# sees only a stage that was skipped as a whole, and takes any other for one that
-# ran.
 name: {{ .Name }}
 
 on:

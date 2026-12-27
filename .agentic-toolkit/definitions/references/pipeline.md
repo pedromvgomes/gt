@@ -46,10 +46,7 @@ deployment go.
 everything runs until a repository says otherwise. **A skipped stage passes the
 gate** — see the note of the same name in the memory store. A skipped
 **preflight** does not, because no stage runs without one and the tree would be
-attested all the same: `nothingRan` in `pipeline.go` is that condition. An `if:`
-in any other stage's own file passes, but keeps the tree from being attested
-(`everySkipDecided`): it can depend on the event, so a later run has to ask again.
-A draft is never attested, and there the gate fails on such a stage.
+attested all the same: `nothingRan` in `pipeline.go` is that condition.
 
 Each output decides its own stage and no other. Skipping a stage does not skip
 the stages after it, so a stage can run without the artefacts of a skipped

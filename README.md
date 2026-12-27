@@ -392,13 +392,6 @@ predecessor: `run-build=false` on its own still runs `test`, and
 each of them. A stage that fails or is cancelled does stop the stages after it,
 and so does a preflight that did not run.
 
-An `if:` on the job of a `ci-*` stage file also skips that stage, and the gate
-passes, but the tree is not recorded as validated: a later run tests it again, and
-a tag of it is not delivered. On a draft the gate fails instead, and passes once
-the pull request is ready and the stage has run. No draft is recorded as validated. Skip through preflight what never has to run for a
-tree. gt sees only a stage whose every job was skipped, so give a job with an
-`if:` a stage file of its own, or put the same `if:` on every job of the file.
-
 The `lydite` job forwards entirely to lydite's own reusable pipeline —
 referral, scan, test and publish, orchestrated as one in
 `lydite/actions/.github/workflows/lydite.yml@v1`. `ci-test` is not upstream of
@@ -545,15 +538,9 @@ next time a sync replaces it:
   - `run-build=false` leaves `test` and `end2end` running.
 - **To v6.** `ci-gate` and `cd-gate` fail when the only job of `ci-preflight` or
   `cd-preflight` is skipped, as an `if:` that leaves out draft pull requests does.
-  Remove it, so that drafts are tested, or move it to the stage files that are not
-  to run for a draft. The gate is red on a draft with either, and passes once the
-  pull request is ready and the stages have run.
-- **To v6.** The tree of a draft is not recorded as validated, so CI runs in full
-  again when the pull request is ready.
-- **To v6.** A tree with a stage that an `if:` in its own file skipped is not
-  recorded as validated. When no run of a tree has all stages, because one is
-  skipped on every run or each on another event, no tag of it is delivered: emit
-  `"false"` for them in `ci-preflight` instead.
+  Remove it, so that drafts are tested. Skipping every stage on a draft some other
+  way is no substitute: the gate passes, and the same tree is not tested when the
+  pull request is ready.
 
 Your own gt configuration can need a change too:
 
