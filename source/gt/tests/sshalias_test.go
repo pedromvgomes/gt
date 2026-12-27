@@ -48,9 +48,9 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
 	ssh := config.SSH{
 		HostAliases: map[string]string{"www.github.com": "github-work", "github.com": "github-work"},
-		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work", "gist.github.com": "github-work"}},
+		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work", "a.github.com": "github-work", "b.github.com": "github-work", "c.github.com": "github-work"}},
 	}
-	want := []string{"git@github-work:a/b", "git@github.com:a/b", "git@www.github.com:a/b", "git@gist.github.com:a/b"}
+	want := []string{"git@github-work:a/b", "git@github.com:a/b", "git@www.github.com:a/b", "git@a.github.com:a/b", "git@b.github.com:a/b", "git@c.github.com:a/b"}
 	for range 20 {
 		if got := sshalias.URLs(ssh, want[0]); !slices.Equal(got, want) {
 			t.Fatalf("URLs() = %q, want %q", got, want)
