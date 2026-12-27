@@ -83,13 +83,10 @@ func URLs(ssh config.SSH, repoURL string) ([]string, error) {
 // ssh, the first Hostname given for a name counts.
 func configuredHost(name string) (string, error) {
 	entries, err := configured()
-	if err != nil {
-		return "", err
-	}
 	for _, e := range entries {
 		if e.Alias == name && e.Hostname != name {
 			return strings.ToLower(e.Hostname), nil
 		}
 	}
-	return name, nil
+	return name, err
 }
