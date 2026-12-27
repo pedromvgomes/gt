@@ -87,11 +87,11 @@ func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation
 	if exists, err := localBranchExists(ctx, runner, root, branch); err != nil {
 		return err
 	} else if exists {
-		if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", worktreePath, branch); err != nil {
-			return err
+		if opts.From != "" {
+			return fmt.Errorf("branch %q already exists locally, so --from %s has no effect: "+
+				"drop --from to use the branch as it is, or delete it first with 'git branch -D %s'", branch, opts.From, branch)
 		}
-		printCreated(inv, worktreePath, "", false)
-		return nil
+		return addExisting(ctx, runner, inv, root, worktreePath, branch)
 	}
 
 	if opts.From != "" {
@@ -419,6 +419,38 @@ func ParseSpec(spec string, types []string) (string, string, error) {
 		}
 	}
 	return "", "", fmt.Errorf("invalid worktree type %q", typ) // [lydite:exclude_from_mutation][type and name are discarded: every caller returns on the non-nil error without reading them]
+}
+
+// addExisting checks out a branch that already exists locally and, when origin
+// has it too, brings it up to origin's. A fetch moves only refs/remotes, so the
+// local branch can be behind without anything saying so. A branch that has
+// commits of its own is never moved.
+func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch string) error {
+	onOrigin, err := remoteRefExists(ctx, runner, root, branch)
+	if err != nil {
+		return err
+	}
+	if onOrigin {
+		upstream, err := runner.Run(ctx, "", gitDir(root), "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(upstream.Stdout) == "" {
+			if _, err := runner.Run(ctx, "", gitDir(root), "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", path, branch); err != nil {
+		return err
+	}
+	if onOrigin {
+		if _, err := runner.Run(ctx, path, "merge", "--ff-only", "--quiet", "refs/remotes/origin/"+branch); err != nil {
+			inv.Warning("Branch %q has diverged from origin/%s and was left as it is: %v", branch, branch, err)
+		}
+	}
+	printCreated(inv, path, "", false)
+	return nil
 }
 
 func addFromSource(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch, source string, newBranch bool) error {

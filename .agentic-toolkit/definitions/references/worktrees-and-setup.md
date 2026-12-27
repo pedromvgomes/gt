@@ -183,7 +183,11 @@ convenience.
 ## Staleness
 
 `gt wt add` fetches origin and branches from `origin/<default>`, so a new
-worktree is current. **Nothing does that for the long-lived default-branch
+worktree is current. A branch that already exists locally is fast-forwarded to
+its counterpart on origin, never past commits of its own. `gt clone` deletes the
+local copies `git clone --bare` makes of every branch, because a fetch moves only
+`refs/remotes/origin/*` and a copy would hide the current branch.
+**Nothing does that for the long-lived default-branch
 checkout.** Before reporting what is on `main`, what a tag points at, or what
 the latest release is, `git fetch origin --tags --force` and read `origin/main`.
 gt force-moves its major alias on every release, so `v1` is the ref most likely

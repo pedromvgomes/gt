@@ -82,6 +82,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"--git-dir=.bare", "rev-parse", "refs/heads/trunk"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},
 		{"--git-dir=.bare", "worktree", "add", "trunk", "trunk"},
+		{"--git-dir=.bare", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"},
 		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {

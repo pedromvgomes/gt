@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,23 @@ func checkProfileSelection(cfg config.Config, opts Options) error {
 		return nil
 	}
 	_, err := setauth.ResolveProfile(cfg.Profiles, "", selected, opts.NoProfile)
+	return err
+}
+
+// dropBranchCopies deletes the local branches a bare clone makes of every origin
+// branch, except the default one. Nothing moves them after the clone, so each
+// would hide the current branch under refs/remotes/origin.
+func dropBranchCopies(ctx context.Context, runner git.Runner, folder, defaultBranch string) error {
+	result, err := runner.Run(ctx, folder, "--git-dir=.bare", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
+	if err != nil {
+		return err
+	}
+	args := []string{"--git-dir=.bare", "branch", "--quiet", "-D", "--"}
+	copies := slices.DeleteFunc(strings.Fields(result.Stdout), func(b string) bool { return b == defaultBranch })
+	if len(copies) == 0 {
+		return nil
+	}
+	_, err = runner.Run(ctx, folder, append(args, copies...)...)
 	return err
 }
 
@@ -128,6 +146,10 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 
 	inv.Info("Creating %s worktree...", defaultBranch)
 	if _, err := runner.Run(ctx, folder, "--git-dir=.bare", "worktree", "add", defaultBranch, defaultBranch); err != nil {
+		return err
+	}
+
+	if err := dropBranchCopies(ctx, runner, folder, defaultBranch); err != nil {
 		return err
 	}
 
