@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -75,7 +74,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 
 	root := filepath.Join(mustGetwd(t), "gt")
 	wantCalls := [][]string{
-		{"clone", "--bare", "git@github.com:pedromvgomes/gt.git", filepath.Join("gt", ".bare")},
+		{"clone", "--bare", "--single-branch", "git@github.com:pedromvgomes/gt.git", filepath.Join("gt", ".bare")},
 		{"--git-dir=.bare", "config", "core.bare", "false"},
 		{"--git-dir=.bare", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
 		{"--git-dir=.bare", "fetch", "origin"},
@@ -83,7 +82,6 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"--git-dir=.bare", "rev-parse", "refs/heads/trunk"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},
 		{"--git-dir=.bare", "worktree", "add", "trunk", "trunk"},
-		{"--git-dir=.bare", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"},
 		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
 	}
 	if !reflect.DeepEqual(runner.calls, wantCalls) {
@@ -117,43 +115,6 @@ func TestRunMinimalClonePath(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Fatalf("stderr = %q, missing %q", stderr.String(), want)
 		}
-	}
-}
-
-// Each copy is deleted once, the default branch never, and a batch that fails
-// stops neither the batches after it nor the clone.
-func TestRunDeletesBranchCopiesInBatches(t *testing.T) {
-	t.Chdir(t.TempDir())
-	names := []string{"main"}
-	for i := range 1001 {
-		names = append(names, fmt.Sprintf("feature/b%04d", i))
-	}
-	const del = "--git-dir=.bare branch --quiet -D -- "
-	runner := &fakeGitRunner{
-		responses: map[string]git.Result{
-			"--git-dir=.bare for-each-ref --format=%(refname:lstrip=2) refs/heads": {Stdout: strings.Join(names, "\n") + "\n"},
-		},
-		errs: map[string]error{del + strings.Join(names[1:501], " "): errors.New("ref is locked")},
-	}
-	var stderr strings.Builder
-
-	err := clone.Run(context.Background(), runner, testInvocation("", &strings.Builder{}, &stderr, false), testConfig(),
-		clone.Options{RepoURL: "git@github.com:pedromvgomes/gt.git", NoSetupAuth: true, NoSetup: true})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	var deleted []string
-	for _, call := range runner.calls {
-		if rest, ok := strings.CutPrefix(strings.Join(call, " "), del); ok {
-			deleted = append(deleted, strings.Fields(rest)...)
-		}
-	}
-	if !reflect.DeepEqual(deleted, names[1:]) {
-		t.Errorf("deleted %d branches, want each of the %d copies once", len(deleted), len(names)-1)
-	}
-	if !strings.Contains(stderr.String(), "ref is locked") {
-		t.Errorf("stderr = %q, want the failure", stderr.String())
 	}
 }
 
@@ -908,8 +869,8 @@ func (f *fakeGitRunner) Run(_ context.Context, dir string, args ...string) (git.
 	if err := f.errs[key]; err != nil {
 		return git.Result{}, err
 	}
-	if len(args) == 4 && reflect.DeepEqual(args[:2], []string{"clone", "--bare"}) {
-		if err := os.MkdirAll(args[3], 0o755); err != nil {
+	if len(args) == 5 && reflect.DeepEqual(args[:3], []string{"clone", "--bare", "--single-branch"}) {
+		if err := os.MkdirAll(args[4], 0o755); err != nil {
 			return git.Result{}, err
 		}
 	}

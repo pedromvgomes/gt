@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,25 +53,6 @@ func checkProfileSelection(cfg config.Config, opts Options) error {
 	return err
 }
 
-// dropBranchCopies deletes the local branches a bare clone makes of every origin
-// branch, except the default one. Nothing moves them after the clone, so each
-// would hide the current branch under refs/remotes/origin.
-func dropBranchCopies(ctx context.Context, runner git.Runner, folder, defaultBranch string) error {
-	result, err := runner.Run(ctx, folder, "--git-dir=.bare", "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
-	if err != nil {
-		return err
-	}
-	copies := slices.DeleteFunc(strings.Fields(result.Stdout), func(b string) bool { return b == defaultBranch })
-	// In batches: a repository can have more branches than one command line holds.
-	var errs []error
-	for batch := range slices.Chunk(copies, 500) {
-		args := append([]string{"--git-dir=.bare", "branch", "--quiet", "-D", "--"}, batch...)
-		_, err := runner.Run(ctx, folder, args...)
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
-}
-
 func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg config.Config, opts Options) error {
 	if strings.TrimSpace(opts.RepoURL) == "" {
 		return errors.New("repository URL is required")
@@ -107,7 +87,10 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 
 	barePath := filepath.Join(folder, ".bare")
 	inv.Info("Cloning %s into %s...", repoURL, barePath)
-	if _, err := runner.Run(ctx, "", "clone", "--bare", repoURL, barePath); err != nil {
+	// --single-branch: a plain bare clone makes a local copy of every branch on
+	// origin. No fetch moves those, so each would hide the current branch under
+	// refs/remotes/origin, which the fetch below fills for all of them.
+	if _, err := runner.Run(ctx, "", "clone", "--bare", "--single-branch", repoURL, barePath); err != nil {
 		return err
 	}
 
@@ -149,12 +132,6 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	inv.Info("Creating %s worktree...", defaultBranch)
 	if _, err := runner.Run(ctx, folder, "--git-dir=.bare", "worktree", "add", defaultBranch, defaultBranch); err != nil {
 		return err
-	}
-
-	// Not fatal: the folder exists, so a retried clone would stop on it, and
-	// gt wt add brings a leftover copy up to date itself.
-	if err := dropBranchCopies(ctx, runner, folder, defaultBranch); err != nil {
-		inv.Warning("Could not delete every local branch copy: %v", err)
 	}
 
 	for _, typ := range cfg.WorktreeTypes {

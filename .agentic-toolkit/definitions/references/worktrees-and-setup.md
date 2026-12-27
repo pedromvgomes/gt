@@ -184,9 +184,10 @@ convenience.
 
 `gt wt add` fetches origin and branches from `origin/<default>`, so a new
 worktree is current. A branch that already exists locally is fast-forwarded to
-its counterpart on origin, never past commits of its own. `gt clone` deletes the
-local copies `git clone --bare` makes of every branch, because a fetch moves only
-`refs/remotes/origin/*` and a copy would hide the current branch.
+its counterpart on origin, never past commits of its own. `gt clone`
+passes `--single-branch` because a plain `git clone --bare` makes a local copy of
+every branch: a fetch moves only `refs/remotes/origin/*`, so a copy would hide
+the current branch.
 **Nothing does that for the long-lived default-branch
 checkout.** Before reporting what is on `main`, what a tag points at, or what
 the latest release is, `git fetch origin --tags --force` and read `origin/main`.

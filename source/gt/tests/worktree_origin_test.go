@@ -51,6 +51,8 @@ func newOriginFixture(t *testing.T) *originFixture {
 	gitOut(t, f.pusher, "switch", "-q", "-C", "main")
 	f.push("main", "m1")
 	f.push("feature/old", "o1")
+	gitOut(t, f.pusher, "tag", "v1")
+	gitOut(t, f.pusher, "push", "-q", "origin", "v1")
 
 	t.Chdir(base)
 	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
@@ -104,6 +106,9 @@ func TestCloneKeepsNoLocalCopyOfOtherBranches(t *testing.T) {
 	f := newOriginFixture(t)
 	if got := gitOut(t, f.root, "for-each-ref", "--format=%(refname)", "refs/heads"); got != "refs/heads/main" {
 		t.Errorf("local branches = %q, want main alone", got)
+	}
+	if got := gitOut(t, f.root, "tag"); got != "v1" {
+		t.Errorf("tags = %q, want v1, which is on another branch", got)
 	}
 	f.push("feature/old", "o2")
 	if _, err := f.add("feature/old", ""); err != nil {

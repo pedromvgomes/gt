@@ -16,7 +16,7 @@ What still holds: `gt wt rm` leaves the local branch behind unless `--branch` is
 Two facts behind the design:
 
 - `git clone --bare` copies every origin branch into `refs/heads/*`, and a fetch with gt's refspec
-  moves only `refs/remotes/origin/*`. A copy would hide the current branch, so `gt clone` deletes
-  all but the default one (`dropBranchCopies`).
+  moves only `refs/remotes/origin/*`. A copy would hide the current branch, so `gt clone` passes
+  `--single-branch`, which copies the default branch alone. Tags on other branches still arrive.
 - Clones without that step still hold the copies, so `gt wt add` fast-forwards a local branch that is
   strictly behind origin (`syncWithOrigin`) and only warns when the two have diverged.
