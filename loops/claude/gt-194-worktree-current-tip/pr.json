@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-194-worktree-current-tip",
+  "created": "2026-12-27T06:05:58Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "15efef8d66bc49966c34af23cff917e83aee47a3",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T06:05:58Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
