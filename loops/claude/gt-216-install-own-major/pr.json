@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-216-install-own-major",
+  "created": "2026-12-27T05:01:39Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "5207045c27c4e604b40c819008489d88e0f5104d",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T05:01:39Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
