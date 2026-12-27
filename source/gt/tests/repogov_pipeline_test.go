@@ -835,6 +835,44 @@ func TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight(t *testing.T) {
 	}
 }
 
+// An attested tree is not tested again. The `if:` of a stage's own file can depend
+// on the event, so a tree it left a stage out of is not one that passed.
+func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
+	const validated = "needs.attest.outputs.validated == 'true' || "
+	for name, tc := range map[string]struct {
+		stages []string
+		want   string
+	}{
+		"with preflight": {[]string{"preflight", "test", "build"}, "${{ " + validated +
+			"((needs.build.result != 'skipped' || needs.preflight.outputs.run-build == 'false')" +
+			" && (needs.test.result != 'skipped' || needs.preflight.outputs.run-test == 'false')) }}"},
+		"without preflight": {[]string{"build", "test"}, "${{ " + validated + "(needs.build.result != 'skipped' && needs.test.result != 'skipped') }}"},
+		"preflight alone":   {[]string{"preflight"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := repospec.Default()
+			spec.Pipeline.CI.Stages = tc.stages
+			var wf struct {
+				Jobs map[string]struct {
+					Steps []struct{ Name, If string } `yaml:"steps"`
+				} `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal(pipelineFiles(t, spec)[".github/workflows/ci-orchestration.yml"], &wf); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range wf.Jobs["ci-gate"].Steps {
+				if step.Name == "Attest the validated tree" {
+					if step.If != tc.want {
+						t.Errorf("if = %q\nwant %q", step.If, tc.want)
+					}
+					return
+				}
+			}
+			t.Error("the gate attests nothing")
+		})
+	}
+}
+
 // A cancelled stage skips the one after it, so a stage further down sees the
 // cancellation only if it needs the cancelled stage itself, and a stage reads
 // preflight's outputs only if it needs preflight. Losing an edge here would let

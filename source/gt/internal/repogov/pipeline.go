@@ -354,10 +354,10 @@ func buildLyditeClearanceData(in Input) lyditeClearanceData {
 // not run, and every stage with it (preflightRan), while the pipeline was meant
 // to, which guard says. A repository's own `if:` on its preflight job does that.
 //
-// Any other skip passes. A stage is skipped by `run-<stage>=false` or by an `if:`
-// in its own file, never because another was, so each is the repository's
-// decision. Without a preflight stage there is nothing to ask,
-// and the condition is empty.
+// Any other skip passes: a stage is skipped by `run-<stage>=false` or by an `if:`
+// in its own file, never because another was. What the second does to the
+// attestation is everySkipDecided's. Without a preflight stage there is nothing to
+// ask, and the condition is empty.
 func nothingRan(stages []string, guard string) string {
 	if !slices.Contains(stages, repospec.StagePreflight) {
 		return ""
@@ -369,21 +369,42 @@ func nothingRan(stages []string, guard string) string {
 	return strings.Join(conds, " && ")
 }
 
+// everySkipDecided is the condition a tree is attested on: each stage ran, or
+// preflight said to skip it. The `if:` of a stage's own file can depend on more
+// than the tree, on a pull request being a draft for one, so a later run of the
+// same tree has to ask it again.
+func everySkipDecided(stages []stageJob) string {
+	preflight := slices.ContainsFunc(stages, func(s stageJob) bool { return s.Name == repospec.StagePreflight })
+	var conds []string
+	for _, s := range stages {
+		if s.Name == repospec.StagePreflight {
+			continue
+		}
+		cond := fmt.Sprintf("needs.%s.result != 'skipped'", s.Name)
+		if preflight {
+			cond = fmt.Sprintf("(%s || needs.preflight.outputs.run-%s == 'false')", cond, s.Name)
+		}
+		conds = append(conds, cond)
+	}
+	return strings.Join(conds, " && ")
+}
+
 // ciData is the ci-orchestration template input.
 type ciData struct {
-	Branch          string
-	GateJob         string
-	PRTitleEnforced bool
-	Lydite          bool
-	LyditeDir       string
-	LyditeCoverage  bool
-	LyditeRelay     string
-	AttestContext   string
-	SkipGuard       string
-	CIStages        []stageJob
-	GateNeeds       string
-	NothingRan      string
-	LyditeNeeds     string
+	Branch           string
+	GateJob          string
+	PRTitleEnforced  bool
+	Lydite           bool
+	LyditeDir        string
+	LyditeCoverage   bool
+	LyditeRelay      string
+	AttestContext    string
+	SkipGuard        string
+	CIStages         []stageJob
+	GateNeeds        string
+	NothingRan       string
+	EverySkipDecided string
+	LyditeNeeds      string
 
 	AttestWorkflowRef              string
 	LyditeWorkflowRef              string
@@ -420,19 +441,20 @@ func buildCIData(in Input, shared templateData) (ciData, error) {
 
 	major := MajorTag(in.GTVersion)
 	return ciData{
-		Branch:          in.Spec.Settings.BranchProtection.Branch,
-		GateJob:         repospec.GateCheckJob,
-		PRTitleEnforced: in.Spec.ConventionalCommits.EnforcesPRTitle(),
-		Lydite:          in.Spec.Lydite.Enabled,
-		LyditeDir:       in.Spec.Lydite.Dir,
-		LyditeCoverage:  in.Spec.Lydite.Coverage,
-		LyditeRelay:     in.Spec.Lydite.Relay,
-		AttestContext:   AttestContext,
-		SkipGuard:       attestGuard,
-		CIStages:        stages,
-		GateNeeds:       gateNeeds("attest", stages, fixed...),
-		NothingRan:      nothingRan(in.Spec.Pipeline.CI.Stages, attestGuard),
-		LyditeNeeds:     strings.Join(lyditeNeeds, ", "),
+		Branch:           in.Spec.Settings.BranchProtection.Branch,
+		GateJob:          repospec.GateCheckJob,
+		PRTitleEnforced:  in.Spec.ConventionalCommits.EnforcesPRTitle(),
+		Lydite:           in.Spec.Lydite.Enabled,
+		LyditeDir:        in.Spec.Lydite.Dir,
+		LyditeCoverage:   in.Spec.Lydite.Coverage,
+		LyditeRelay:      in.Spec.Lydite.Relay,
+		AttestContext:    AttestContext,
+		SkipGuard:        attestGuard,
+		CIStages:         stages,
+		GateNeeds:        gateNeeds("attest", stages, fixed...),
+		NothingRan:       nothingRan(in.Spec.Pipeline.CI.Stages, attestGuard),
+		EverySkipDecided: everySkipDecided(stages),
+		LyditeNeeds:      strings.Join(lyditeNeeds, ", "),
 
 		AttestWorkflowRef:              workflowRef("attest.yml", major, in.RepoOwner, in.RepoName),
 		LyditeWorkflowRef:              workflowRef("lydite.yml", major, in.RepoOwner, in.RepoName),

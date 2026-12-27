@@ -429,8 +429,10 @@ missing one. A skipped *preflight* is not: a repository's own `if:` on that job
 skips every stage without a decision about any of them, and a green gate would
 attest a tree nothing tested. The gate fails on it, unless the tree was already
 validated and gt itself skipped the pipeline.
-A stage whose own file skips it passes like one that preflight skipped: the
-repository wrote both.
+A stage that its own file skips passes too, but the tree is not attested. That
+`if:` can depend on more than the tree, on a pull request being a draft for one,
+so a later run of the same tree has to ask it again. What preflight skips holds
+for the tree.
 
 ## `ci-gate` is a job, not a file
 

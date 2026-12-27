@@ -220,6 +220,12 @@ jobs:
       # Records the tree this run validated, so a later push or tag can prove
       # the same content already passed rather than re-running to find out.
       - name: Attest the validated tree
+{{- if .EverySkipDecided }}
+        # Not when a stage was skipped by its own file: the reason can be the
+        # event and not the tree, a draft for one, and a later run has to ask
+        # again. A tree that was validated already keeps its attestation.
+        if: ${{ "{{" }} needs.attest.outputs.validated == 'true' || ({{ .EverySkipDecided }}) {{ "}}" }}
+{{- end }}
         # Read-only GITHUB_TOKEN (fork PRs, and every Dependabot event) cannot
         # POST a status. Losing the attestation only costs a re-run on the
         # default branch; failing the gate would block the PR entirely.
