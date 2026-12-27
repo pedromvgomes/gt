@@ -96,8 +96,8 @@ func TestDisabledStageCollapsesOutOfDependencies(t *testing.T) {
 				t.Errorf("%s needs %q, which is not a job in this workflow", name, n)
 			}
 		}
-		// With no preflight there is nothing to emit run-<stage>, so gating on
-		// it would be a condition that can never be true.
+		// With no preflight there is nothing to emit run-<stage>, so a condition
+		// reading it would always hold.
 		if strings.Contains(job.If, "needs.preflight") {
 			t.Errorf("%s gates on preflight output but preflight is not enabled: %s", name, job.If)
 		}
