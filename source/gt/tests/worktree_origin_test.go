@@ -165,8 +165,14 @@ func TestWorktreeAddLeavesALocalOnlyBranchAlone(t *testing.T) {
 
 func TestWorktreeAddRefusesFromForAnExistingBranch(t *testing.T) {
 	f := newOriginFixture(t)
+	f.push("feature/both", "b1")
 	gitOut(t, f.root, "branch", "--no-track", "feature/mine", "main")
-	for spec, where := range map[string]string{"feature/mine": "locally", "feature/old": "on origin"} {
+	gitOut(t, f.root, "branch", "--no-track", "feature/both", "main")
+	// Deleting the local branch does not help when origin has it, so the
+	// message must not suggest it.
+	for spec, where := range map[string]string{
+		"feature/mine": "locally", "feature/old": "on origin", "feature/both": "on origin",
+	} {
 		_, err := f.add(spec, "main")
 
 		if err == nil || !strings.Contains(err.Error(), `"`+spec+`" already exists `+where) {

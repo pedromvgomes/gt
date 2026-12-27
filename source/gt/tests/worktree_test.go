@@ -81,7 +81,7 @@ func TestWorktreeAddReturnsWorktreeAddFailure(t *testing.T) {
 	runner := &fakeGitRunner{
 		errs: map[string]error{
 			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/heads/feature/new-thing"):               errors.New("missing"),
-			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/new-thing"):               errors.New("missing"),
+			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/new-thing"):      errors.New("missing"),
 			gitDirKey(root, "worktree", "add", "--no-track", "-b", "feature/new-thing", path, "origin/main"): errors.New("worktree add failed"),
 		},
 	}
@@ -670,7 +670,7 @@ func worktreeAddCDCase(t *testing.T, runner git.Runner, root string, opts worktr
 func newWorktreeAddRunner(root string) *fakeGitRunner {
 	return &fakeGitRunner{
 		errs: map[string]error{
-			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/heads/feature/new-thing"): errors.New("missing"),
+			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/heads/feature/new-thing"):          errors.New("missing"),
 			gitDirKey(root, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/new-thing"): errors.New("missing"),
 		},
 	}

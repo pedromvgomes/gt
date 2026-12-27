@@ -84,32 +84,32 @@ func Add(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 }
 
 func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, worktreePath, branch string, opts AddOptions) error {
-	if exists, err := localBranchExists(ctx, runner, root, branch); err != nil {
+	local, err := localBranchExists(ctx, runner, root, branch)
+	if err != nil {
 		return err
-	} else if exists {
-		if opts.From != "" {
-			return fmt.Errorf("branch %q already exists locally, so --from %s has no effect: "+
-				"drop --from to use the branch as it is, or delete it first with 'git branch -D %s'", branch, opts.From, branch)
-		}
-		return addExisting(ctx, runner, inv, root, worktreePath, branch)
+	}
+	onOrigin, err := remoteRefExists(ctx, runner, root, branch)
+	if err != nil {
+		return err
 	}
 
-	if exists, err := remoteRefExists(ctx, runner, root, branch); err != nil {
-		return err
-	} else if exists {
-		if opts.From != "" {
-			return fmt.Errorf("branch %q already exists on origin, so it cannot be created from %s: "+
-				"drop --from to check it out, or choose another name", branch, opts.From)
-		}
+	switch {
+	case opts.From != "" && onOrigin:
+		return fmt.Errorf("branch %q already exists on origin, so it cannot be created from %s: "+
+			"drop --from to check it out, or choose another name", branch, opts.From)
+	case opts.From != "" && local:
+		return fmt.Errorf("branch %q already exists locally, so it cannot be created from %s: "+
+			"drop --from to check it out, or delete it first with 'git branch -D %s'", branch, opts.From, branch)
+	case opts.From != "":
+		return addFromSource(ctx, runner, inv, root, worktreePath, branch, opts.From, true)
+	case local:
+		return addExisting(ctx, runner, inv, root, worktreePath, branch, onOrigin)
+	case onOrigin:
 		if _, err := runner.Run(ctx, "", gitDir(root), "worktree", "add", "--track", "-b", branch, worktreePath, "origin/"+branch); err != nil {
 			return err
 		}
 		printCreated(inv, worktreePath, "", false)
 		return nil
-	}
-
-	if opts.From != "" {
-		return addFromSource(ctx, runner, inv, root, worktreePath, branch, opts.From, true)
 	}
 
 	defaultBranch, err := defaultBranch(ctx, runner, root)
@@ -428,11 +428,7 @@ func ParseSpec(spec string, types []string) (string, string, error) {
 // addExisting checks out a branch that already exists locally, brought up to
 // origin's when origin has it too. The branch is moved before the worktree
 // exists, so a failure leaves nothing for a retry to trip over.
-func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch string) error {
-	onOrigin, err := remoteRefExists(ctx, runner, root, branch)
-	if err != nil {
-		return err
-	}
+func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, path, branch string, onOrigin bool) error {
 	if onOrigin {
 		if err := syncWithOrigin(ctx, runner, inv, root, branch); err != nil {
 			return err

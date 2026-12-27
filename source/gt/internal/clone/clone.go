@@ -64,13 +64,13 @@ func dropBranchCopies(ctx context.Context, runner git.Runner, folder, defaultBra
 	}
 	copies := slices.DeleteFunc(strings.Fields(result.Stdout), func(b string) bool { return b == defaultBranch })
 	// In batches: a repository can have more branches than one command line holds.
+	var errs []error
 	for batch := range slices.Chunk(copies, 500) {
 		args := append([]string{"--git-dir=.bare", "branch", "--quiet", "-D", "--"}, batch...)
-		if _, err := runner.Run(ctx, folder, args...); err != nil {
-			return err
-		}
+		_, err := runner.Run(ctx, folder, args...)
+		errs = append(errs, err)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg config.Config, opts Options) error {
@@ -151,8 +151,10 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 		return err
 	}
 
+	// Not fatal: the folder exists, so a retried clone would stop on it, and
+	// gt wt add brings a leftover copy up to date itself.
 	if err := dropBranchCopies(ctx, runner, folder, defaultBranch); err != nil {
-		return err
+		inv.Warning("Could not delete every local branch copy: %v", err)
 	}
 
 	for _, typ := range cfg.WorktreeTypes {
