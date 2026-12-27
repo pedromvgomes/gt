@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-195-match-aliased-hosts",
+  "created": "2026-12-27T10:34:33Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "5f23bfb8a4e56aea46755c6245054013c1fed282",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T10:34:33Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
