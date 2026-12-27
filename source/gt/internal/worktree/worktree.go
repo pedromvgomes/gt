@@ -99,7 +99,7 @@ func createWorktree(ctx context.Context, runner git.Runner, inv *spec.Invocation
 			"drop --from to check it out, or choose another name", branch, opts.From)
 	case opts.From != "" && local:
 		return fmt.Errorf("branch %q already exists locally, so it cannot be created from %s: "+
-			"drop --from to check it out, or delete it first with 'git branch -D %s'", branch, opts.From, branch)
+			"drop --from to check it out, or delete it first with 'git branch -d %s'", branch, opts.From, branch)
 	case opts.From != "":
 		return addFromSource(ctx, runner, inv, root, worktreePath, branch, opts.From, true)
 	case local:
@@ -454,7 +454,7 @@ func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation
 		if _, err := runner.Run(ctx, "", gitDir(root), "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
 			return err
 		}
-	} else if strings.TrimSpace(tracked.Stdout) != "origin" {
+	} else if r := strings.TrimSpace(tracked.Stdout); r != "origin" && r != "." { // "." is this repository
 		return nil
 	}
 	counts, err := runner.Run(ctx, "", gitDir(root), "rev-list", "--left-right", "--count", local+"..."+remote)

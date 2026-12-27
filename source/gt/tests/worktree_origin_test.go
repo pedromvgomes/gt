@@ -212,6 +212,7 @@ func TestWorktreeAddRefusesFromForAnExistingBranch(t *testing.T) {
 func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
 	for _, tc := range []struct{ name, remote, merge, want string }{
 		{"another branch on origin", "origin", "refs/heads/main", "o2"},
+		{"a local branch", ".", "refs/heads/main", "o2"},
 		// What gh pr checkout records for a fork: origin's branch of the same
 		// name has nothing to do with it.
 		{"a fork by URL", "https://github.com/fork/r.git", "refs/heads/feature/old", "o1"},
@@ -241,17 +242,23 @@ func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
 }
 
 // The folder a failed clone leaves behind would stop the retry.
-func TestCloneThatFailsAfterTheFirstDownloadCanBeRetried(t *testing.T) {
+func TestAFailedCloneCanBeRetried(t *testing.T) {
 	f := newOriginFixture(t)
 	origin := "file://" + gitOut(t, f.pusher, "remote", "get-url", "origin")
-	opts := clone.Options{RepoURL: origin, Folder: "again", NoSetupAuth: true, NoSetup: true}
 	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
-
-	if err := clone.Run(context.Background(), failingRunner{arg: "fetch"}, inv, testConfig(), opts); err == nil {
-		t.Fatal("Run() succeeded without a fetch")
+	run := func(runner git.Runner, url string) error {
+		return clone.Run(context.Background(), runner, inv, testConfig(),
+			clone.Options{RepoURL: url, Folder: "again", NoSetupAuth: true, NoSetup: true})
 	}
 
-	if err := clone.Run(context.Background(), git.ExecRunner{}, inv, testConfig(), opts); err != nil {
+	if err := run(git.ExecRunner{}, origin+".missing"); err == nil {
+		t.Fatal("cloned an origin that does not exist")
+	}
+	if err := run(failingRunner{arg: "fetch"}, origin); err == nil {
+		t.Fatal("cloned without a fetch")
+	}
+
+	if err := run(git.ExecRunner{}, origin); err != nil {
 		t.Errorf("retry failed: %v", err)
 	}
 	if _, err := os.Stat("again/main/m1"); err != nil {
@@ -259,16 +266,26 @@ func TestCloneThatFailsAfterTheFirstDownloadCanBeRetried(t *testing.T) {
 	}
 }
 
-func TestWorktreeAddReportsABranchCheckedOutElsewhere(t *testing.T) {
-	f := newOriginFixture(t)
-	gitOut(t, f.root, "worktree", "add", "-q", "-b", "feature/mine", filepath.Join(t.TempDir(), "elsewhere"), "main")
+// Moving the branch would show the incoming commits as staged reversals in the
+// worktree that has it checked out.
+func TestWorktreeAddLeavesABranchCheckedOutElsewhereAlone(t *testing.T) {
+	for name, start := range map[string]string{"feature/mine": "main", "feature/old": "origin/feature/old"} {
+		f := newOriginFixture(t)
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		gitOut(t, f.root, "worktree", "add", "-q", "-b", name, elsewhere, start)
+		before := gitOut(t, elsewhere, "rev-parse", "HEAD")
+		f.push("feature/old", "o2")
 
-	stderr, err := f.add("feature/mine", "")
+		stderr, err := f.add(name, "")
 
-	if err == nil {
-		t.Error("Add() succeeded for a branch that is checked out in another worktree")
+		if err == nil {
+			t.Errorf("Add(%s) succeeded for a branch that is checked out in another worktree", name)
+		}
+		assertOmits(t, "stderr", stderr, "Worktree created at ")
+		if got := gitOut(t, elsewhere, "rev-parse", "HEAD"); got != before {
+			t.Errorf("%s moved from %s to %s", name, before, got)
+		}
 	}
-	assertOmits(t, "stderr", stderr, "Worktree created at ")
 }
 
 type failingRunner struct {

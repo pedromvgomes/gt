@@ -87,20 +87,20 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 
 	barePath := filepath.Join(folder, ".bare")
 	inv.Info("Cloning %s into %s...", repoURL, barePath)
-	// --single-branch: a plain bare clone makes a local copy of every branch on
-	// origin. No fetch moves those, so each would hide the current branch under
-	// refs/remotes/origin, which the fetch below fills for all of them.
-	if _, err := runner.Run(ctx, "", "clone", "--bare", "--single-branch", repoURL, barePath); err != nil {
-		return err
-	}
-	// git removes what a failed clone leaves, but not what a later step does,
-	// and a retry stops on a folder that exists.
+	// The check above says this run creates the folder. Left behind, it would
+	// stop a retry, and git removes only the .bare inside it.
 	usable := false
 	defer func() {
 		if !usable {
 			_ = os.RemoveAll(folder)
 		}
 	}()
+	// --single-branch: a plain bare clone makes a local copy of every branch on
+	// origin. No fetch moves those, so each would hide the current branch under
+	// refs/remotes/origin, which the fetch below fills for all of them.
+	if _, err := runner.Run(ctx, "", "clone", "--bare", "--single-branch", repoURL, barePath); err != nil {
+		return err
+	}
 
 	// #nosec G306 -- the .git pointer file must be readable by git and any tool that follows it.
 	if err := os.WriteFile(filepath.Join(folder, ".git"), []byte("gitdir: ./.bare\n"), 0o644); err != nil {
