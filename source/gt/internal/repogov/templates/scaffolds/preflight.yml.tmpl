@@ -8,7 +8,8 @@
 # something you opt into rather than out of.
 #
 # A typical implementation sets these from a paths filter, so an untouched area
-# is not rebuilt. A skipped stage still passes the gate.
+# is not rebuilt. A skipped stage still passes the gate, but this job has to run:
+# with an `if:` that skips it nothing runs, and the gate fails.
 #
 # Each output decides its own stage only: skipping one does not skip the stages
 # after it, which then run without the artefacts it would have produced. Emit

@@ -760,6 +760,31 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 	}
 }
 
+// Every stage needs a preflight that ran, so a skipped one leaves nothing that
+// did. A gate that passes on it attests a tree nobody tested. In CI preflight is
+// also skipped on purpose, for a tree that was validated already.
+func TestGateFailsWhenPreflightItselfWasSkipped(t *testing.T) {
+	const (
+		ci = ".github/workflows/ci-orchestration.yml"
+		cd = ".github/workflows/cd-orchestration.yml"
+	)
+	without := repospec.Default()
+	without.Pipeline.CI.Stages = []string{"build"}
+	without.Pipeline.CD.Stages = []string{"publish"}
+
+	for _, tc := range []struct{ file, want string }{
+		{ci, `if [[ "${{ needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true' }}" == "true" ]]; then`},
+		{cd, `if [[ "${{ needs.preflight.result != 'success' }}" == "true" ]]; then`},
+	} {
+		if got := string(pipelineFiles(t, repospec.Default())[tc.file]); !strings.Contains(got, tc.want) {
+			t.Errorf("%s does not fail on a skipped preflight, want %s", tc.file, tc.want)
+		}
+		if got := string(pipelineFiles(t, without)[tc.file]); strings.Contains(got, "preflight.result") {
+			t.Errorf("%s asks for a preflight the spec leaves out", tc.file)
+		}
+	}
+}
+
 // A cancelled stage skips the one after it, so a stage further down sees the
 // cancellation only if it needs the cancelled stage itself, and a stage reads
 // preflight's outputs only if it needs preflight. Losing an edge here would let

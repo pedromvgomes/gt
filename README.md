@@ -381,8 +381,9 @@ deployment go.
 
 `ci-preflight` decides what runs: emit `run-build`, `run-test` or `run-end2end`
 as `"false"` to skip a stage. The stub emits nothing, so everything runs until
-you say otherwise. A skipped stage passes the gate. `cd-preflight` does the same
-for `run-publish`, `run-deploy` and `run-verify`.
+you say otherwise. A skipped stage passes the gate, but preflight itself has to
+run: a job-level `if:` that skips it leaves nothing that ran, and the gate fails.
+`cd-preflight` does the same for `run-publish`, `run-deploy` and `run-verify`.
 
 Each output decides its own stage and no other. Skipping a stage does not skip
 the stages after it, so a stage can run without the artefacts of a skipped
@@ -535,6 +536,9 @@ next time a sync replaces it:
     back with it alone deploys something that was never published.
   - `run-deploy=false` leaves `verify` running.
   - `run-build=false` leaves `test` and `end2end` running.
+- **To v6.** `ci-gate` and `cd-gate` fail when the only job of `ci-preflight` or
+  `cd-preflight` is skipped, as an `if:` that leaves out draft pull requests
+  does. Let the job run and emit `"false"` for each stage instead.
 
 Your own gt configuration can need a change too:
 

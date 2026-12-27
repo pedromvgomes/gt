@@ -111,3 +111,10 @@ jobs:
             echo "::error::a delivery stage was cancelled"
             exit 1
           fi
+{{- if .NothingRan }}
+          # A skipped preflight decided nothing, and took every stage with it.
+          if [[ "${{ "{{" }} {{ .NothingRan }} {{ "}}" }}" == "true" ]]; then
+            echo "::error::cd-preflight was skipped, so no stage ran. Let its job run, and emit run-<stage>=false for each stage to skip."
+            exit 1
+          fi
+{{- end }}

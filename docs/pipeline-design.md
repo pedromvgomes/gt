@@ -167,6 +167,9 @@ jobs:
           if [[ "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
             echo "::error::a required stage was cancelled"; exit 1
           fi
+          if [[ "${{ needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true' }}" == "true" ]]; then
+            echo "::error::ci-preflight was skipped, so no stage ran"; exit 1
+          fi
 ```
 
 Fixed stages stay in gt's reusable workflows, so their logic still changes
@@ -223,7 +226,7 @@ jobs:
     needs: [verify-attestation, preflight, publish, deploy, verify]
     if: always()
     runs-on: ubuntu-latest
-    steps: …same failure/cancelled check as ci-gate…
+    steps: …same checks as ci-gate, with no attestation to excuse a skipped preflight…
 ```
 
 `cd-gate` is not a branch-protection check — nothing merges here. It exists so a
@@ -421,7 +424,10 @@ read as "run everything".
 
 Skipped stages pass `ci-gate`, matching wardnet's `all-checks-passed`. That is
 the point of change detection: a skipped leaf is a legitimate outcome, not a
-missing one.
+missing one. A skipped *preflight* is not: a repository's own `if:` on that job
+skips every stage without a decision about any of them, and a green gate would
+attest a tree nothing tested. The gate fails on it, unless the tree was already
+validated and gt itself skipped the pipeline.
 
 ## `ci-gate` is a job, not a file
 
@@ -438,8 +444,8 @@ own.
 
 So `ci-orchestration.yml` holds the stages *and* the `ci-gate` job. That still
 gives a single gt-managed required check that accounts for which stages ran —
-the `if: always()` job fails only on `failure` or `cancelled`, so a stage
-preflight skipped passes. Only the file boundary is different, and keeping the
+the `if: always()` job fails on `failure`, on `cancelled` and on a preflight that
+was itself skipped, so a stage preflight skipped passes. Only the file boundary is different, and keeping the
 `ci-` prefix on the job name means the required check still reads as part of
 the same family.
 
