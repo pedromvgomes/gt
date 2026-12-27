@@ -79,6 +79,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if err := ValidateFolder(folder); err != nil {
 		return err
 	}
+	folder = filepath.Clean(folder) // the parent of "foo/" is "foo" itself
 	// #nosec G301 -- a clone holds checked-out source; 0750 would break tooling run under another account.
 	if err := os.MkdirAll(filepath.Dir(folder), 0o755); err != nil {
 		return fmt.Errorf("create the parent of %s: %w", folder, err)

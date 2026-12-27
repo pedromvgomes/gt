@@ -271,7 +271,7 @@ func TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded(t *testing.T) {
 	f := newOriginFixture(t)
 	origin := "file://" + gitOut(t, f.pusher, "remote", "get-url", "origin")
 	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
-	opts := clone.Options{RepoURL: origin, Folder: "nested/again", NoSetupAuth: true, NoSetup: true}
+	opts := clone.Options{RepoURL: origin, Folder: "nested/again/", NoSetupAuth: true, NoSetup: true}
 
 	err := clone.Run(context.Background(), failingRunner{arg: "worktree"}, inv, testConfig(), opts)
 
