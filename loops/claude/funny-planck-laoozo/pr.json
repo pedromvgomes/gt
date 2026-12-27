@@ -600,16 +600,172 @@
       "severity": "AMBER",
       "test": "TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss",
+        "failure_scenario": "An operator runs `gt repo fleet sync` on v6, which opens a PR on `gt/repo-sync` for a repo whose cd-preflight emits only `run-publish=false`. Following the README, the owner pushes a commit adding `run-deploy=false` and `run-verify=false` to that PR. Before it merges, the operator re-runs `gt repo fleet sync`, for example because another repo failed. The default branch is still v5, so the repo is still drifted. ensureClone resets to origin/<default> (source/gt/internal/repogov/fleetsync.go:137-140), applyAndPropose runs `switch -C gt/repo-sync` (line 154) and `push --force origin gt/repo-sync` (line 172), and it returns the same PR URL. The owner's commit is gone from the PR. The weekly job also force-pushes this branch (.github/workflows/reusable-sync.yml:197-200) when non-workflow files drift. Once the PR merges, the next tag held back with `run-publish=false` runs deploy and verify against something never published.",
+        "fingerprint": "e899cfc78f1e",
+        "issue": "The upgrade procedure tells owners to put their cd-preflight/ci-preflight edits in the same pull request as the sync. For a fleet sync that PR lives on `gt/repo-sync`, a branch gt recreates from the default branch and pushes with plain `--force` on every run. A commit the owner adds there is silently discarded by the next run. The lost edit is the one that stops an unpublished delivery from deploying. ADR 0008 gives a different instruction: make the edit before syncing.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5064644377
+        ],
+        "severity": "AMBER",
+        "start_line": 524
+      },
+      "fingerprint": "e899cfc78f1e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 524,
+      "loses": "an edit pushed to the sync branch is lost and a held-back delivery deploys",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 5,
+      "path": "README.md",
+      "reachable_by": "README.md:524",
+      "reason": "The redesign moved the notice to the sweep output, which does not reach the person who merges. Where fleet sync gives it is the owner to decide.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:missing-notice",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:missing-notice",
+        "failure_scenario": "An operator runs `gt repo fleet sync --owner o` with gt v6 over v5 repositories. sweepOne sets res.Upgrade, but applyAndPropose (source/gt/internal/repogov/fleetsync.go:184-188) creates the PR with only the body \"Automated `gt repo fleet sync`, run locally because it updates files under `.github/workflows/`...\". A repo owner who did not see the operator's terminal merges this routine-looking `chore(gt): sync repository governance` PR. Their cd-preflight still emits only `run-publish=false`, so the next held-back tag runs deploy and verify on an artefact that was never published. A second path: the push succeeds but `gh pr create` fails. Then r.Err is set, the branch is already pushed, and no upgrade warning is printed for that repo.",
+        "fingerprint": "418dcff2083a",
+        "issue": "In a fleet sync the major-upgrade notice exists only as a stderr warning in the terminal of whoever ran the sweep. The PR that `fleet sync` opens in each repository has a fixed body that never mentions the major or the required edits. The person who reviews and merges that PR therefore gets no sign that it changes what their cd-preflight means. The warning is also suppressed by --quiet, and is skipped entirely when the repo ends in an error, because printFleetResults takes the `r.Err != nil` branch first.",
+        "origin": "introduced",
+        "path": "source/gt/internal/cli/repo_fleet.go",
+        "roots": [
+          5064644381
+        ],
+        "severity": "AMBER",
+        "start_line": 116
+      },
+      "fingerprint": "418dcff2083a",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 116,
+      "loses": "whoever merges the sync pull request is not told of the break",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 5,
+      "path": "source/gt/internal/cli/repo_fleet.go",
+      "reachable_by": "source/gt/internal/cli/repo_fleet.go:116",
+      "reason": "The redesign moved the notice to the sweep output, which does not reach the person who merges. Where fleet sync gives it is the owner to decide.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:unsafe-upgrade",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:unsafe-upgrade",
+        "failure_scenario": "A governed repository records `gt_version: 5.2.1`, and its own cd-preflight.yml emits only `run-publish=false` to hold back a delivery. On v5 the implicit success() also skips deploy and verify. Someone runs `gt repo fleet sync --owner o` with gt 6.0.0 (entry point: source/gt/internal/cli/repo_fleet.go:87). sweepOne sets res.Upgrade, then applyAndPropose opens a pull request titled `chore(gt): sync repository governance`, with a body that mentions neither the major nor the preflight change. A maintainer of that repository, who did not see the operator's stderr, merges it as routine. On the next matching tag, publish is skipped, and the new guard accepts a skipped dependency. `run-deploy` is empty, so it is not 'false', and cd-deploy.yml runs with the repository's inherited secrets and write token against something that was never published. cd-gate passes if the deploy itself exits 0.",
+        "fingerprint": "336fc624e4ce",
+        "issue": "The change makes a `run-publish=false` hold no longer hold back `deploy` and `verify`. The only per-repository warning for a fleet upgrade is a terminal line on the operator's machine. The notice is stored in `res.Upgrade` and printed with `inv.Warning` (source/gt/internal/cli/repo_fleet.go:116-118). It is not passed to `applyAndPropose`, whose pull request body (fleetsync.go:187-188) still describes a routine sync. The notice itself says to act \"before merging\", but whoever merges that pull request is never told. Warnings are also silenced by `--quiet`, according to the comment at repo_fleet.go:220. The harm is an unintended production delivery running with `secrets: inherit` and `contents: write`/`packages: write`. No attacker is needed and no outsider gains access, so this is a fail-open upgrade rather than a privilege gain. It overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064644383
+        ],
+        "severity": "AMBER",
+        "start_line": 96
+      },
+      "fingerprint": "336fc624e4ce",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 96,
+      "loses": "whoever merges the sync pull request is not told of the break",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 5,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:96",
+      "reason": "The redesign moved the notice to the sweep output, which does not reach the person who merges. Where fleet sync gives it is the owner to decide.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
-    "pass": 5,
-    "review_base": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
-    "started": "2026-12-27T05:31:12Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "steps": [
@@ -685,6 +841,21 @@
       "head_before": "c3936990180c23e9a1f64e648d810bc90ac40f9b",
       "pass": 4,
       "recorded": "2026-12-27T05:19:19Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "336fc624e4ce",
+        "418dcff2083a",
+        "e899cfc78f1e"
+      ],
+      "head_after": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "head_before": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "pass": 5,
+      "recorded": "2026-12-27T05:31:14Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
