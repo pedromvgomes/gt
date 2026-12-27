@@ -890,6 +890,63 @@
   "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "8173a6a2233e",
+      "id": "gb6jha3rwzpy",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "eda3524eb3ef",
+      "id": "3ahefdf3rsbt",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "f8a8f9b46ae1",
+      "id": "3frtjsxar57n",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "e7f7c5db5ccb",
+      "id": "lmlvup4jkiui",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "cf52520efdb6",
+      "id": "i6p4vy3frsdu",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    }
+  ],
   "steps": [
     {
       "commits": [
