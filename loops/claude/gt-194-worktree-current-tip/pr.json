@@ -960,6 +960,28 @@
       "pass": 2,
       "relay_run": 52067884655,
       "thread": 5064852990
+    },
+    {
+      "closed": false,
+      "finding": "e00d812c2cdd",
+      "id": "6tzja3wfqymo",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 3
+    },
+    {
+      "closed": false,
+      "finding": "218c4d5737e7",
+      "id": "igpi7b6nqalf",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 3
     }
   ],
   "steps": [
