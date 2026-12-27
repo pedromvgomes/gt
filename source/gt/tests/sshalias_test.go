@@ -11,11 +11,12 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/clone"
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/setauth"
 	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
-	writeSSHConfig(t, "Host github-found\n  Hostname github.com\n")
+	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n")
 	ssh := config.SSH{
 		HostAliases: map[string]string{"github.com": "github-personal"},
 		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work"}},
@@ -40,6 +41,46 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		}
 		if got := sshalias.URLs(ssh, in); !slices.Equal(got, want) {
 			t.Errorf("URLs(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
+	ssh := config.SSH{
+		HostAliases: map[string]string{"www.github.com": "github-work", "github.com": "github-work"},
+		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work", "gist.github.com": "github-work"}},
+	}
+	want := []string{"git@github-work:a/b", "git@github.com:a/b", "git@www.github.com:a/b", "git@gist.github.com:a/b"}
+	for range 20 {
+		if got := sshalias.URLs(ssh, want[0]); !slices.Equal(got, want) {
+			t.Fatalf("URLs() = %q, want %q", got, want)
+		}
+		if got := sshalias.CanonicalHost(ssh, "github-work"); got != "github.com" {
+			t.Fatalf("CanonicalHost() = %q, want github.com", got)
+		}
+	}
+}
+
+// A profile holds credentials, so one written for the alias must not lose to an
+// earlier one that covers the whole host. Otherwise the list order decides, for
+// an aliased origin as for any other.
+func TestResolveProfileOrderForAnAliasedOrigin(t *testing.T) {
+	ssh := config.SSH{UserAliases: map[string]map[string]string{"work": {"github.com": "github-work"}}}
+	const aliased, plain = "git@github-work:acme/app.git", "git@github.com:acme/app.git"
+	for _, tc := range []struct{ url, first, second, want string }{
+		{aliased, "github.com:*", "github-work:*", "second"},
+		{plain, "github.com:*", "github-work:*", "first"},
+		{aliased, "github.com:acme/*", "*", "first"},
+		{aliased, "*", "github.com:acme/*", "first"},
+		{aliased, "github.com:other/*", "*", "second"},
+	} {
+		profiles := []config.Profile{{Name: "first", Match: []string{tc.first}}, {Name: "second", Match: []string{tc.second}}}
+		got, err := setauth.ResolveProfile(profiles, ssh, tc.url, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Name != tc.want {
+			t.Errorf("%s with %q then %q: got the %s profile, want the %s", tc.url, tc.first, tc.second, got.Name, tc.want)
 		}
 	}
 }

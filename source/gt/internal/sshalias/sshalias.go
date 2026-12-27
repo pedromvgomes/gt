@@ -3,6 +3,8 @@
 package sshalias
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
@@ -12,58 +14,65 @@ import (
 // resolves back to its canonical host (e.g. github.com) for the next lookup.
 // Returns the input host unchanged if no mapping points to it.
 func CanonicalHost(ssh config.SSH, host string) string {
-	for h, alias := range ssh.HostAliases {
-		if alias == host {
-			return h
+	if hosts := hostsOf(ssh, host); len(hosts) > 0 {
+		return hosts[0]
+	}
+	return host
+}
+
+// hostsOf is every host gt's configuration gives alias to, those of
+// host_aliases first, in an order that does not depend on map iteration.
+func hostsOf(ssh config.SSH, alias string) []string {
+	var shared, users []string
+	for host, a := range ssh.HostAliases {
+		if a == alias {
+			shared = append(shared, host)
 		}
 	}
 	for _, hosts := range ssh.UserAliases {
-		for h, alias := range hosts {
-			if alias == host {
-				return h
+		for host, a := range hosts {
+			if a == alias {
+				users = append(users, host)
 			}
 		}
 	}
-	return host
+	slices.Sort(shared)
+	slices.Sort(users)
+	return append(shared, users...)
 }
 
-// URLs returns repoURL and, when its host is an SSH alias, the same URL with the
-// host the alias stands for. A match pattern written for github.com applies to a
-// clone whose origin is git@github-personal:..., and one written for the alias
-// keeps applying.
+// The two forms of an SSH URL, as what precedes the host, the host and the rest.
+var (
+	urlForm = regexp.MustCompile(`^(ssh://(?:[^/@]*@)?)([^:/]+)([:/].*)$`)
+	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/]+)(:.*)$`)
+)
+
+// URLs returns repoURL, followed by the same URL for each host its own host is
+// an SSH alias of. A match pattern written for github.com applies to a clone
+// whose origin is git@github-personal:... that way.
 func URLs(ssh config.SSH, repoURL string) []string {
-	scheme, rest, hasScheme := strings.Cut(repoURL, "://")
-	if !hasScheme {
-		rest = repoURL
-	} else if scheme != "ssh" {
-		return []string{repoURL}
+	urls := []string{repoURL}
+	parts := urlForm.FindStringSubmatch(repoURL)
+	if parts == nil {
+		parts = scpForm.FindStringSubmatch(repoURL)
 	}
-	end := strings.IndexAny(rest, ":/")
-	if end < 0 || (!hasScheme && rest[end] == '/') { // a local path
-		return []string{repoURL}
+	if parts == nil {
+		return urls
 	}
-	start := strings.LastIndex(rest[:end], "@") + 1
-	host := rest[start:end]
-	canonical := CanonicalHost(ssh, host)
-	if canonical == host {
-		canonical = configuredHostname(host)
-	}
-	if canonical == host {
-		return []string{repoURL}
-	}
-	prefix := repoURL[:len(repoURL)-len(rest)]
-	return []string{repoURL, prefix + rest[:start] + canonical + rest[end:]}
-}
-
-// configuredHostname is the Hostname ~/.ssh/config gives an alias, or host
-// itself. A file that cannot be read has no answer: ssh needs the same file to
-// reach the alias.
-func configuredHostname(host string) string {
+	alias := parts[2]
+	hosts := hostsOf(ssh, alias)
+	// A ~/.ssh/config that cannot be read has no answer: ssh needs the same file
+	// to reach the alias.
 	entries, _ := configured()
 	for _, e := range entries {
-		if e.Alias == host {
-			return e.Hostname
+		if e.Alias == alias {
+			hosts = append(hosts, strings.ToLower(e.Hostname))
 		}
 	}
-	return host
+	for _, host := range hosts {
+		if u := parts[1] + host + parts[3]; !slices.Contains(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	return urls
 }

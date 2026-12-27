@@ -57,8 +57,17 @@ func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
 	urls := sshalias.URLs(ssh, repoURL)
+	// A pattern that stops matching once the alias is replaced was written for
+	// the alias, so it wins over an earlier one that covers the whole host.
 	for _, p := range profiles {
-		if setup.MatchAny(p.Match, urls) {
+		for _, pattern := range p.Match {
+			if setup.MatchURL(pattern, repoURL) && !setup.MatchAny([]string{pattern}, urls[1:]...) {
+				return resolve(p)
+			}
+		}
+	}
+	for _, p := range profiles {
+		if setup.MatchAny(p.Match, urls...) {
 			return resolve(p)
 		}
 	}

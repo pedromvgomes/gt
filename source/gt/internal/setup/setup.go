@@ -452,7 +452,7 @@ func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Tem
 	urls := sshalias.URLs(cfg.SSH, repoURL)
 	var out []config.Template
 	for _, t := range cfg.Setup.Templates {
-		if MatchAny(t.Match, urls) {
+		if MatchAny(t.Match, urls...) {
 			out = append(out, t)
 		}
 	}
@@ -460,7 +460,7 @@ func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Tem
 }
 
 // MatchAny reports whether one of the patterns matches one of the URLs.
-func MatchAny(patterns, urls []string) bool {
+func MatchAny(patterns []string, urls ...string) bool {
 	for _, pattern := range patterns {
 		for _, u := range urls {
 			if MatchURL(pattern, u) {

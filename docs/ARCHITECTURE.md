@@ -20,10 +20,11 @@ Packages are in `source/gt/internal/`.
 | `app` | builds the application: identity, flags, configuration, update check | `cli`, `config`, `selfupdate` |
 | `cli` | every command except `config`, `version` and `update`, which libraries supply; joins the two halves | the packages below |
 | `config` | the user's configuration and its validation | nothing internal |
+| `sshalias` | maps between a host and the SSH aliases that stand for it | `config` |
 | `git` | the runner every `git` call goes through, and finding the bare root | nothing internal |
-| `clone`, `worktree`, `scratch` | create and remove the layout | `git`, `setup`; `clone` also `config`, `scratch`, `setauth`; `worktree` also `config`, `shellinit` |
-| `setup` | chooses, confirms and runs setup templates | `config`, `git`, `shellinit` |
-| `setauth`, `setssh` | write `.envrc`; rewrite the remote | `config`, `git`; `setauth` also `setup`, `setssh` also `clone` |
+| `clone`, `worktree`, `scratch` | create and remove the layout | `git`, `setup`; `clone` also `config`, `scratch`, `setauth`, `sshalias`; `worktree` also `config`, `shellinit` |
+| `setup` | chooses, confirms and runs setup templates | `config`, `git`, `shellinit`, `sshalias` |
+| `setauth`, `setssh` | write `.envrc`; rewrite the remote | `config`, `git`, `sshalias`; `setauth` also `setup`, `setssh` also `clone` |
 | `shellinit` | the shell function that lets `gt` change directory | nothing internal |
 | `repospec` | `.gt-repo.yaml`: its types, defaults and validation | nothing internal |
 | `repogov` | acts on a spec: renders and compares files, GitHub settings, sweeps over many repositories | `repospec`, `git` |
