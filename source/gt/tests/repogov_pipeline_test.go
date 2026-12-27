@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -760,28 +762,50 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 	}
 }
 
-// Every stage needs a preflight that ran, so a skipped one leaves nothing that
-// did. A gate that passes on it attests a tree nobody tested. In CI preflight is
-// also skipped on purpose, for a tree that was validated already.
-func TestGateFailsWhenPreflightItselfWasSkipped(t *testing.T) {
-	const (
-		ci = ".github/workflows/ci-orchestration.yml"
-		cd = ".github/workflows/cd-orchestration.yml"
-	)
+// A gate that passes when no stage ran attests a tree nobody tested. Every stage
+// needs a preflight that ran, so its result answers for all of them; without one
+// each stage's own does. In CI a tree that was validated already runs nothing on
+// purpose.
+func TestGateFailsWhenNoStageRan(t *testing.T) {
 	without := repospec.Default()
-	without.Pipeline.CI.Stages = []string{"build"}
-	without.Pipeline.CD.Stages = []string{"publish"}
+	without.Pipeline.CI.Stages = []string{"build", "test"}
+	without.Pipeline.CD.Stages = []string{"publish", "deploy"}
 
-	for _, tc := range []struct{ file, want string }{
-		{ci, `if [[ "${{ needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true' }}" == "true" ]]; then`},
-		{cd, `if [[ "${{ needs.preflight.result != 'success' }}" == "true" ]]; then`},
+	for _, tc := range []struct {
+		name, file, gate, want string
+		spec                   repospec.Spec
+	}{
+		{"ci", ".github/workflows/ci-orchestration.yml", "ci-gate", "needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true'", repospec.Default()},
+		{"cd", ".github/workflows/cd-orchestration.yml", "cd-gate", "needs.preflight.result != 'success'", repospec.Default()},
+		{"ci without preflight", ".github/workflows/ci-orchestration.yml", "ci-gate", "needs.build.result != 'success' && needs.test.result != 'success' && needs.attest.outputs.validated != 'true'", without},
+		{"cd without preflight", ".github/workflows/cd-orchestration.yml", "cd-gate", "needs.publish.result != 'success' && needs.deploy.result != 'success'", without},
 	} {
-		if got := string(pipelineFiles(t, repospec.Default())[tc.file]); !strings.Contains(got, tc.want) {
-			t.Errorf("%s does not fail on a skipped preflight, want %s", tc.file, tc.want)
-		}
-		if got := string(pipelineFiles(t, without)[tc.file]); strings.Contains(got, "preflight.result") {
-			t.Errorf("%s asks for a preflight the spec leaves out", tc.file)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			var wf struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Run string `yaml:"run"`
+					} `yaml:"steps"`
+				} `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal(pipelineFiles(t, tc.spec)[tc.file], &wf); err != nil {
+				t.Fatal(err)
+			}
+			// The first step, so that it stops the job before the tree is attested.
+			script := wf.Jobs[tc.gate].Steps[0].Run
+			expr := "${{ " + tc.want + " }}"
+			if !strings.Contains(script, expr) {
+				t.Fatalf("the gate does not ask %s:\n%s", expr, script)
+			}
+			for nothingRan, wantFail := range map[string]bool{"true": true, "false": false} {
+				run := regexp.MustCompile(`\$\{\{.*?\}\}`).ReplaceAllString(strings.ReplaceAll(script, expr, nothingRan), "false")
+				cmd := exec.Command("bash", "-c", run)
+				cmd.Env = append(os.Environ(), "RESULTS=[]")
+				if out, err := cmd.CombinedOutput(); (err != nil) != wantFail {
+					t.Errorf("nothing ran = %s: error = %v, want one: %v\n%s", nothingRan, err, wantFail, out)
+				}
+			}
+		})
 	}
 }
 

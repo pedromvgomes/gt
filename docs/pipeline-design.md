@@ -168,7 +168,7 @@ jobs:
             echo "::error::a required stage was cancelled"; exit 1
           fi
           if [[ "${{ needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true' }}" == "true" ]]; then
-            echo "::error::ci-preflight was skipped, so no stage ran"; exit 1
+            echo "::error::no stage ran"; exit 1
           fi
 ```
 
@@ -427,7 +427,8 @@ the point of change detection: a skipped leaf is a legitimate outcome, not a
 missing one. A skipped *preflight* is not: a repository's own `if:` on that job
 skips every stage without a decision about any of them, and a green gate would
 attest a tree nothing tested. The gate fails on it, unless the tree was already
-validated and gt itself skipped the pipeline.
+validated and gt itself skipped the pipeline. Without a preflight stage the gate
+asks the same of the stages: one of them has to have succeeded.
 
 ## `ci-gate` is a job, not a file
 

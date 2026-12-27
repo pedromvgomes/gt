@@ -345,19 +345,23 @@ func buildLyditeClearanceData(in Input) lyditeClearanceData {
 	}
 }
 
-// nothingRan is the condition a gate fails on although no job did: preflight was
-// skipped, and every stage with it, while the pipeline was meant to run, which
-// guard says. A repository's own `if:` on its preflight job does that. It is the
-// opposite of what afterSkipGuard asks of preflight. It is empty without a preflight stage, because nothing else decides for all of them.
+// nothingRan is the condition a gate fails on although no job did: no stage ran
+// while the pipeline was meant to, which guard says. A repository's own `if:` on
+// the only job of a stage file does that. Every stage asks for a preflight that
+// succeeded (afterSkipGuard), so its result answers for all of them. With no
+// preflight, each stage's does.
 func nothingRan(stages []string, guard string) string {
-	if !slices.Contains(stages, repospec.StagePreflight) {
-		return ""
+	if slices.Contains(stages, repospec.StagePreflight) {
+		stages = []string{repospec.StagePreflight}
 	}
-	const notRun = "needs.preflight.result != 'success'"
-	if guard == "" {
-		return notRun
+	var conds []string
+	for _, name := range stages {
+		conds = append(conds, fmt.Sprintf("needs.%s.result != 'success'", name))
 	}
-	return notRun + " && " + guard
+	if guard != "" {
+		conds = append(conds, guard)
+	}
+	return strings.Join(conds, " && ")
 }
 
 // ciData is the ci-orchestration template input.
