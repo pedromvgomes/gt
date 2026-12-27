@@ -3517,6 +3517,63 @@
   "open": null,
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "7657234e6a48",
+      "id": "fh7lbtflogis",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "c5126301e5d1",
+      "id": "c5z3d36tb45m",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "14092f89234f",
+      "id": "cqf7fqhlklkp",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "132f30042148",
+      "id": "pdz3vu67t3gq",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    },
+    {
+      "closed": false,
+      "finding": "70a1e61a71ab",
+      "id": "6bzxyvnkyorx",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 4
+    }
+  ],
   "steps": [
     {
       "commits": [
