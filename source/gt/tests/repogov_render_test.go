@@ -648,7 +648,8 @@ func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
 }
 
 // usesRefs is every action a workflow or action file references, as the value
-// and its comment. Files of the same repository and gt's own reusable workflows
+// and its comment. A tab between them keeps a quoted value that swallowed its
+// comment apart from a real one. Files of the same repository and gt's own reusable workflows
 // are left out, since they are not pinned by SHA.
 func usesRefs(t *testing.T, content []byte) []string {
 	t.Helper()
@@ -665,7 +666,7 @@ func usesRefs(t *testing.T, content []byte) []string {
 				strings.HasPrefix(child.Value, "./") || strings.HasPrefix(child.Value, repogov.Upstream+"/") {
 				continue
 			}
-			refs = append(refs, strings.TrimSpace(child.Value+" "+child.LineComment))
+			refs = append(refs, strings.TrimSpace(child.Value+"\t"+child.LineComment))
 		}
 	}
 	walk(&doc)
