@@ -443,18 +443,19 @@ func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, r
 
 // syncWithOrigin gives a local branch an upstream when it has none and
 // fast-forwards it to origin's. A fetch moves only refs/remotes, so the branch
-// can be behind without anything saying so. A branch with commits of its own is
-// never moved.
+// can be behind without anything saying so. A branch with commits of its own,
+// or one that tracks another remote, is never moved.
 func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, branch string) error {
 	local, remote := "refs/heads/"+branch, "refs/remotes/origin/"+branch
-	upstream, err := runner.Run(ctx, "", gitDir(root), "for-each-ref", "--format=%(upstream)", local)
+	// The configuration, because %(upstream) is empty for a remote given as a
+	// URL. git config fails when the key is unset.
+	tracked, err := runner.Run(ctx, "", gitDir(root), "config", "--get", "branch."+branch+".remote")
 	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(upstream.Stdout) == "" {
 		if _, err := runner.Run(ctx, "", gitDir(root), "branch", "--set-upstream-to=origin/"+branch, branch); err != nil {
 			return err
 		}
+	} else if strings.TrimSpace(tracked.Stdout) != "origin" {
+		return nil
 	}
 	counts, err := runner.Run(ctx, "", gitDir(root), "rev-list", "--left-right", "--count", local+"..."+remote)
 	if err != nil {
@@ -468,7 +469,10 @@ func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation
 	case behind == 0:
 		return nil
 	case ahead > 0:
-		inv.Warning("Branch %q has diverged from origin/%s and was left as it is", branch, branch)
+		// Written directly: inv.Warning prints nothing under --quiet, and the add
+		// succeeds.
+		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
+			fmt.Sprintf("Branch %q has diverged from origin/%s and was left as it is", branch, branch)))
 		return nil
 	}
 	// branch -f refuses a branch that is checked out in another worktree.

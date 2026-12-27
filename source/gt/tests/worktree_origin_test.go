@@ -13,6 +13,7 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/clone"
 	"github.com/pedromvgomes/gt/v5/internal/git"
 	"github.com/pedromvgomes/gt/v5/internal/worktree"
+	"go.vipengele.org/cli/spec"
 )
 
 // originFixture is a real origin, a second clone that pushes to it, and a gt
@@ -21,6 +22,7 @@ import (
 type originFixture struct {
 	t            *testing.T
 	pusher, root string
+	quiet        bool
 }
 
 func gitOut(t *testing.T, dir string, args ...string) string {
@@ -95,11 +97,12 @@ func (f *originFixture) commit(dir, name string) {
 	gitOut(f.t, dir, "commit", "-q", "-m", name)
 }
 
-func (f *originFixture) add(spec, from string) (stderr string, err error) {
+func (f *originFixture) add(name, from string) (stderr string, err error) {
 	var errOut strings.Builder
 	inv := testInvocation("", &strings.Builder{}, &errOut, false)
+	inv.Output = spec.NewOutput(spec.OutputOptions{Quiet: f.quiet, NoColorStdout: true, NoColorStderr: true})
 	err = worktree.Add(context.Background(), git.ExecRunner{}, inv, testConfig(),
-		worktree.AddOptions{Spec: spec, From: from, CWD: f.root, NoSetup: true})
+		worktree.AddOptions{Spec: name, From: from, CWD: f.root, NoSetup: true})
 	return errOut.String(), err
 }
 
@@ -135,11 +138,12 @@ func TestWorktreeAddBringsAnExistingLocalBranchUpToOrigin(t *testing.T) {
 		name          string
 		local, remote bool
 		want          string
-		warns         bool
+		warns, quiet  bool
 	}{
 		{name: "behind", remote: true, want: "o2"},
 		{name: "ahead", local: true, want: "mine"},
 		{name: "diverged", local: true, remote: true, want: "mine", warns: true},
+		{name: "diverged, quiet", local: true, remote: true, want: "mine", warns: true, quiet: true},
 		{name: "equal", want: "o1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,13 +160,16 @@ func TestWorktreeAddBringsAnExistingLocalBranchUpToOrigin(t *testing.T) {
 				f.push(spec, "o2")
 			}
 
+			f.quiet = tc.quiet
 			stderr, err := f.add(spec, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			f.assertAt(spec, tc.want)
-			assertContains(t, "stderr", stderr, "Worktree created at ")
+			if !tc.quiet {
+				assertContains(t, "stderr", stderr, "Worktree created at ")
+			}
 			if warned := strings.Contains(stderr, "has diverged from origin/"+spec); warned != tc.warns {
 				t.Errorf("warned = %t, want %t; stderr = %q", warned, tc.warns, stderr)
 			}
@@ -203,19 +210,52 @@ func TestWorktreeAddRefusesFromForAnExistingBranch(t *testing.T) {
 }
 
 func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
+	for _, tc := range []struct{ name, remote, merge, want string }{
+		{"another branch on origin", "origin", "refs/heads/main", "o2"},
+		// What gh pr checkout records for a fork: origin's branch of the same
+		// name has nothing to do with it.
+		{"a fork by URL", "https://github.com/fork/r.git", "refs/heads/feature/old", "o1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOriginFixture(t)
+			gitOut(t, f.root, "branch", "--no-track", "feature/old", "origin/feature/old")
+			gitOut(t, f.root, "config", "branch.feature/old.remote", tc.remote)
+			gitOut(t, f.root, "config", "branch.feature/old.merge", tc.merge)
+			f.push("feature/old", "o2")
+
+			if _, err := f.add("feature/old", ""); err != nil {
+				t.Fatal(err)
+			}
+
+			dir := filepath.Join(f.root, "feature/old")
+			if got := gitOut(t, dir, "log", "-1", "--format=%s"); got != tc.want {
+				t.Errorf("at %q, want %q", got, tc.want)
+			}
+			for key, want := range map[string]string{"remote": tc.remote, "merge": tc.merge} {
+				if got := gitOut(t, dir, "config", "branch.feature/old."+key); got != want {
+					t.Errorf("branch.feature/old.%s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// The folder a failed clone leaves behind would stop the retry.
+func TestCloneThatFailsAfterTheFirstDownloadCanBeRetried(t *testing.T) {
 	f := newOriginFixture(t)
-	gitOut(t, f.root, "branch", "--track", "feature/old", "origin/main")
-	f.push("feature/old", "o2")
-	if _, err := f.add("feature/old", ""); err == nil {
-		dir := filepath.Join(f.root, "feature/old")
-		if got := gitOut(t, dir, "rev-parse", "--abbrev-ref", "@{upstream}"); got != "origin/main" {
-			t.Errorf("upstream = %q, want origin/main", got)
-		}
-		if got := gitOut(t, dir, "log", "-1", "--format=%s"); got != "o2" {
-			t.Errorf("at %q, want o2", got)
-		}
-	} else {
-		t.Fatal(err)
+	origin := "file://" + gitOut(t, f.pusher, "remote", "get-url", "origin")
+	opts := clone.Options{RepoURL: origin, Folder: "again", NoSetupAuth: true, NoSetup: true}
+	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
+
+	if err := clone.Run(context.Background(), failingRunner{arg: "fetch"}, inv, testConfig(), opts); err == nil {
+		t.Fatal("Run() succeeded without a fetch")
+	}
+
+	if err := clone.Run(context.Background(), git.ExecRunner{}, inv, testConfig(), opts); err != nil {
+		t.Errorf("retry failed: %v", err)
+	}
+	if _, err := os.Stat("again/main/m1"); err != nil {
+		t.Errorf("the retried clone has no checkout: %v", err)
 	}
 }
 

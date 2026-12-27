@@ -93,6 +93,14 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if _, err := runner.Run(ctx, "", "clone", "--bare", "--single-branch", repoURL, barePath); err != nil {
 		return err
 	}
+	// git removes what a failed clone leaves, but not what a later step does,
+	// and a retry stops on a folder that exists.
+	usable := false
+	defer func() {
+		if !usable {
+			_ = os.RemoveAll(folder)
+		}
+	}()
 
 	// #nosec G306 -- the .git pointer file must be readable by git and any tool that follows it.
 	if err := os.WriteFile(filepath.Join(folder, ".git"), []byte("gitdir: ./.bare\n"), 0o644); err != nil {
@@ -137,6 +145,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if _, err := runner.Run(ctx, folder, "--git-dir=.bare", "worktree", "add", defaultBranch, defaultBranch); err != nil {
 		return err
 	}
+	usable = true
 
 	for _, typ := range cfg.WorktreeTypes {
 		// #nosec G301 -- worktree directories hold checked-out source; 0750 would break tooling run under another account.
