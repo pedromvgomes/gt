@@ -89,7 +89,7 @@ command gt scratch
   summary: Create or manage the scratch worktree
   args: no arguments
   flag --branch bool default=false "create scratch on a new branch chosen at a prompt instead of detached"
-  flag -d, --delete bool default=false "remove the scratch worktree and scratch branch"
+  flag -d, --delete bool default=false "remove the scratch worktree, and its branch when that is called scratch"
   flag --no-setup bool default=false "skip the repo's .gt.yaml setup templates"
   flag -r, --reset bool default=false "reset scratch to origin's default branch, or to a chosen branch when scratch is on one"
   flag --yes bool default=false "skip the setup confirmation prompt"
@@ -143,8 +143,8 @@ command gt wt nuke
   aliases: -
   summary: Remove all typed worktrees
   args: no arguments
-  flag -b, --branches bool default=false "also delete corresponding local branches"
-  flag -f, --force bool default=false "force removal, discarding uncommitted changes in dirty worktrees"
+  flag -b, --branches bool default=false "also delete the local branches checked out in them"
+  flag -f, --force bool default=false "remove even the worktrees that hold uncommitted changes or commits found nowhere else"
 command gt wt prune-branches
   aliases: -
   summary: Delete local branches without active worktrees
@@ -154,5 +154,5 @@ command gt wt rm
   aliases: remove, delete
   summary: Remove a worktree by name
   args: exactly 1 argument
-  flag -b, --branch bool default=false "also delete the local branch"
-  flag -f, --force bool default=false "remove without prompting, even with uncommitted changes"
+  flag -b, --branch bool default=false "also delete the local branch checked out in it"
+  flag -f, --force bool default=false "remove without prompting, even when that loses uncommitted changes or commits"
