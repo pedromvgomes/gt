@@ -99,7 +99,7 @@ func sweepOne(ctx context.Context, gh GH, runner git.Runner, repo string, opts F
 		return res
 	}
 
-	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch)
+	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch, res.Upgrade)
 	if err != nil {
 		res.Err = err
 		return res
@@ -145,7 +145,7 @@ func ensureClone(ctx context.Context, runner git.Runner, repo, cacheDir string) 
 
 // applyAndPropose syncs the working tree and opens (or updates) a PR.
 func applyAndPropose(
-	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch string,
+	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch, notice string,
 ) (string, error) {
 	if _, _, err := Sync(govOpts); err != nil {
 		return "", err
@@ -177,15 +177,22 @@ func applyAndPropose(
 		"--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
 	if err == nil {
 		if url := strings.TrimSpace(string(existing)); url != "" {
+			// Its description stays as it is, without the notice: a fork's pull
+			// request can match --head, and must not be given gt's words. The
+			// caller prints the notice either way.
 			return url, nil
 		}
 	}
 
+	body := "Automated `gt repo fleet sync`, run locally because it updates files " +
+		"under `.github/workflows/` that `GITHUB_TOKEN` cannot write."
+	if notice != "" {
+		body += "\n\n" + notice
+	}
 	created, err := gh.Run(ctx, "pr", "create", "--repo", repo,
 		"--head", branch,
 		"--title", "chore(gt): sync repository governance",
-		"--body", "Automated `gt repo fleet sync`, run locally because it updates files "+
-			"under `.github/workflows/` that `GITHUB_TOKEN` cannot write.")
+		"--body", body)
 	if err != nil {
 		return "", fmt.Errorf("open PR for %s: %w", repo, err)
 	}

@@ -522,8 +522,12 @@ token is stored anywhere.
 
 A major can change what your own `ci-*` and `cd-*` files mean, and gt never
 edits those. `gt repo sync` and `gt repo fleet check|sync` warn about every
-repository they move to a later major. Make these changes in the same pull
-request as the sync:
+repository they move to a later major, and a pull request that fleet sync opens
+says so too. A sync pull request that was already open keeps its description.
+
+Merge these changes to the default branch **before** the sync. They are safe
+there under the older major, and a commit pushed to gt's sync branch is lost the
+next time a sync replaces it:
 
 - **To v6.** Each preflight output skips only its own stage, so emit `"false"`
   for every stage that must not run without a skipped one:

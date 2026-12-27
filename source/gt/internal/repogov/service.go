@@ -267,7 +267,7 @@ func MajorUpgradeNotice(specVersion, running string) string {
 	return fmt.Sprintf(
 		"This moves the repository from gt v%d to v%d, which can change what its own ci-* and cd-* "+
 			"files mean. gt never edits those: make the changes listed in "+
-			"https://github.com/pedromvgomes/gt#upgrading-across-a-major before merging.", from, to)
+			"https://github.com/pedromvgomes/gt#upgrading-across-a-major on the default branch first.", from, to)
 }
 
 func majorNumber(version string) (int, bool) {

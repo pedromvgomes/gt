@@ -335,6 +335,30 @@ func TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor(t *testing.T) {
 	}
 }
 
+func TestFleetSyncPutsTheMajorUpgradeNoticeInANewPullRequest(t *testing.T) {
+	const notice = "from gt v5 to v6"
+	run := func(recorded string, createErr error) (*fakeFleetGH, appRun) {
+		gh := fleetRepoListGH("o/drift")
+		gh.responses["pr list --repo o/drift"] = ""
+		gh.responses["pr create --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+		if createErr != nil {
+			gh.errs = map[string]error{"pr create": createErr}
+		}
+		deps := gtcli.Deps{Version: "6.1.0", GH: gh,
+			Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
+		return gh, runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
+	}
+
+	gh, _ := run("5.2.1", nil)
+	assertContains(t, "gh calls", strings.Join(gh.calls, "\n"), notice)
+	gh, _ = run("6.0.0", nil)
+	assertOmits(t, "gh calls", strings.Join(gh.calls, "\n"), notice)
+
+	// The branch is pushed by then, so the warning matters more, not less.
+	_, got := run("5.2.1", errors.New("create refused"))
+	assertContains(t, "stderr", got.stderr, "create refused", notice)
+}
+
 func TestFleetMergePendingReportsTheScanAndTheCounts(t *testing.T) {
 	gh := fleetRepoListGH("o/a")
 	gh.responses["pr list --repo o/a"] = `[` +
