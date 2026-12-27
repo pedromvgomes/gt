@@ -900,7 +900,8 @@
         "direct",
         "stop"
       ],
-      "pass": 4
+      "pass": 4,
+      "relay_run": 52171641802
     },
     {
       "closed": false,
@@ -911,7 +912,8 @@
         "direct",
         "stop"
       ],
-      "pass": 4
+      "pass": 4,
+      "relay_run": 52171641802
     },
     {
       "closed": false,
@@ -922,7 +924,8 @@
         "direct",
         "stop"
       ],
-      "pass": 4
+      "pass": 4,
+      "relay_run": 52171641802
     },
     {
       "closed": false,
@@ -933,7 +936,8 @@
         "direct",
         "stop"
       ],
-      "pass": 4
+      "pass": 4,
+      "relay_run": 52171641802
     },
     {
       "closed": false,
@@ -944,7 +948,8 @@
         "direct",
         "stop"
       ],
-      "pass": 4
+      "pass": 4,
+      "relay_run": 52171641802
     }
   ],
   "steps": [
