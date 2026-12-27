@@ -52,7 +52,7 @@ in any other stage's own file passes, but keeps the tree from being attested
 
 Each output decides its own stage and no other. Skipping a stage does not skip
 the stages after it, so a stage can run without the artefacts of a skipped
-predecessor. `afterSkipGuard` is what makes that true, with a preflight or without: without a
+predecessor. `afterSkipGuard` is what makes that true: without a
 status-check function in its `if:`, a job gets an implicit `success()`, which a
 skipped dependency makes false. A failed or cancelled dependency still stops the
 stage. So does a preflight that did not succeed: its outputs are empty, which

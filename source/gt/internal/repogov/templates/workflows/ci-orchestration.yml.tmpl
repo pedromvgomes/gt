@@ -20,7 +20,8 @@ on:
   pull_request:
     # `ready_for_review` asks a stage's own `if:` again once a draft is ready:
     # without it the green gate of the draft, which can have left stages out,
-    # is the one the pull request merges on.
+    # stays the one the pull request merges on. It does hold until the gate of
+    # the new run reports, so let that run finish before merging.
 {{- if .PRTitleEnforced }}
     # `edited` is load-bearing: without it, correcting a rejected title leaves
     # the check red until an unrelated push.
@@ -243,7 +244,7 @@ jobs:
           # A stage's own `if:` can depend on the event and not on the tree, on a
           # draft for one, so a later run has to ask it again.
           if [[ "$DECIDED" != "true" ]]; then
-            echo "::warning::tree not recorded as validated, because an if: in a stage's own file skipped it. A tag of this tree is not delivered. To skip a stage for good, emit run-<stage>=false in ci-preflight."
+            echo "::warning::tree not recorded as validated, because an if: in a stage's own file skipped it. A tag of this tree is not delivered. To skip a stage for good, emit run-<stage>=false in ci-preflight, or leave it out of pipeline.ci.stages."
             exit 0
           fi
 {{- end }}

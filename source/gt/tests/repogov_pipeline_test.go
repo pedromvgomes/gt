@@ -738,8 +738,7 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 		ci = ".github/workflows/ci-orchestration.yml"
 		cd = ".github/workflows/cd-orchestration.yml"
 
-		after  = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
-		status = after + " && needs.preflight.result == 'success'"
+		status = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
 		attest = " && needs.attest.outputs.validated != 'true'"
 	)
 	files := pipelineFiles(t, repospec.Default())
@@ -816,26 +815,6 @@ func TestGateFailsWhenNoStageRan(t *testing.T) {
 	}
 }
 
-func TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight(t *testing.T) {
-	const after = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
-	spec := repospec.Default()
-	spec.Pipeline.CI.Stages = []string{"build", "test"}
-	spec.Pipeline.CD.Stages = []string{"publish", "deploy"}
-	files := pipelineFiles(t, spec)
-
-	ci, cd := workflowJobs(t, files[".github/workflows/ci-orchestration.yml"]), workflowJobs(t, files[".github/workflows/cd-orchestration.yml"])
-	for _, tc := range []struct{ stage, got, want string }{
-		{"build", ci["build"].If, "needs.attest.outputs.validated != 'true'"},
-		{"test", ci["test"].If, after + " && needs.attest.outputs.validated != 'true'"},
-		{"publish", cd["publish"].If, ""},
-		{"deploy", cd["deploy"].If, after},
-	} {
-		if tc.got != tc.want {
-			t.Errorf("%s: if = %q\nwant %q", tc.stage, tc.got, tc.want)
-		}
-	}
-}
-
 func TestAReadyPullRequestRunsAgain(t *testing.T) {
 	titles := repospec.Default()
 	titles.ConventionalCommits.Enabled = true
@@ -891,11 +870,13 @@ func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 					if tc.want == "" {
 						return
 					}
-					cmd := exec.Command("bash", "-c", "git() { echo attested; exit 1; }\n"+step.Run)
-					cmd.Env = append(os.Environ(), "DECIDED=false")
-					out, err := cmd.CombinedOutput()
-					if err != nil || !strings.Contains(string(out), "::warning::") || strings.Contains(string(out), "attested") {
-						t.Errorf("an undecided skip does not end the step with a warning: %v\n%s", err, out)
+					for decided, wantAttested := range map[string]bool{"true": true, "false": false} {
+						cmd := exec.Command("bash", "-c", "git() { echo tree; }\ngh() { echo attested >&2; }\n"+step.Run)
+						cmd.Env = append(os.Environ(), "DECIDED="+decided, "REPO=o/r", "SHA=abc")
+						out, err := cmd.CombinedOutput()
+						if err != nil || strings.Contains(string(out), "attested\n") != wantAttested || strings.Contains(string(out), "::warning::") == wantAttested {
+							t.Errorf("decided = %s: want attested %v, or else a warning: %v\n%s", decided, wantAttested, err, out)
+						}
 					}
 					return
 				}

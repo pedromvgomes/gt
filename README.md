@@ -383,11 +383,6 @@ deployment go.
 as `"false"` to skip a stage. The stub emits nothing, so everything runs until
 you say otherwise. A skipped stage passes the gate, but preflight itself has to
 run: a job-level `if:` that skips it leaves nothing that ran, and the gate fails.
-An `if:` on the job of any other stage file skips that stage and the gate passes,
-but the tree is not recorded as validated: a later run tests it again, and a tag
-of it is not delivered. Skip through preflight what never has to run for a tree. gt sees only a stage
-whose every job was skipped, so give a job with an `if:` a stage file of its own
-or put the same `if:` on all jobs of the file.
 `cd-preflight` does the same for `run-publish`, `run-deploy` and `run-verify`.
 
 Each output decides its own stage and no other. Skipping a stage does not skip
@@ -396,6 +391,12 @@ predecessor: `run-build=false` on its own still runs `test`, and
 `run-publish=false` still runs `deploy`. To stop those too, emit `"false"` for
 each of them. A stage that fails or is cancelled does stop the stages after it,
 and so does a preflight that did not run.
+
+An `if:` on the job of a `ci-*` stage file also skips that stage, and the gate
+passes, but the tree is not recorded as validated: a later run tests it again, and
+a tag of it is not delivered. Skip through preflight what never has to run for a
+tree. gt sees only a stage whose every job was skipped, so give a job with an
+`if:` a stage file of its own, or put the same `if:` on every job of the file.
 
 The `lydite` job forwards entirely to lydite's own reusable pipeline —
 referral, scan, test and publish, orchestrated as one in
@@ -541,12 +542,11 @@ next time a sync replaces it:
     back with it alone deploys something that was never published.
   - `run-deploy=false` leaves `verify` running.
   - `run-build=false` leaves `test` and `end2end` running.
-  - An `if:` that skips the job of a stage file leaves the later stages running
-    too, also in a pipeline without a preflight.
 - **To v6.** `ci-gate` and `cd-gate` fail when the only job of `ci-preflight` or
   `cd-preflight` is skipped, as an `if:` that leaves out draft pull requests does.
   Remove it, so that drafts are tested, or move it to the stage files that are not
-  to run for a draft. Do not emit `"false"` for them: the tree then counts as
+  to run for a draft. The green gate of the draft then holds until the run that
+  starts when it is ready reports, so wait for that one before merging. Do not emit `"false"` for them: the tree then counts as
   validated, and is not tested when the pull request is ready.
 - **To v6.** A tree with a stage that an `if:` in its own file skipped is not
   recorded as validated. When no run of a tree has all stages, because one is

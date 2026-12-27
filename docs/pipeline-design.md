@@ -291,7 +291,8 @@ attestation from the PR that produced it:
   `gt/validated-tree` onto the pushed commit itself.
 
 Either way the default-branch commit ends up carrying an attestation, which is
-what makes the next part possible.
+what makes the next part possible. The exception is a run in which a stage's own
+`if:` skipped it (see "The preflight contract").
 
 ### CD verifies rather than trusts
 
@@ -410,11 +411,10 @@ stage cannot do without those artefacts emits `"false"` for that stage too.
 The rendered condition has to ask for this. A job whose `if:` contains no
 status-check function gets an implicit `success()`, which a skipped job in its
 `needs:` makes false, and the gate would then pass on stages that nobody chose
-to skip. So every stage that waits for another starts with this, and one that preflight
-gates with `needs.preflight.result == 'success'` as well:
+to skip. So every stage preflight gates starts with:
 
 ```
-!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')
+!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'
 ```
 
 A failed dependency still stops the stages after it. So does a cancelled one,

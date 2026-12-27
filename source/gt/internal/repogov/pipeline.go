@@ -25,12 +25,10 @@ const attestGuard = "needs.attest.outputs.validated != 'true'"
 // or cancelled one. Without a status-check function GitHub adds an implicit
 // success(), which a skipped dependency makes false, so skipping one stage
 // would skip every stage after it. cancelled() is about the workflow run, so a
-// single cancelled dependency has to be read from the results.
-const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
-
-// preflightRan is what a stage asks of preflight on top. Skipped, preflight has
-// no outputs, and every run-<stage> check would hold.
-const preflightRan = "needs.preflight.result == 'success'"
+// single cancelled dependency has to be read from the results. preflight itself
+// has to have run: skipped, it has no outputs, and every run-<stage> check
+// would hold.
+const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
 
 // stageJob is one rendered orchestrator job.
 type stageJob struct {
@@ -207,11 +205,8 @@ func buildStages(
 		gated := w.gated && hasPreflight
 
 		var conds []string
-		if len(needs) > 1 {
-			conds = append(conds, afterSkipGuard)
-		}
 		if gated {
-			conds = append(conds, preflightRan)
+			conds = append(conds, afterSkipGuard)
 		}
 		if guard != "" {
 			conds = append(conds, guard)
@@ -351,12 +346,11 @@ func buildLyditeClearanceData(in Input) lyditeClearanceData {
 }
 
 // nothingRan is the condition a gate fails on although no job did: preflight did
-// not run, and every stage with it (preflightRan), while the pipeline was meant
+// not run, and every stage with it (afterSkipGuard), while the pipeline was meant
 // to, which guard says. A repository's own `if:` on its preflight job does that.
 //
-// Any other skip passes: a stage is skipped by `run-<stage>=false` or by an `if:`
-// in its own file, never because another was. What the second does to the
-// attestation is everySkipDecided's. Without a preflight stage there is nothing to
+// Any other skip passes. Whether the tree is attested after one is
+// everySkipDecided's. Without a preflight stage there is nothing to
 // ask, and the condition is empty.
 func nothingRan(stages []string, guard string) string {
 	if !slices.Contains(stages, repospec.StagePreflight) {
