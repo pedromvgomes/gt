@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -648,9 +647,30 @@ func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
 	}
 }
 
-// usesLine takes any spelling YAML allows, so a reference it would miss is not
-// mistaken for one that needs no pin.
-var usesLine = regexp.MustCompile(`^[\s-]*["']?uses["']?\s*:\s*(.*\S)`)
+// usesRefs is every action a workflow or action file references, as the value
+// and its comment. Files of the same repository and gt's own reusable workflows
+// are left out, since they are not pinned by SHA.
+func usesRefs(t *testing.T, content []byte) []string {
+	t.Helper()
+	var doc yaml.Node
+	if err := yaml.Unmarshal(content, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var refs []string
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		for i, child := range n.Content {
+			walk(child)
+			if n.Kind != yaml.MappingNode || i%2 == 0 || n.Content[i-1].Value != "uses" ||
+				strings.HasPrefix(child.Value, "./") || strings.HasPrefix(child.Value, repogov.Upstream+"/") {
+				continue
+			}
+			refs = append(refs, strings.TrimSpace(child.Value+" "+child.LineComment))
+		}
+	}
+	walk(&doc)
+	return refs
+}
 
 // Each action in a managed workflow is written exactly as the pin manifest holds
 // it, SHA and version comment included, and each file uses exactly the actions
@@ -662,19 +682,10 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pin manifest not readable: %v", err)
 	}
-	usesRef := func(line string) (action, ref string, ok bool) {
-		m := usesLine.FindStringSubmatch(line)
-		if m == nil || strings.HasPrefix(m[1], "./") || strings.HasPrefix(m[1], repogov.Upstream+"/") {
-			return "", "", false
-		}
-		action, _, _ = strings.Cut(m[1], "@")
-		return action, m[1], true
-	}
 	manifest := map[string]string{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if action, ref, ok := usesRef(line); ok {
-			manifest[action] = ref
-		}
+	for _, ref := range usesRefs(t, raw) {
+		action, _, _ := strings.Cut(ref, "@")
+		manifest[action] = ref
 	}
 	if len(manifest) != 4 {
 		t.Fatalf("pin manifest holds %d actions, want 4: %v", len(manifest), manifest)
@@ -706,11 +717,8 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 				continue
 			}
 			var got []string
-			for _, line := range strings.Split(string(f.Content), "\n") {
-				action, ref, ok := usesRef(line)
-				if !ok {
-					continue
-				}
+			for _, ref := range usesRefs(t, f.Content) {
+				action, _, _ := strings.Cut(ref, "@")
 				got = append(got, action)
 				if want := manifest[action]; ref != want {
 					t.Errorf("%s/%s: %s writes %q as %q, the manifest holds %q", tc.owner, tc.name, f.Path, action, ref, want)
