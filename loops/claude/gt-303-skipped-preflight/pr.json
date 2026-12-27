@@ -263,16 +263,276 @@
       "severity": "AMBER",
       "test": "TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A governed repository sets `conventional_commits.enabled: false` or `scope: commits`, so `EnforcesPRTitle()` (repospec/spec.go:1021) is false and the rendered trigger has no `types:`. Its owner follows this README step and puts `if: ${{ !github.event.pull_request.draft }}` on the jobs of ci-build.yml and ci-test.yml. A contributor opens a draft PR: preflight succeeds, build and test are skipped, and ci-gate passes on the head SHA. The contributor clicks \"Ready for review\" without pushing. No `gt CI` run starts, the required ci-gate is still green on that SHA, and the PR merges with build and test never run. The tests first run after the merge, on the push to the default branch.",
+        "fingerprint": "74b3bc7c3948",
+        "issue": "The v6 migration advice tells owners to move a draft-skipping `if:` from ci-preflight into the stage files. That relies on CI running again when the pull request becomes ready. The orchestrator subscribes to `ready_for_review` only when PR-title enforcement is on (ci-orchestration.yml.tmpl:21-25). Otherwise `pull_request:` uses GitHub's default types (opened, synchronize, reopened), so no later run happens. The required `ci-gate` stays green from the draft run in which the stages were skipped, and untested code can merge. Withholding the attestation does not help, because nothing re-evaluates the pull request.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5067375064
+        ],
+        "severity": "RED",
+        "start_line": 546
+      },
+      "fingerprint": "74b3bc7c3948",
+      "fix_files": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "eacf13d691da71b48aca35aae814382850895580",
+        "fingerprints": [
+          "fd9d2781acd6"
+        ]
+      },
+      "line": 546,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "README.md",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:21",
+      "reason": "Nothing ran again when a draft was marked ready.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": "TestAReadyPullRequestRunsAgain",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:gate-bypass",
+        "failure_scenario": "A governed repository sets `conventional_commits.scope: commits` in .gt-repo.yaml (a supported value: README.md:353, and EnforcesPRTitle at source/gt/internal/repospec/spec.go:1021 returns false). Following README.md:546, its ci-test.yml job carries `if: github.event.pull_request.draft == false`. A contributor, possibly from a fork, opens a draft with failing code. preflight succeeds, test is skipped, no result is failure or cancelled, and preflight.result is success, so `ci-gate` is green on the head SHA. The contributor clicks 'Ready for review'. The workflow does not subscribe to that activity type, so no run starts. The green ci-gate remains the check for that SHA, and a maintainer merges code whose tests never ran. The tests first run on the default-branch push, after the merge.",
+        "fingerprint": "4fad49a15fe9",
+        "issue": "The change relies on a later run re-asking a draft-dependent stage, and README.md:544-548 tells maintainers to move a draft `if:` from preflight into the stage files. The `ready_for_review` trigger that would start that run is rendered only when PR titles are enforced. With `conventional_commits.enabled: false` or `scope: commits`, the rendered trigger is a bare `pull_request:`, whose default types are opened, synchronize and reopened. Marking the pull request ready then starts no run, and the draft's green `ci-gate`, produced with tests skipped, still satisfies branch protection. Withholding the attestation does not help, because nothing consults it before the merge. This breaks protected asset 5 of docs/THREAT_MODEL.md, the meaning of a green gate. Overlaps with correctness.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        "roots": [
+          5067375180
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "4fad49a15fe9",
+      "fix_files": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:21",
+      "reason": "Nothing ran again when a draft was marked ready.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestAReadyPullRequestRunsAgain",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A repository's ci-test.yml has a `unit` job with no condition and an `integration` job with `if: ${{ !github.event.pull_request.draft }}`, as the README's draft advice suggests. On a draft PR `unit` passes and `integration` is skipped, so `needs.test.result` is `success`. `needs.test.result != 'skipped'` holds and ci-gate posts gt/validated-tree. When the PR is marked ready, reusable-attest finds the matching tree, sets validated=true and every stage is skipped. `integration` never runs, the PR merges, and a tag of that tree passes verify-attestation. No stage file in this tree has this shape; the trigger is a governed repository's own stage file.",
+        "fingerprint": "b7bdf5a676e3",
+        "issue": "`everySkipDecided` looks only at the result of the calling job, which is `skipped` only when every job in the stage file was skipped. A stage file with several jobs, one of them skipped by an event-dependent `if:`, reports `success`. The tree is then attested although part of the stage never ran, which is the outcome this condition is meant to prevent. Later runs skip the pipeline and CD accepts the tree. The people who write the stage file already have push access to the repository, but the failure is silent. The README describes the protection as covering \"an `if:` on the job\" of a stage file and does not mention this limit.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5067375068
+        ],
+        "severity": "AMBER",
+        "start_line": 383
+      },
+      "fingerprint": "b7bdf5a676e3",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go",
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "eacf13d691da71b48aca35aae814382850895580",
+        "fingerprints": [
+          "fd9d2781acd6"
+        ]
+      },
+      "line": 383,
+      "loses": "part of a stage counts as run",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:383",
+      "reason": "A called workflow reports skipped only when all its jobs were.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:gate-bypass",
+        "failure_scenario": "A repository's ci-test.yml has two jobs, `lint` (always runs) and `unit` with `if: github.event.pull_request.draft == false`, as README.md:546 suggests for drafts. A draft pull request is opened. `lint` succeeds and `unit` is skipped, so `needs.test.result` is `success`. `needs.test.result != 'skipped'` holds, and ci-gate posts gt/validated-tree for the tree. When the pull request is marked ready, reusable-attest.yml:133 matches that tree and reports validated=true. Every stage is skipped, the gate passes, and the code merges with `unit` never run. The default-branch push also skips, and a tag of that tree passes verify-attestation and is published. No trigger exists in this repository's own stage files, which have one job each. The input is a governed repository's own stage file.",
+        "fingerprint": "932fe7eedb47",
+        "issue": "everySkipDecided reads only the aggregate result of the reusable-workflow call. A stage file with several jobs reports `success` when one job ran and another was skipped by its own `if:`. The tree is then attested although an event-dependent job never ran, which is the case this new condition is meant to exclude. The attestation makes the later run skip everything and lets CD deliver the tree. The person who writes the `if:` already has push access and is trusted not to forge a check, but the gate exists to catch such mistakes and here it fails silently. The question is whether to close the gap where it starts, in how a stage reports a partial skip. README.md:386 and :549 describe `an if: in its own file` without saying that a multi-job stage is not covered. Overlaps with correctness.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5067375073
+        ],
+        "severity": "AMBER",
+        "start_line": 383
+      },
+      "fingerprint": "932fe7eedb47",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go",
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "eacf13d691da71b48aca35aae814382850895580",
+        "fingerprints": [
+          "fd9d2781acd6"
+        ]
+      },
+      "line": 383,
+      "loses": "part of a stage counts as run",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:383",
+      "reason": "A called workflow reports skipped only when all its jobs were.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A repository has `if: github.event_name == 'pull_request'` on the job of ci-build.yml and `if: github.event_name == 'push'` on the job of ci-end2end.yml. After the v6 sync, the PR run skips end2end and the push run skips build, so EverySkipDecided is false in both and neither attests. Both ci-gate runs are green with no notice. The owner pushes tag v1.2.3, and verify-attestation fails with \"Either the tag points at a commit CI never validated, or the tree changed after it was validated. Push the commit through CI first.\" Pushing again gives the same result, so releases are blocked with nothing pointing to the cause.",
+        "fingerprint": "a4dd0ae5d53d",
+        "issue": "When a stage's own file skipped it, the attestation step is skipped with no message, while ci-gate stays green. The consequence shows up only later, when delivery refuses the tag. The error there (reusable-attest.yml:158-161) blames a commit CI never validated or a changed tree and says to push the commit through CI again, which can never help when the stage is skipped on every such run. The README warns only about a stage skipped on every run. It does not cover stages that each run on some event but never all in the same run, which also blocks every delivery.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        "roots": [
+          5067375077
+        ],
+        "severity": "AMBER",
+        "start_line": 228
+      },
+      "fingerprint": "a4dd0ae5d53d",
+      "fix_files": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        ".github/workflows/reusable-attest.yml"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "eacf13d691da71b48aca35aae814382850895580",
+        "fingerprints": [
+          "fd9d2781acd6"
+        ]
+      },
+      "line": 228,
+      "loses": "a refused delivery with nothing that says why",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:228",
+      "reason": "The step was skipped without a message.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "eacf13d691da71b48aca35aae814382850895580",
-    "pass": 3,
-    "review_base": "71f1bb63d3ca7cdee81a3e24dbc5e47127c69a19",
-    "started": "2026-12-27T16:42:25Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
   "steps": [
@@ -305,6 +565,25 @@
       "head_before": "71f1bb63d3ca7cdee81a3e24dbc5e47127c69a19",
       "pass": 2,
       "recorded": "2026-12-27T16:42:22Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "49bbfe5dfa0c8f4093e2c788bed06877472e7568"
+      ],
+      "fingerprints": [
+        "4fad49a15fe9",
+        "74b3bc7c3948",
+        "932fe7eedb47",
+        "a4dd0ae5d53d",
+        "b7bdf5a676e3"
+      ],
+      "head_after": "49bbfe5dfa0c8f4093e2c788bed06877472e7568",
+      "head_before": "eacf13d691da71b48aca35aae814382850895580",
+      "pass": 3,
+      "recorded": "2026-12-27T16:55:29Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
