@@ -245,8 +245,12 @@ func TestTheBranchDeletedIsTheOneCheckedOut(t *testing.T) {
 				f := newLossFixture(t)
 				f.commit(f.path, "unpushed")
 				gitOut(t, f.path, tc.checkout...)
-				if out, err := run(f); err != nil {
+				out, err := run(f)
+				if err != nil {
 					t.Fatalf("%v\n%s", err, out)
+				}
+				if says := strings.Contains(out, "was on no branch that can be deleted"); command == "rm" && says != (tc.name == "none" || tc.name == "the default branch") {
+					t.Errorf("output = %q, want it to say when no branch is deleted", out)
 				}
 				f.assertExists(f.path, false)
 				if got := f.branches(); got != tc.want {

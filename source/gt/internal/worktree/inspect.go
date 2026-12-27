@@ -88,9 +88,9 @@ func inspect(ctx context.Context, runner git.Runner, root, path string) (r remov
 // confirmLosses asks before a removal that loses something. It returns whether
 // it asked and got a yes, and an error when the answer is no or there is nobody
 // to ask. flag is the flag that answers for the user, empty when there is none.
-func confirmLosses(inv *spec.Invocation, label string, r removal, flag string) (bool, error) {
+func confirmLosses(inv *spec.Invocation, label string, r removal, flag string) (confirmed bool, err error) {
 	if len(r.Losses) == 0 {
-		return false, nil
+		return confirmed, nil
 	}
 	has := strings.Join(r.Losses, ", ")
 	if !inv.Env.IsTerminal(spec.Stdin) {
@@ -98,17 +98,17 @@ func confirmLosses(inv *spec.Invocation, label string, r removal, flag string) (
 		if flag != "" {
 			remedy = "re-run with " + flag
 		}
-		return false, fmt.Errorf("%s has %s; %s to delete it and lose them", label, has, remedy)
+		return confirmed, fmt.Errorf("%s has %s; %s to delete it and lose them", label, has, remedy)
 	}
-	confirmed, err := inv.Confirm(fmt.Sprintf("%s has %s. Force delete and lose them?", label, has),
+	confirmed, err = inv.Confirm(fmt.Sprintf("%s has %s. Force delete and lose them?", label, has),
 		spec.ConfirmOptions{Default: spec.DefaultNo, Flag: flag})
 	if err != nil {
-		return false, err
+		return confirmed, err
 	}
 	if !confirmed {
-		return false, errors.New("worktree removal cancelled")
+		return confirmed, errors.New("worktree removal cancelled")
 	}
-	return true, nil
+	return confirmed, nil
 }
 
 // RemoveScratch removes the scratch worktree at path, asking first when that
