@@ -761,14 +761,29 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 }
 
 // A cancelled stage skips the one after it, so a stage further down sees the
-// cancellation only if it needs the cancelled stage itself. Losing an edge
-// here would let verify run after a cancelled publish.
+// cancellation only if it needs the cancelled stage itself, and a stage reads
+// preflight's outputs only if it needs preflight. Losing an edge here would let
+// verify run after a cancelled publish, or deploy ignore run-deploy.
 func TestStagesNeedEveryStageThatCanStopThem(t *testing.T) {
+	const (
+		ci = ".github/workflows/ci-orchestration.yml"
+		cd = ".github/workflows/cd-orchestration.yml"
+	)
 	files := pipelineFiles(t, repospec.Default())
-	verify := workflowJobs(t, files[".github/workflows/cd-orchestration.yml"])["verify"]
-	for _, dep := range []string{"verify-attestation", "preflight", "publish", "deploy"} {
-		if !contains(verify.Needs, dep) {
-			t.Errorf("verify needs = %v, want %s among them", verify.Needs, dep)
+
+	for _, tc := range []struct {
+		file, stage string
+		want        []string
+	}{
+		{ci, "build", []string{"attest", "preflight"}},
+		{ci, "test", []string{"attest", "build", "preflight"}},
+		{ci, "end2end", []string{"attest", "build", "preflight"}},
+		{cd, "publish", []string{"verify-attestation", "preflight"}},
+		{cd, "deploy", []string{"verify-attestation", "publish", "preflight"}},
+		{cd, "verify", []string{"verify-attestation", "deploy", "publish", "preflight"}},
+	} {
+		if got := workflowJobs(t, files[tc.file])[tc.stage].Needs; !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s needs = %v, want %v", tc.stage, got, tc.want)
 		}
 	}
 }
