@@ -823,14 +823,14 @@ func TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight(t *testing.T) {
 	files := pipelineFiles(t, spec)
 
 	ci, cd := workflowJobs(t, files[".github/workflows/ci-orchestration.yml"]), workflowJobs(t, files[".github/workflows/cd-orchestration.yml"])
-	for got, want := range map[string]string{
-		ci["build"].If:   "needs.attest.outputs.validated != 'true'",
-		ci["test"].If:    after + " && needs.attest.outputs.validated != 'true'",
-		cd["publish"].If: "",
-		cd["deploy"].If:  after,
+	for _, tc := range []struct{ stage, got, want string }{
+		{"build", ci["build"].If, "needs.attest.outputs.validated != 'true'"},
+		{"test", ci["test"].If, after + " && needs.attest.outputs.validated != 'true'"},
+		{"publish", cd["publish"].If, ""},
+		{"deploy", cd["deploy"].If, after},
 	} {
-		if got != want {
-			t.Errorf("if = %q\nwant %q", got, want)
+		if tc.got != tc.want {
+			t.Errorf("%s: if = %q\nwant %q", tc.stage, tc.got, tc.want)
 		}
 	}
 }
