@@ -287,17 +287,174 @@
     }
   ],
   "created": "2026-12-27T06:05:58Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A user runs `gt clone <url>` on a repository with large non-default branches over an unreliable connection. `git clone --bare --single-branch` succeeds with the default branch, and the `.git` pointer is written. `git fetch --tags --force origin` then starts downloading every other branch and the connection drops. Run returns the error from the commands loop with no worktree created and no cleanup. Running the same `gt clone <url>` again stops at the os.Stat check with `folder \"x\" already exists`. At the base, that download happened inside `git clone --bare`, which deletes what it created on failure, so the retry worked.",
+        "fingerprint": "137ed7856962",
+        "issue": "With `--single-branch`, the objects that are only on other branches are no longer transferred by `git clone`, which removes its own directory when it fails. They are transferred by the following `git fetch`, whose failure returns immediately and leaves `<folder>/.bare` and `<folder>/.git` on disk. A dropped connection in that part of the download now leaves a half-built root, and a retry is refused. The file's own comment on checkProfileSelection describes this trap: \"the obvious retry then dies on 'folder already exists'\".",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5064821820
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "137ed7856962",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a clone cut off by the network cannot be retried",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "The bulk of the download moved from the clone to the fetch.",
+      "redesign": true,
+      "redesigned_chain": "f81f5218a393",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestCloneThatFailsAfterTheFirstDownloadCanBeRetried",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "In a gt root, the user runs `gh pr checkout` for a fork's pull request whose head branch is `feature/x`. For a fork with no named remote, gh records `branch.feature/x.remote=<fork URL>` and `branch.feature/x.merge=refs/heads/feature/x`. The user then leaves that branch, and origin has its own `feature/x`. `gt wt add feature/x` reaches createWorktree with local and onOrigin both true, and addExisting calls syncWithOrigin. `for-each-ref --format=%(upstream)` prints an empty line because a URL remote has no tracking ref. The code then runs `branch --set-upstream-to=origin/feature/x feature/x`, which replaces the fork configuration with no message. The next `git pull` in the worktree merges origin's unrelated branch instead of the fork's. TestWorktreeAddKeepsAnUpstreamTheUserChose covers only an upstream of origin/main, which does have a tracking ref.",
+        "fingerprint": "52bdedb127ca",
+        "issue": "syncWithOrigin treats an empty `%(upstream)` as \"has no upstream\", but git also prints an empty value when an upstream is configured and does not map to a remote-tracking ref. That happens when `branch.<name>.remote` is a URL, or a remote with no matching fetch refspec. `git branch --set-upstream-to` then silently overwrites the user's `branch.<name>.remote` and `branch.<name>.merge`. This breaks the documented contract that a branch gets an upstream only \"if it has none\". Later pulls and status checks use the wrong repository. I could not run git here; the empty-output behaviour is from knowledge of git, not a run.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5064821760
+        ],
+        "severity": "AMBER",
+        "start_line": 454
+      },
+      "fingerprint": "52bdedb127ca",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 454,
+      "loses": "the next pull merges an unrelated branch",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "An upstream given as a URL reads as none.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddKeepsAnUpstreamTheUserChose",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A clone made by an older gt holds an untouched local copy of `feature/x`. A colleague rebases and force-pushes `feature/x`. A script or agent runs `gt --quiet wt add feature/x`. rev-list reports ahead > 0 and behind > 0, because the old pre-rebase commits count as local ones. The code takes the diverged case, the warning is suppressed, and nil is returned. The worktree is created on the pre-rebase commits with exit status 0 and no output about the divergence.",
+        "fingerprint": "4fec1bc8598f",
+        "issue": "The only signal that a reused branch was left at a commit that is not origin's goes through inv.Warning, which prints nothing under --quiet. The command then exits 0 as if the branch were current. The repository's memory note `quiet-silences-warnings-so-failures-need-exit-status` says a warning that must be seen under --quiet cannot go through inv.Warning. Work can then start from an outdated commit with nothing saying so. The base also used the stale branch silently, so the change leaves this case uncovered rather than creating it.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5064821762
+        ],
+        "severity": "AMBER",
+        "start_line": 470
+      },
+      "fingerprint": "4fec1bc8598f",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 470,
+      "loses": "a quiet run starts from an outdated commit unnoticed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "inv.Warning prints nothing under --quiet.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddBringsAnExistingLocalBranchUpToOrigin",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "15efef8d66bc49966c34af23cff917e83aee47a3",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T06:05:58Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "94c5afe0a55a50f8347f123be32a23da14b8b23b"
+      ],
+      "fingerprints": [
+        "137ed7856962",
+        "4fec1bc8598f",
+        "52bdedb127ca"
+      ],
+      "head_after": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+      "head_before": "15efef8d66bc49966c34af23cff917e83aee47a3",
+      "pass": 1,
+      "recorded": "2026-12-27T06:16:49Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
