@@ -445,8 +445,8 @@ own.
 
 So `ci-orchestration.yml` holds the stages *and* the `ci-gate` job. That still
 gives a single gt-managed required check that accounts for which stages ran —
-the `if: always()` job fails on `failure`, on `cancelled` and on a preflight that
-was itself skipped, so a stage preflight skipped passes. Only the file boundary is different, and keeping the
+the `if: always()` job fails on `failure`, on `cancelled` and when no stage could
+run, so a stage preflight skipped passes. Only the file boundary is different, and keeping the
 `ci-` prefix on the job name means the required check still reads as part of
 the same family.
 
