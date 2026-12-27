@@ -80,9 +80,9 @@ jobs:
       # rendered this repository's callers. A later major renders another major
       # tag into them, so `gt repo check` run by one reports every caller as
       # drifted and fails the gate. Read with sed because gt, which parses the
-      # file everywhere else, is not installed yet; the pattern takes a major
-      # wherever `repogov.MajorTag` does. Without a released version recorded
-      # there is no major to hold to, and the latest release is used.
+      # file everywhere else, is not installed yet; the pattern takes the
+      # major `repogov.MajorTag` does from a top-level, single-line key. Without
+      # one there is no major to hold to, and the latest release is used.
       - name: Install gt
         if: github.repository != 'pedromvgomes/gt'
         env:
