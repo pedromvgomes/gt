@@ -25,8 +25,9 @@ What constrains a change here:
   `TestStagesNeedEveryStageThatCanStopThem` pins those lists, and
   `TestSkippedStageDoesNotSkipTheStagesAfterIt` pins the conditions
   (`source/gt/tests/repogov_pipeline_test.go`).
-- The guard is added only when preflight is enabled. Without preflight no stage is skipped by an
-  output, and the condition is the attestation guard alone.
+- The guard is added only when preflight is enabled, since only then can a `run-<stage>` output skip
+  a stage. Without preflight a CI stage's condition is the attestation guard alone, and a CD stage
+  has no `if:` at all, so the implicit `success()` applies.
 - A YAML plain scalar cannot start with `!`, so both orchestrator templates quote the `if:` value.
 
 Still true in the note: GitHub's implicit `success()`, `lydite` rendering `if: "!cancelled()"` with

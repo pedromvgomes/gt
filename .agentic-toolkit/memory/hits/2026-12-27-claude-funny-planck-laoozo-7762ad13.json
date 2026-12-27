@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "notes": {
+    "skipped-stage-skips-its-dependents": {
+      "count": 2,
+      "first": "2026-12-27T04:29:04.916635871Z",
+      "last": "2026-12-27T04:35:25.547588043Z"
+    },
+    "wt-add-from-ignored-when-branch-exists": {
+      "count": 1,
+      "first": "2026-12-27T04:34:07.63955453Z",
+      "last": "2026-12-27T04:34:07.63955453Z"
+    }
+  }
+}
