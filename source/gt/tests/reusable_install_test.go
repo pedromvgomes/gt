@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pedromvgomes/gt/v5/internal/repogov"
 	"gopkg.in/yaml.v3"
 )
 
@@ -62,6 +63,8 @@ func TestReusableWorkflowsInstallTheMajorThatRenderedTheRepository(t *testing.T)
 		{name: "a nested key is not the version", spec: "x:\n  gt_version: 4.0.0\ngt_version: 5.0.0\n", want: "v5.10.0"},
 		{name: "bare major", spec: "gt_version: 5\n", want: "v5.10.0"},
 		{name: "quoted bare major", spec: "gt_version: \"v5\"\n", want: "v5.10.0"},
+		{name: "bare major and a pre-release", spec: "gt_version: 5-rc.1\n", want: "v5.10.0"},
+		{name: "bare major and build metadata", spec: "gt_version: 5+build\n", want: "v5.10.0"},
 		{name: "quoted key and a space before the colon", spec: "\"gt_version\" : 5.1.0\n", want: "v5.10.0"},
 		{name: "a value that is no version", spec: "gt_version: 5abc\n", want: "latest"},
 		{name: "CRLF", spec: "gt_version: 5.2.1\r\n", want: "v5.10.0"},
@@ -69,6 +72,23 @@ func TestReusableWorkflowsInstallTheMajorThatRenderedTheRepository(t *testing.T)
 		{name: "written by a development build", spec: "gt_version: dev\n", want: "latest"},
 		{name: "no spec", want: "latest"},
 		{name: "major with no release", spec: "gt_version: 9.0.0\n", fails: true},
+	}
+
+	// The pattern is a second reader of gt_version, so every case has to agree
+	// with the major gt itself takes from the same file.
+	for _, tc := range cases {
+		var spec struct {
+			GTVersion string `yaml:"gt_version"`
+		}
+		if err := yaml.Unmarshal([]byte(tc.spec), &spec); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		major := repogov.MajorTag(spec.GTVersion)
+		if released := major != "v0"; released != (tc.fails || tc.want != "latest") {
+			t.Errorf("%s: gt reads %q as %s, but the case wants %q", tc.name, spec.GTVersion, major, tc.want)
+		} else if released && !tc.fails && !strings.HasPrefix(tc.want, major+".") {
+			t.Errorf("%s: gt reads major %s, but the case wants %s", tc.name, major, tc.want)
+		}
 	}
 
 	for _, workflow := range installingWorkflows {
