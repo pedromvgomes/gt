@@ -96,8 +96,8 @@ func TestDisabledStageCollapsesOutOfDependencies(t *testing.T) {
 				t.Errorf("%s needs %q, which is not a job in this workflow", name, n)
 			}
 		}
-		// With no preflight there is nothing to emit run-<stage>, so a condition
-		// reading it would always hold.
+		// With no preflight there is no result to succeed, so gating on it would
+		// be a condition that never holds.
 		if strings.Contains(job.If, "needs.preflight") {
 			t.Errorf("%s gates on preflight output but preflight is not enabled: %s", name, job.If)
 		}
@@ -735,7 +735,7 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 		ci = ".github/workflows/ci-orchestration.yml"
 		cd = ".github/workflows/cd-orchestration.yml"
 
-		status = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+		status = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
 		attest = " && needs.attest.outputs.validated != 'true'"
 	)
 	files := pipelineFiles(t, repospec.Default())
@@ -860,6 +860,28 @@ func TestSyncAllowsUpgrade(t *testing.T) {
 	opts.GTVersion = "v1.0.0"
 	if _, _, err := repogov.Sync(opts); err != nil {
 		t.Fatalf("Sync() error = %v, want an upgrade to be permitted", err)
+	}
+}
+
+// A major can change what a repository's own stage files mean, and gt never
+// edits those, so whoever syncs has to be told before it lands.
+func TestMajorUpgradeNotice(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		notice   bool
+	}{
+		{"5.2.1", "6.0.0", true},
+		{"v4.0.0", "v6.1.0", true},
+		{"5.0.0", "5.2.1", false},
+		{"6.0.0", "5.2.1", false},
+		{"", "6.0.0", false},
+		{"5.2.1", "dev", false},
+		{"dev", "6.0.0", false},
+	} {
+		got := repogov.MajorUpgradeNotice(tc.from, tc.to)
+		if (got != "") != tc.notice {
+			t.Errorf("MajorUpgradeNotice(%q, %q) = %q, want a notice: %t", tc.from, tc.to, got, tc.notice)
+		}
 	}
 }
 
@@ -1149,8 +1171,8 @@ func TestIndependentStageDropsSiblingDependenciesButNotPreflight(t *testing.T) {
 		t.Errorf("end2end needs = %v, want %v", e2e.Needs, want)
 	}
 
-	// preflight must survive, or the gating condition references the outputs
-	// of a job this one does not wait for and is never true.
+	// preflight must survive: outside this job's needs its result is empty, so
+	// the gating condition never holds.
 	if !strings.Contains(e2e.If, "needs.preflight.outputs.run-end2end") {
 		t.Errorf("end2end lost its preflight gate; if = %q", e2e.If)
 	}

@@ -3,7 +3,9 @@
 Each `run-<stage>` output of `ci-preflight` and `cd-preflight` decides its own
 stage and no other. A stage preflight can gate starts its condition with
 `!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')`, so a
-skipped dependency does not stop it, while a failed or cancelled one does.
+skipped dependency does not stop it, while a failed or cancelled one does. It also
+requires `needs.preflight.result == 'success'`: a preflight that did not run has
+decided nothing, and its empty outputs would otherwise run every stage.
 
 GitHub Actions adds an implicit `success()` to a condition with no status-check
 function, and a skipped job in `needs:` makes that false. Under it, skipping

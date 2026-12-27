@@ -24,8 +24,10 @@ const attestGuard = "needs.attest.outputs.validated != 'true'"
 // or cancelled one. Without a status-check function GitHub adds an implicit
 // success(), which a skipped dependency makes false, so skipping one stage
 // would skip every stage after it. cancelled() is about the workflow run, so a
-// single cancelled dependency has to be read from the results.
-const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+// single cancelled dependency has to be read from the results. preflight itself
+// has to have run: skipped, it has no outputs, and every run-<stage> check
+// would hold.
+const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
 
 // stageJob is one rendered orchestrator job.
 type stageJob struct {
@@ -197,8 +199,8 @@ func buildStages(
 			needs = append(needs, dep)
 		}
 
-		// Only gate on preflight's output when preflight actually exists. The output
-		// of an absent job is empty, so a condition reading it always holds.
+		// Only gate on preflight when it exists: the result of an absent job is
+		// empty, so a condition asking for its success never holds.
 		gated := w.gated && hasPreflight
 
 		var conds []string

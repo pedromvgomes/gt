@@ -101,19 +101,19 @@ jobs:
 
   build:
     needs: [attest, preflight]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'"
     uses: ./.github/workflows/ci-build.yml
     secrets: inherit
 
   test:
     needs: [attest, preflight, build]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'"
     uses: ./.github/workflows/ci-test.yml
     secrets: inherit
 
   end2end:
     needs: [attest, preflight, build]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-end2end != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-end2end != 'false'"
     uses: ./.github/workflows/ci-end2end.yml
     secrets: inherit
 
@@ -202,19 +202,19 @@ jobs:
 
   publish:
     needs: [verify-attestation, preflight]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-publish != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.preflight.outputs.run-publish != 'false'"
     uses: ./.github/workflows/cd-publish.yml
     secrets: inherit
 
   deploy:
     needs: [verify-attestation, preflight, publish]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-deploy != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.preflight.outputs.run-deploy != 'false'"
     uses: ./.github/workflows/cd-deploy.yml
     secrets: inherit
 
   verify:
     needs: [verify-attestation, preflight, publish, deploy]
-    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-verify != 'false'"
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success' && needs.preflight.outputs.run-verify != 'false'"
     uses: ./.github/workflows/cd-verify.yml
     secrets: inherit
 
@@ -410,12 +410,14 @@ status-check function gets an implicit `success()`, which a skipped job in its
 to skip. So every stage preflight gates starts with:
 
 ```
-!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')
+!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'
 ```
 
 A failed dependency still stops the stages after it. So does a cancelled one,
 which needs the explicit `contains()`: `cancelled()` is true only when the
-workflow run is cancelled, not when a single job in it is.
+workflow run is cancelled, not when a single job in it is. A preflight that did
+not run stops every stage it gates: its outputs are empty, which would otherwise
+read as "run everything".
 
 Skipped stages pass `ci-gate`, matching wardnet's `all-checks-passed`. That is
 the point of change detection: a skipped leaf is a legitimate outcome, not a
@@ -648,9 +650,9 @@ removing an edge you do not have is not rearranging the pipeline.
 
 The dependency on preflight is never removed. preflight produces no artefact —
 it is the gate deciding whether a stage runs at all, and the rendered `if:`
-reads its outputs, so dropping it from `needs:` would leave a condition that is
-always true and `run-<stage>` would be ignored. `preflight` itself cannot be
-declared independent; it has no sibling dependency to drop.
+asks for its success, so dropping it from `needs:` would leave a condition that
+never holds. `preflight` itself cannot be declared independent; it has no
+sibling dependency to drop.
 
 Detaching a stage does **not** remove it from `ci-gate`. A failing end2end
 still blocks the merge; only its start time moves.
