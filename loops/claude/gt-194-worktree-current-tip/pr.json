@@ -430,16 +430,212 @@
       "severity": "AMBER",
       "test": "TestWorktreeAddBringsAnExistingLocalBranchUpToOrigin",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:error-path-cleanup",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:error-path-cleanup",
+        "failure_scenario": "The user runs `gt clone git@github.com:owner/repo.git` (cli/local.go:67) with the wrong SSH key loaded. `git clone --bare --single-branch <url> repo/.bare` creates `repo/` and `repo/.bare`, then the transport fails. Git removes `repo/.bare` and exits 128. Run returns at line 94, before the defer exists. The user loads the right key and runs the same command: os.Stat(\"repo\") succeeds and gt answers `folder \"repo\" already exists` until the user deletes the directory by hand. The added retry test only fails the `fetch` step, so it does not cover this.",
+        "fingerprint": "bcaa4d948998",
+        "issue": "The new cleanup is registered only after `git clone` succeeds, on the stated assumption that git removes what a failed clone leaves. The clone target is `<folder>/.bare`. On failure git deletes the git directory it made (`.bare`), not the leading directories it created for it. The empty `<folder>` therefore stays, and the retry stops on the `folder already exists` check. The most common clone failures (bad credentials, mistyped URL, network drop) are the case the cleanup misses, and the comment says they are covered. When the context is cancelled, exec.CommandContext also SIGKILLs git, so git runs no cleanup and a partial `.bare` can remain. Confidence is medium because git could not be run here; the claim rests on git's clone cleanup behaviour.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5064841549
+        ],
+        "severity": "AMBER",
+        "start_line": 103
+      },
+      "fingerprint": "bcaa4d948998",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+        "fingerprints": [
+          "137ed7856962",
+          "52bdedb127ca",
+          "4fec1bc8598f"
+        ]
+      },
+      "line": 103,
+      "loses": "a clone that fails to authenticate cannot be retried",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "git removes .bare but not the folder above it.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss-advice",
+      "commit": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss-advice",
+        "failure_scenario": "The user commits on feature/x without pushing, then runs `gt wt rm x`, which keeps the local branch. Weeks later they run `gt wt add feature/x --from main` (cli/local.go:109). local is true and onOrigin is false, so gt prints `delete it first with 'git branch -D feature/x'`. The user, or an agent following the error text, runs it. Git deletes the unmerged branch without objection and the unpushed commits become unreachable.",
+        "fingerprint": "26dca5461efb",
+        "issue": "The new error tells the user to delete the branch with `git branch -D`, the force form that skips git's unmerged check. This case is reached only when the branch is local and not on origin, which is when its commits may exist nowhere else. The message does not mention that. Following it can drop unpushed work along with the branch's reflog. The repository's own deleteBranch tries `-d` first and asks before forcing.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5064841553
+        ],
+        "severity": "AMBER",
+        "start_line": 100
+      },
+      "fingerprint": "26dca5461efb",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 100,
+      "loses": "unpushed commits deleted on the advice of the message",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "-D skips the unmerged check.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddRefusesFromForAnExistingBranch",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:silent-stale-branch",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:silent-stale-branch",
+        "failure_scenario": "In a gt worktree the user runs `git branch --track feature/b main`, or `git switch -c feature/b main` with `branch.autoSetupMerge=always`. Git records branch.feature/b.remote = `.`. The branch is pushed to origin as feature/b, and a colleague pushes more commits. With no worktree for it, the user runs `gt wt add feature/b` (cli/local.go:109). `config --get` succeeds with `.`, which is not `origin`, so the function returns nil. The worktree is created at the old commit, reports success, and never says it is behind origin/feature/b.",
+        "fingerprint": "93a647b97c62",
+        "issue": "syncWithOrigin treats every `branch.<name>.remote` other than the literal `origin` as another remote and returns without syncing or warning. Git writes `.` there when a branch tracks a local branch, which is not another remote. Such a branch stays behind origin's branch of the same name with no message. That is the silent staleness this function exists to remove, and it contradicts the README, which exempts only a branch that 'tracks another remote'.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5064841557
+        ],
+        "severity": "AMBER",
+        "start_line": 457
+      },
+      "fingerprint": "93a647b97c62",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+        "fingerprints": [
+          "137ed7856962",
+          "52bdedb127ca",
+          "4fec1bc8598f"
+        ]
+      },
+      "line": 457,
+      "loses": "a branch tracking a local one stays behind unnoticed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "asked",
+      "pass": 2,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "A dot is this repository, not another remote.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:test-coverage",
+      "commit": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:test-coverage",
+        "failure_scenario": "Someone replaces `branch --force --no-track` with `update-ref refs/heads/<branch> <remote>`, which has no checked-out guard. Every test still passes: the behind case has no other worktree, and this test never reaches the sync. In use, feature/old is checked out in a worktree outside the typed layout and is behind origin. `gt wt add feature/old` then moves the ref under that worktree, whose index and files now show the incoming commits as staged reversals, before `worktree add` fails.",
+        "fingerprint": "993364e5fec3",
+        "issue": "The test for a branch checked out elsewhere uses a local-only branch, so onOrigin is false and syncWithOrigin never runs. The refusal it sees comes from `git worktree add`. The guard documented at worktree.go:478 (`branch -f refuses a branch that is checked out in another worktree`) is what stops the new fast-forward from moving a branch under a live worktree, and no test exercises it. The suite would pass if that guard were lost.",
+        "origin": "introduced",
+        "path": "source/gt/tests/worktree_origin_test.go",
+        "roots": [
+          5064841565
+        ],
+        "severity": "AMBER",
+        "start_line": 263
+      },
+      "fingerprint": "993364e5fec3",
+      "fix_files": [
+        "source/gt/tests/worktree_origin_test.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 263,
+      "loses": "a branch moved under a live worktree would go unnoticed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "source/gt/tests/worktree_origin_test.go",
+      "reachable_by": "source/gt/internal/worktree/worktree.go:478",
+      "reason": "The guard had no test.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddLeavesABranchCheckedOutElsewhereAlone",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
-    "pass": 2,
-    "review_base": "15efef8d66bc49966c34af23cff917e83aee47a3",
-    "started": "2026-12-27T06:16:51Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
   "steps": [
@@ -456,6 +652,24 @@
       "head_before": "15efef8d66bc49966c34af23cff917e83aee47a3",
       "pass": 1,
       "recorded": "2026-12-27T06:16:49Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a"
+      ],
+      "fingerprints": [
+        "26dca5461efb",
+        "93a647b97c62",
+        "993364e5fec3",
+        "bcaa4d948998"
+      ],
+      "head_after": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
+      "head_before": "94c5afe0a55a50f8347f123be32a23da14b8b23b",
+      "pass": 2,
+      "recorded": "2026-12-27T06:18:11Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
