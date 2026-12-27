@@ -80,8 +80,9 @@ jobs:
       # rendered this repository's callers. A later major renders another major
       # tag into them, so `gt repo check` run by one reports every caller as
       # drifted and fails the gate. Read with sed because gt, which parses the
-      # file everywhere else, is not installed yet. Without a released version
-      # recorded there is no major to hold to, and the latest release is used.
+      # file everywhere else, is not installed yet; the pattern takes a major
+      # wherever `repogov.MajorTag` does. Without a released version recorded
+      # there is no major to hold to, and the latest release is used.
       - name: Install gt
         if: github.repository != 'pedromvgomes/gt'
         env:
@@ -90,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           tag=""
-          major="$(sed -nE "s/^gt_version:[[:space:]]*[\"']?v?([0-9]+)\\..*/\\1/p" .gt-repo.yaml 2>/dev/null || true)"
+          major="$(sed -nE "s/^[\"']?gt_version[\"']?[[:space:]]*:[[:space:]]*[\"']?v?([0-9]+)([.+\"'[:space:]-].*)?\$/\\1/p" .gt-repo.yaml 2>/dev/null || true)"
           if [[ -n "$major" ]]; then
             tag="$(gh release list --repo pedromvgomes/gt --limit 1000 \
               --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' \
