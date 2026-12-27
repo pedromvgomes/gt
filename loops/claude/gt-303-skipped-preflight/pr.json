@@ -205,16 +205,68 @@
       "path": "source/gt/internal/repogov/pipeline.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:accepted-risk",
+      "commit": "eacf13d691da71b48aca35aae814382850895580",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:accepted-risk",
+        "failure_scenario": "A governed repository puts `if: github.event.pull_request.draft == false` on the only job of ci-build.yml, ci-test.yml and ci-end2end.yml, and leaves ci-preflight as the stub. A draft pull request is opened. Preflight succeeds, and the three stages report `skipped`. `nothingRan` (source/gt/internal/repogov/pipeline.go:361) only looks at preflight's result, so ci-gate passes and its next step posts `gt/validated-tree` for the tree. The pull request is then marked ready for review. On the `ready_for_review` run, reusable-attest.yml:133 matches the same tree and sets validated=true, so every stage is skipped by `attestGuard`. The pull request merges, and a tag of that tree passes verify-attestation, although no build or test ever ran on it.",
+        "fingerprint": "fd9d2781acd6",
+        "issue": "The change adds a newly accepted risk to the threat model, which the review note `review-notes/threat-model.md` says must be raised for the owner to confirm. The row accepts that `ci-gate` goes green, and `gt/validated-tree` is written, for a tree whose test stages were all skipped by an `if:` in their own files. That loosens protected asset 5, \"The meaning of a green gate\". The harm is silent: the attestation outlives the condition that caused the skip, so a later run in which that condition no longer holds still skips the stages, and CD accepts the tree. Whoever can cause this already has push access to the governed repository and can write its stage files, so they gain no new access. The question for the owner is whether to accept the gap, or to close it where it starts, by not attesting a tree when a stage was skipped by its own file.",
+        "origin": "introduced",
+        "path": "docs/THREAT_MODEL.md",
+        "roots": [
+          5066792287
+        ],
+        "severity": "AMBER",
+        "start_line": 107
+      },
+      "fingerprint": "fd9d2781acd6",
+      "fix_files": [
+        "source/gt/internal/repogov/pipeline.go",
+        "docs/THREAT_MODEL.md"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+        "fingerprints": [
+          "683061c9eeba",
+          "f407967aa1e2",
+          "4d6d78fb2d0a",
+          "84f20e604cba",
+          "3bb9ddb67e74"
+        ]
+      },
+      "line": 107,
+      "loses": "an untested tree is attested",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 2,
+      "path": "docs/THREAT_MODEL.md",
+      "reachable_by": "source/gt/internal/repogov/pipeline.go:361",
+      "reason": "The owner did not confirm the accepted risk.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "71f1bb63d3ca7cdee81a3e24dbc5e47127c69a19",
-    "pass": 2,
-    "review_base": "e705c4427f8b51800d15c6d764519d6149e0bc31",
-    "started": "2026-12-27T14:31:38Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
   "steps": [
@@ -232,6 +284,21 @@
       "head_before": "e705c4427f8b51800d15c6d764519d6149e0bc31",
       "pass": 1,
       "recorded": "2026-12-27T14:30:38Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "eacf13d691da71b48aca35aae814382850895580"
+      ],
+      "fingerprints": [
+        "fd9d2781acd6"
+      ],
+      "head_after": "eacf13d691da71b48aca35aae814382850895580",
+      "head_before": "71f1bb63d3ca7cdee81a3e24dbc5e47127c69a19",
+      "pass": 2,
+      "recorded": "2026-12-27T16:42:22Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
