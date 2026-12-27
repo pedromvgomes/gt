@@ -145,6 +145,7 @@ func TestWorktreeAddBringsAnExistingLocalBranchUpToOrigin(t *testing.T) {
 			}
 
 			f.assertAt(spec, tc.want)
+			assertContains(t, "stderr", stderr, "Worktree created at ")
 			if warned := strings.Contains(stderr, "has diverged from origin/"+spec); warned != tc.warns {
 				t.Errorf("warned = %t, want %t; stderr = %q", warned, tc.warns, stderr)
 			}
@@ -199,4 +200,16 @@ func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
 	} else {
 		t.Fatal(err)
 	}
+}
+
+func TestWorktreeAddReportsABranchCheckedOutElsewhere(t *testing.T) {
+	f := newOriginFixture(t)
+	gitOut(t, f.root, "worktree", "add", "-q", "-b", "feature/mine", filepath.Join(t.TempDir(), "elsewhere"), "main")
+
+	stderr, err := f.add("feature/mine", "")
+
+	if err == nil {
+		t.Error("Add() succeeded for a branch that is checked out in another worktree")
+	}
+	assertOmits(t, "stderr", stderr, "Worktree created at ")
 }
