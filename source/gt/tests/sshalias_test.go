@@ -19,7 +19,7 @@ import (
 func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n  Hostname gitlab.com\n"+
 		"Host github-found\n  Hostname gitlab.com\nHost corp\n  Hostname gitlab.%h # work\n"+
-		"Host quoted\n  Hostname\n  Hostname \"github.com\"\n")
+		"Host \"quoted\"\n  Hostname \"github.com\"\nHost github-any-*\n  Hostname github.com\n")
 	ssh := config.SSH{
 		HostAliases: map[string]string{"github.com": " github-personal "},
 		UserAliases: map[string]map[string]string{"work": {"github.com": " github-work"}},
@@ -28,6 +28,7 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		"git@github-personal:acme/app.git":          "git@github.com:acme/app.git",
 		"git@github-work:acme/app.git":              "git@github.com:acme/app.git",
 		"git@github-found:acme/app.git":             "git@github.com:acme/app.git",
+		"git@github-any-1:acme/app.git":             "git@github.com:acme/app.git",
 		"git@quoted:acme/app.git":                   "git@github.com:acme/app.git",
 		"git@corp:acme/app.git":                     "git@gitlab.corp:acme/app.git",
 		"github-work:acme/app@v2.git":               "github.com:acme/app@v2.git",
@@ -66,12 +67,10 @@ func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
 	}
 }
 
-// Without the file gt cannot know which profile the origin belongs to, and the
+// Without an answer from ssh gt cannot know which profile the origin belongs to, and the
 // next one that matches may hold another account's credentials.
-func TestAnUnreadableSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
-	prev := sshalias.ConfigPath
-	sshalias.ConfigPath = t.TempDir() // a directory cannot be read as a file
-	t.Cleanup(func() { sshalias.ConfigPath = prev })
+func TestAnInvalidSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
+	writeSSHConfig(t, "NoSuchOption yes\n")
 	ssh := config.SSH{HostAliases: map[string]string{"github.com": "github-personal"}}
 	profiles := []config.Profile{{Name: "work", Match: []string{"github.com:acme/*"}}, {Name: "personal", Match: []string{"*"}}}
 	templates := config.Setup{Templates: []config.Template{{Name: "all", Match: []string{"*"}}}}
@@ -92,6 +91,28 @@ func TestAnUnreadableSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
 		}
 		if _, err := setup.Select(config.Config{SSH: ssh}, url, setup.SelectOptions{}); err != nil {
 			t.Errorf("Select(%s) without templates: %v", url, err)
+		}
+	}
+}
+
+func TestCloneStopsBeforeItCreatesAnythingWhenItCannotSelect(t *testing.T) {
+	writeSSHConfig(t, "NoSuchOption yes\n")
+	all := []string{"*"}
+	for name, tc := range map[string]struct {
+		cfg  config.Config
+		opts clone.Options
+	}{
+		"profile":  {config.Config{Profiles: []config.Profile{{Name: "p", Match: all}}}, clone.Options{NoSetup: true}},
+		"template": {config.Config{Setup: config.Setup{Templates: []config.Template{{Name: "t", Match: all}}}}, clone.Options{NoSetupAuth: true}},
+	} {
+		folder := filepath.Join(t.TempDir(), "app")
+		tc.opts.RepoURL, tc.opts.Folder = "git@gh-work:acme/app.git", folder
+		err := clone.Run(t.Context(), git.ExecRunner{}, testInvocation("", ioDiscard{}, ioDiscard{}, false), tc.cfg, tc.opts)
+		if err == nil || !strings.Contains(err.Error(), "SSH alias") {
+			t.Errorf("%s: error = %v", name, err)
+		}
+		if _, err := os.Stat(folder); !os.IsNotExist(err) {
+			t.Errorf("%s: the folder was created", name)
 		}
 	}
 }

@@ -3,7 +3,10 @@
 package sshalias
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -51,8 +54,8 @@ var (
 // URLs returns every URL a match pattern is tested against: repoURL, followed by
 // the same URL for each host its own host is an SSH alias of. A pattern written
 // for github.com applies to a clone whose origin is git@github-personal:... that
-// way. ~/.ssh/config is read only for a host gt's configuration does not name as
-// an alias. When it cannot be read that is an error, because a match skipped in
+// way. ssh is asked only about a host gt's configuration does not name as an
+// alias. When it cannot answer that is an error, because a match skipped in
 // silence would hand the repository to another account's profile.
 func URLs(ssh config.SSH, repoURL string) ([]string, error) {
 	urls := []string{repoURL}
@@ -79,14 +82,26 @@ func URLs(ssh config.SSH, repoURL string) ([]string, error) {
 	return urls, nil
 }
 
-// configuredHost is the host ~/.ssh/config gives name, or name itself. As in
-// ssh, the first Hostname given for a name counts.
+// configuredHost is the host ssh connects to for name, which is name itself
+// unless ~/.ssh/config says otherwise. ssh answers, because the file's wildcards,
+// includes, quoting and order of precedence are its own; -G only prints.
 func configuredHost(name string) (string, error) {
-	entries, err := configured()
-	for _, e := range entries {
-		if e.Alias == name && e.Hostname != name {
-			return strings.ToLower(e.Hostname), nil
+	if _, err := os.Stat(ConfigPath); errors.Is(err, os.ErrNotExist) {
+		return name, nil
+	}
+	// #nosec G204 -- an argument list, and "--" keeps a name from being an option.
+	out, err := exec.Command("ssh", "-F", ConfigPath, "-G", "--", name).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			err = errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return name, err
+	}
+	for line := range strings.Lines(string(out)) {
+		if host, found := strings.CutPrefix(line, "hostname "); found {
+			return strings.TrimSpace(host), nil
 		}
 	}
-	return name, err
+	return name, nil
 }

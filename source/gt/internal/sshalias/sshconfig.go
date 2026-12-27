@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -27,21 +26,10 @@ func defaultConfigPath() string {
 	return filepath.Join(home, ".ssh", "config")
 }
 
-// ConfiguredFor returns the Host blocks in ConfigPath whose resolved Hostname
-// is target, ignoring case.
-func ConfiguredFor(target string) ([]HostEntry, error) {
-	entries, err := configured()
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(entries, func(e HostEntry) bool {
-		return !strings.EqualFold(e.Hostname, target)
-	}), nil
-}
-
-// configured scans ConfigPath and returns its Host blocks. Wildcard Host
+// ConfiguredFor scans ConfigPath and returns Host blocks whose
+// resolved Hostname matches target (case-insensitive). Wildcard Host
 // patterns and Match/Include directives are ignored.
-func configured() ([]HostEntry, error) {
+func ConfiguredFor(target string) ([]HostEntry, error) {
 	if ConfigPath == "" {
 		return nil, nil
 	}
@@ -69,9 +57,12 @@ func configured() ([]HostEntry, error) {
 			if alias == "" || strings.ContainsAny(alias, "*?!") {
 				continue
 			}
-			resolved := strings.ReplaceAll(entry.Hostname, "%h", alias)
+			resolved := entry.Hostname
 			if resolved == "" {
 				resolved = alias
+			}
+			if !strings.EqualFold(resolved, target) {
+				continue
 			}
 			entries = append(entries, HostEntry{
 				Alias:    alias,
@@ -106,9 +97,8 @@ func configured() ([]HostEntry, error) {
 			// follow the directive.
 			flush()
 		case "hostname":
-			// The first field, since a comment may follow it.
-			if fields := strings.Fields(value); inBlock && entry.Hostname == "" && len(fields) > 0 {
-				entry.Hostname = strings.Trim(fields[0], `"`)
+			if inBlock {
+				entry.Hostname = value
 			}
 		case "identityfile":
 			if inBlock && entry.Identity == "" {

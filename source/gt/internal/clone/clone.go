@@ -38,19 +38,21 @@ type Options struct {
 	DryRunSetup bool
 }
 
-// checkProfileSelection rejects a profile selection before anything lands on
-// disk. Cloning is not idempotent: a name validated only at the post-clone auth
-// step fails with the folder already created, and the obvious retry then dies
-// on "folder already exists" instead of repeating the real error.
-func checkProfileSelection(cfg config.Config, opts Options) error {
+// checkSelection rejects a selection of a profile or of templates before
+// anything lands on disk. Cloning is not idempotent: one made only at the
+// post-clone steps fails with the folder already created, and the obvious retry
+// then dies on "folder already exists" instead of repeating the real error.
+func checkSelection(cfg config.Config, repoURL string, opts Options) error {
 	selected := strings.TrimSpace(opts.Profile)
 	if opts.NoSetupAuth && (selected != "" || opts.NoProfile) {
 		return errors.New("--profile and --no-profile need the post-clone auth step; drop --no-setup-auth")
 	}
-	if selected == "" {
-		return nil
+	if !opts.NoSetupAuth {
+		if _, err := setauth.ResolveProfile(cfg.Profiles, cfg.SSH, repoURL, selected, opts.NoProfile); err != nil {
+			return err
+		}
 	}
-	_, err := setauth.ResolveProfile(cfg.Profiles, cfg.SSH, "", selected, opts.NoProfile)
+	_, err := setup.Select(cfg, repoURL, setup.SelectOptions{NoSetup: opts.NoSetup, Names: opts.SetupNames})
 	return err
 }
 
@@ -61,11 +63,11 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if opts.ForceSSH && opts.NoSSH {
 		return errors.New("--ssh and --no-ssh are mutually exclusive")
 	}
-	if err := checkProfileSelection(cfg, opts); err != nil {
-		return err
-	}
 	repoURL, err := ResolveRepoURL(inv, cfg, opts)
 	if err != nil {
+		return err
+	}
+	if err := checkSelection(cfg, repoURL, opts); err != nil {
 		return err
 	}
 	folder := opts.Folder
