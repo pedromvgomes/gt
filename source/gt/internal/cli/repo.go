@@ -219,6 +219,10 @@ func newRepoSyncCommand(d Deps) *spec.Command {
 				inv.Info("Nothing to write.")
 				return nil
 			}
+			// A --skip-workflows run renders no workflow, so it moves no major.
+			if notice := repogov.MajorUpgradeNotice(report.Spec.GTVersion, govOpts.GTVersion); notice != "" && !skip {
+				inv.Warning("%s", notice)
+			}
 			if dryRun.Get(inv) {
 				// Same exit code as `check` for the same state. Returning 0
 				// here would leave `sync --dry-run` permanently green as a CI

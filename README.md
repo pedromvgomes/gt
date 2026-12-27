@@ -388,7 +388,12 @@ Each output decides its own stage and no other. Skipping a stage does not skip
 the stages after it, so a stage can run without the artefacts of a skipped
 predecessor: `run-build=false` on its own still runs `test`, and
 `run-publish=false` still runs `deploy`. To stop those too, emit `"false"` for
-each of them. A stage that fails or is cancelled does stop the stages after it.
+each of them. A stage that fails or is cancelled does stop the stages after it,
+and so does a preflight that did not run.
+
+> **Before syncing with gt v6:** a `cd-preflight` that emits only
+> `run-publish=false` to hold back a delivery deploys without it being published.
+> Emit `run-deploy=false` and `run-verify=false` as well.
 
 The `lydite` job forwards entirely to lydite's own reusable pipeline —
 referral, scan, test and publish, orchestrated as one in

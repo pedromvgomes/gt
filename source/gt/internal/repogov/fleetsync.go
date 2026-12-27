@@ -95,7 +95,8 @@ func sweepOne(ctx context.Context, gh GH, runner git.Runner, repo string, opts F
 		return res
 	}
 
-	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch)
+	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch,
+		MajorUpgradeNotice(report.Spec.GTVersion, opts.GTVersion))
 	if err != nil {
 		res.Err = err
 		return res
@@ -141,7 +142,7 @@ func ensureClone(ctx context.Context, runner git.Runner, repo, cacheDir string) 
 
 // applyAndPropose syncs the working tree and opens (or updates) a PR.
 func applyAndPropose(
-	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch string,
+	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch, notice string,
 ) (string, error) {
 	if _, _, err := Sync(govOpts); err != nil {
 		return "", err
@@ -156,10 +157,15 @@ func applyAndPropose(
 	// Identity passed per-invocation rather than assumed: the cache clone has
 	// no local config, and a machine without a global user.name would fail here
 	// with the whole sweep reported as an error.
+	message := "chore(gt): sync repository governance"
+	if notice != "" {
+		// Also in the commit: a pull request that is already open keeps its body.
+		message += "\n\n" + notice
+	}
 	if _, err := runner.Run(ctx, dir,
 		"-c", "user.name=gt",
 		"-c", "user.email=gt@users.noreply.github.com",
-		"commit", "-m", "chore(gt): sync repository governance"); err != nil {
+		"commit", "-m", message); err != nil {
 		return "", fmt.Errorf("commit: %w", err)
 	}
 	// Plain --force, not --force-with-lease: a fresh clone has no
@@ -177,11 +183,15 @@ func applyAndPropose(
 		}
 	}
 
+	body := "Automated `gt repo fleet sync`, run locally because it updates files " +
+		"under `.github/workflows/` that `GITHUB_TOKEN` cannot write."
+	if notice != "" {
+		body += "\n\n" + notice
+	}
 	created, err := gh.Run(ctx, "pr", "create", "--repo", repo,
 		"--head", branch,
 		"--title", "chore(gt): sync repository governance",
-		"--body", "Automated `gt repo fleet sync`, run locally because it updates files "+
-			"under `.github/workflows/` that `GITHUB_TOKEN` cannot write.")
+		"--body", body)
 	if err != nil {
 		return "", fmt.Errorf("open PR for %s: %w", repo, err)
 	}

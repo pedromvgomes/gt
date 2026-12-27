@@ -175,6 +175,8 @@ func TestFleetCheckFailsWhenARepoCannotBeSwept(t *testing.T) {
 type fleetCloneGit struct {
 	fakeFleetGit
 	governed map[string]bool
+	// version is the gt_version an unsynced repository records, if any.
+	version string
 }
 
 func (f fleetCloneGit) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
@@ -190,7 +192,7 @@ func (f fleetCloneGit) Run(ctx context.Context, dir string, args ...string) (git
 		if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
 			return res, err
 		}
-		if err := os.WriteFile(filepath.Join(clone, repospec.FileName), []byte("{}\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(clone, repospec.FileName), []byte(f.spec()), 0o600); err != nil {
 			return res, err
 		}
 		if synced {
@@ -201,6 +203,13 @@ func (f fleetCloneGit) Run(ctx context.Context, dir string, args ...string) (git
 		}
 	}
 	return res, nil
+}
+
+func (f fleetCloneGit) spec() string {
+	if f.version == "" {
+		return "{}\n"
+	}
+	return "gt_version: " + f.version + "\n"
 }
 
 // runFleetLoud runs without --quiet so Info, Success and Warning reach stderr.
@@ -306,6 +315,27 @@ func TestFleetSyncOpensPRsWithoutSuggestingASyncOrFailing(t *testing.T) {
 	}
 	assertContains(t, "stdout", got.stdout, "-> https://github.com/o/drift/pull/1")
 	assertOmits(t, "stderr", got.stderr, "need changes", "Fleet is compliant.")
+}
+
+// The pull request is where a fleet-wide major upgrade is approved, so the
+// notice has to be in it, and only for a major.
+func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
+	for recorded, want := range map[string]bool{"5.2.1": true, "6.0.0": false} {
+		gh := fleetRepoListGH("o/drift")
+		gh.responses["pr list --repo o/drift"] = ""
+		gh.responses["pr create --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+		deps := gtcli.Deps{Version: "6.1.0", GH: gh,
+			Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
+
+		got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
+
+		if got.code != vcli.ExitOK {
+			t.Fatalf("exit = %d, want %d; stderr = %q", got.code, vcli.ExitOK, got.stderr)
+		}
+		if has := strings.Contains(strings.Join(gh.calls, "\n"), "from gt v5 to v6"); has != want {
+			t.Errorf("from %s: notice in the pull request = %t, want %t: %q", recorded, has, want, gh.calls)
+		}
+	}
 }
 
 func TestFleetMergePendingReportsTheScanAndTheCounts(t *testing.T) {
