@@ -1089,16 +1089,57 @@
       "severity": "AMBER",
       "test": "TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "8a4b35649ab1866fab9c163b6079a19acb0bcd99",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "feature/old exists locally, is checked out nowhere, and is strictly behind origin/feature/old. The user runs `gt wt add feature/old` (source/gt/internal/cli/local.go:109). rev-list at worktree.go:465 prints `0 1`. Before line 484 runs, another process updates refs/heads/feature/old in the shared .bare without a checkout, for example `git fetch . other:feature/old` or a push into the .bare path from another clone. `git branch --force` then resets the branch to origin/feature/old, and the newly arrived commits are no longer on it. No warning is printed and the add succeeds. The checked-out-elsewhere refusal does not help because no worktree holds the branch. No caller inside the tree does the concurrent update; it needs a second git process and tight timing.",
+        "fingerprint": "6c64c3e3e143",
+        "issue": "syncWithOrigin decides that the branch has no commits of its own with one git process (rev-list) and then moves it with a second, unconditional `branch --force`. Nothing ties the move to the value that was compared. A commit that reaches the branch between the two commands is dropped from it, and the command still reports success. This breaks the function's own contract that a branch with commits of its own is never moved. The commit stays recoverable through the reflog, so the harm is a silent loss from the branch and not permanent destruction.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5065235298
+        ],
+        "severity": "AMBER",
+        "start_line": 484
+      },
+      "fingerprint": "6c64c3e3e143",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 484,
+      "loses": "a commit that arrives during the add leaves the branch",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 5,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/cli/local.go:109",
+      "reason": "The comparison and the move were two commands.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestWorktreeAddKeepsACommitThatArrivesDuringTheAdd",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
-    "pass": 5,
-    "review_base": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
-    "started": "2026-12-27T08:09:50Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
   "questions": [
@@ -1227,6 +1268,21 @@
       "head_before": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
       "pass": 4,
       "recorded": "2026-12-27T08:09:43Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "8a4b35649ab1866fab9c163b6079a19acb0bcd99"
+      ],
+      "fingerprints": [
+        "6c64c3e3e143"
+      ],
+      "head_after": "8a4b35649ab1866fab9c163b6079a19acb0bcd99",
+      "head_before": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
+      "pass": 5,
+      "recorded": "2026-12-27T08:15:24Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
