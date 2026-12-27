@@ -1990,7 +1990,8 @@
         "direct",
         "stop"
       ],
-      "pass": 5
+      "pass": 5,
+      "relay_run": 52186281484
     },
     {
       "closed": false,
@@ -2001,7 +2002,8 @@
         "direct",
         "stop"
       ],
-      "pass": 6
+      "pass": 6,
+      "relay_run": 52186281484
     }
   ],
   "raised": [
