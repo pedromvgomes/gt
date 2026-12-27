@@ -990,9 +990,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "The cause is in code the change works on, and giving CI stages the status part of afterSkipGuard closes it in a few lines.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/pipeline.go:214"
@@ -1023,7 +1024,7 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "preexisting",
-      "outcome": "deferred",
+      "outcome": "unfixed",
       "pass": 5,
       "path": "source/gt/internal/repogov/pipeline.go",
       "reachable_by": "source/gt/internal/repogov/pipeline.go:214",
@@ -1037,9 +1038,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "What a green gate on a draft counts for is a design decision of its own, and not about a skipped preflight.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:24"
@@ -1094,9 +1096,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:attestation-integrity",
+      "check_reason": "The attestation is keyed on the tree alone; closing it changes what the record proves, which the change does not touch.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
@@ -1147,9 +1150,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "security:gate-bypass",
+      "check_reason": "Same cause as f35e0a300895: a decision about what draft runs count for.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:24"
@@ -1574,9 +1578,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "It is the harm the change is about, and nothingRan can cover every stage skipping itself in a few lines.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "overturn",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
@@ -1616,11 +1621,12 @@
       "not_worth_because": null,
       "not_worth_fixing": false,
       "origin": "preexisting",
-      "outcome": "deferred",
+      "outcome": "asked",
       "pass": 6,
       "path": "source/gt/internal/repogov/pipeline.go",
       "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
       "reason": "What a skip by a stage file proves for the attestation is as at the base; this change is about a preflight that was itself skipped.",
+      "redesign": true,
       "risk": null,
       "severity": "AMBER",
       "test": null,
@@ -1845,13 +1851,7 @@
     }
   ],
   "max": 6,
-  "open": {
-    "head": "ac9266e149d9a2f05781b370c470411265c3f61c",
-    "pass": 6,
-    "review_base": null,
-    "started": "2026-12-27T23:09:45Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
   "questions": [
@@ -2122,6 +2122,25 @@
       "recorded": "2026-12-27T23:09:36Z",
       "step": "pass",
       "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "642bbcba203e",
+        "74599eeca0e8",
+        "a483853d53b9",
+        "bd68561b7f5f",
+        "f35e0a300895"
+      ],
+      "head_after": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "head_before": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "pass": 6,
+      "recorded": "2026-12-27T23:11:39Z",
+      "step": "check",
+      "unfixed": [
+        "a483853d53b9"
+      ],
       "warnings": []
     }
   ],
