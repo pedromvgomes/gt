@@ -647,11 +647,12 @@ func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
 	}
 }
 
-// Each action in the rendered job is written exactly as the pin manifest holds
-// it, SHA and version comment included, and the job uses exactly the actions it
-// needs: a pin resolved to the wrong action, or stripped of its comment, shows
-// as a difference here.
-func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
+// Each action in a managed workflow is written exactly as the pin manifest holds
+// it, SHA and version comment included, and each file uses exactly the actions
+// it needs: a pin resolved to the wrong action, or stripped of its comment,
+// shows as a difference here. Dependabot is kept off these files, so an action
+// that bypasses the manifest would never be bumped.
+func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "internal", "repogov", "templates", "pins", "action.yml"))
 	if err != nil {
 		t.Fatalf("pin manifest not readable: %v", err)
@@ -683,21 +684,36 @@ func TestAutoMergeActionsComeFromThePinManifest(t *testing.T) {
 		{owner, name, []string{"actions/checkout", "actions/create-github-app-token", "actions/setup-go", "step-security/harden-runner"}},
 	}
 	for _, tc := range cases {
-		content := renderAutoMerge(t, func(s *repospec.Spec) { s.GTBotApp = &repospec.GTBotApp{} }, tc.owner, tc.name)
-		var got []string
-		for _, line := range strings.Split(string(content), "\n") {
-			action, ref, ok := usesRef(line)
-			if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") {
+		spec := repospec.Default()
+		spec.DependabotAutoMerge.Enabled = true
+		spec.GTBotApp = &repospec.GTBotApp{}
+		spec.Pipeline.CI.Enabled, spec.Pipeline.CD.Enabled, spec.Lydite.Enabled = true, true, true
+		in := testInput(spec)
+		in.RepoOwner, in.RepoName = tc.owner, tc.name
+		files, err := repogov.Render(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string][]string{autoMergePath: tc.want, ".github/workflows/ci-orchestration.yml": {"actions/checkout"}}
+		for _, f := range files {
+			if !f.Workflow || f.Mode != repogov.ModeManaged {
 				continue
 			}
-			got = append(got, action)
-			if want := manifest[action]; ref != want {
-				t.Errorf("%s/%s: %q is written as %q, the manifest holds %q", tc.owner, tc.name, action, ref, want)
+			var got []string
+			for _, line := range strings.Split(string(f.Content), "\n") {
+				action, ref, ok := usesRef(line)
+				if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") || strings.HasPrefix(action, repogov.Upstream+"/") {
+					continue
+				}
+				got = append(got, action)
+				if want := manifest[action]; ref != want {
+					t.Errorf("%s/%s: %s writes %q as %q, the manifest holds %q", tc.owner, tc.name, f.Path, action, ref, want)
+				}
 			}
-		}
-		sort.Strings(got)
-		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-			t.Errorf("%s/%s: job uses %v, want %v", tc.owner, tc.name, got, tc.want)
+			sort.Strings(got)
+			if !slices.Equal(got, want[f.Path]) {
+				t.Errorf("%s/%s: %s uses %v, want %v", tc.owner, tc.name, f.Path, got, want[f.Path])
+			}
 		}
 	}
 }
