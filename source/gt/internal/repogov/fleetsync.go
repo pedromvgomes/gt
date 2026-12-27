@@ -102,12 +102,7 @@ func sweepOne(ctx context.Context, gh GH, runner git.Runner, repo string, opts F
 		return res
 	}
 
-	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch, res.Upgrade)
-	if err != nil {
-		res.Err = err
-		return res
-	}
-	res.PR = url
+	res.PR, res.Err = applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch, res.Upgrade)
 	return res
 }
 
@@ -192,7 +187,7 @@ func applyAndPropose(
 		if pr := strings.TrimSpace(string(existing)); pr != "" {
 			if notice != "" {
 				if _, err := gh.Run(ctx, "pr", "edit", pr, "--body", body); err != nil {
-					return "", fmt.Errorf("%s was updated, but its description does not say that it crosses a major: %w", pr, err)
+					return pr, fmt.Errorf("%s was updated, but its description does not say that it crosses a major: %w", pr, err)
 				}
 			}
 			return pr, nil

@@ -200,7 +200,7 @@ func (f fleetCloneGit) Run(ctx context.Context, dir string, args ...string) (git
 		}
 		if synced {
 			owner, name, _ := strings.Cut(repo, "/")
-			if _, _, err := repogov.Sync(repogov.Options{WorkDir: clone, RepoOwner: owner, RepoName: name}); err != nil {
+			if _, _, err := repogov.Sync(repogov.Options{WorkDir: clone, RepoOwner: owner, RepoName: name, GTVersion: f.version}); err != nil {
 				return res, err
 			}
 		}
@@ -384,6 +384,37 @@ func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
 				t.Errorf("warned = %t, want %t; stderr = %q", warned, tc.warned, got.stderr)
 			}
 		})
+	}
+}
+
+// gt's own workflows are called by path, so no rendered file of this repository
+// names a major and an upgrade changes nothing.
+func TestFleetSweepDoesNotWarnWhenNothingChanges(t *testing.T) {
+	const repo = "pedromvgomes/gt"
+	deps := gtcli.Deps{Version: "6.1.0", GH: fleetRepoListGH(repo),
+		Git: fleetCloneGit{governed: map[string]bool{repo: true}, version: "5.2.1"}}
+
+	got := runFleetLoud(t, deps, "repo", "fleet", "check", "--owner", "pedromvgomes", "--cache-dir", t.TempDir())
+
+	assertContains(t, "stderr", got.stderr, "Fleet is compliant.")
+	assertOmits(t, "stderr", got.stderr, "from gt v5 to v6")
+}
+
+// The branch is already pushed when the description cannot be edited, so the
+// result has to name the pull request that was updated.
+func TestFleetSweepNamesThePullRequestItCouldNotDescribe(t *testing.T) {
+	const url = "https://github.com/o/drift/pull/1"
+	gh := &fakeFleetGH{
+		responses: map[string]string{driftPRLookup: url + "\n"},
+		errs:      map[string]error{"pr edit": errors.New("refused")},
+	}
+
+	results := repogov.FleetSweep(context.Background(), gh,
+		fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: "5.2.1"}, []string{"o/drift"},
+		repogov.FleetOptions{CacheDir: t.TempDir(), GTVersion: "6.1.0", Branch: repogov.DefaultFleetBranch, Apply: true})
+
+	if len(results) != 1 || results[0].Err == nil || results[0].PR != url {
+		t.Errorf("results = %+v, want an error and the pull request %s", results, url)
 	}
 }
 
