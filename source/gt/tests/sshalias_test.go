@@ -20,6 +20,7 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n  Hostname gitlab.com\n"+
 		"Host github-found\n  Hostname gitlab.com\nHost corp\n  Hostname gitlab.%h # work\n"+
 		"Host \"quoted\"\n  Hostname \"github.com\"\nHost github-any-*\n  Hostname github.com\n"+
+		"Match originalhost by-port exec \"test %p = 2022\"\n  Hostname github.com\n"+
 		"Match originalhost by-user user git\n  Hostname github.com\n")
 	ssh := config.SSH{
 		HostAliases: map[string]string{"github.com": " github-personal "},
@@ -33,6 +34,17 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		"ssh://git@by-user:22/acme/app.git":         "ssh://git@github.com:22/acme/app.git",
 		"git@github-any-1:acme/app.git":             "git@github.com:acme/app.git",
 		"git@quoted:acme/app.git":                   "git@github.com:acme/app.git",
+		"git@[by-user]:acme/app.git":                "git@[github.com]:acme/app.git",
+		"git@[by-user:22]:acme/app.git":             "git@[github.com:22]:acme/app.git",
+		"ssh://git@[by-user]:22/acme/app.git":       "ssh://git@[github.com]:22/acme/app.git",
+		"ssh://git@by-port:2022/acme/app.git":       "ssh://git@github.com:2022/acme/app.git",
+		"ssh://git@by-port:22/acme/app.git":         "",
+		"git+ssh://git@github-work/acme/app.git":    "git+ssh://git@github.com/acme/app.git",
+		"ssh+git://git@by-user/acme/app.git":        "ssh+git://git@github.com/acme/app.git",
+		"me@corp.example@github-any-1:acme/app.git": "me@corp.example@github.com:acme/app.git",
+		"ssh://me@corp.example@gitlab.com:22/p/app": "",
+		"git@[::1]:acme/app.git":                    "",
+		"ssh://git@[::1]:22/acme/app.git":           "",
 		"git@corp:acme/app.git":                     "git@gitlab.corp:acme/app.git",
 		"github-work:acme/app@v2.git":               "github.com:acme/app@v2.git",
 		"ssh://git@github-work/acme/app.git":        "ssh://git@github.com/acme/app.git",
@@ -103,7 +115,7 @@ func TestWhenSSHCannotBeAskedAboutAnAlias(t *testing.T) {
 	const origin = "git@gh-work:acme/app.git"
 	writeSSHConfig(t, "")
 	file := sshalias.ConfigPath
-	for _, unsafe := range []string{"git@$(x):acme/app.git", "$(x)@gh-work:acme/app.git", "ssh://a%24b@gh-work/acme/app.git", "git@[gh-work]:acme/app.git"} {
+	for _, unsafe := range []string{"git@$(x):acme/app.git", "$(x)@gh-work:acme/app.git", "ssh://a%24b@gh-work/acme/app.git", "git@[a b]:acme/app.git"} {
 		if _, err := sshalias.URLs(t.Context(), config.SSH{}, unsafe); err == nil {
 			t.Errorf("%s is passed to ssh", unsafe)
 		}

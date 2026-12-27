@@ -47,17 +47,17 @@ func hostsOf(ssh config.SSH, alias string) []string {
 }
 
 // The two forms of an SSH URL, as what precedes the host, the host and the rest.
-// git reads all three schemes as ssh. A bracketed host of the second form can be
-// an alias, and is one that ssh is not asked about.
+// git reads all three schemes as ssh, and takes brackets off a host, or off
+// host:port in the second form. An IPv6 address fits neither: it is no alias.
 var (
-	urlForm = regexp.MustCompile(`^((?:git\+ssh|ssh\+git|ssh)://(?:[^/@]*@)?)([^:/\[]+)((?::\d+)?/.*)$`)
-	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)(\[[^\]]*\]|[^:/\[]+)(:/?[^/].*)$`)
+	urlForm = regexp.MustCompile(`^((?:git\+ssh|ssh\+git|ssh)://(?:[^/]*@)?\[?)([^:/@\[\]]+)(\]?(?::(\d+))?/.*)$`)
+	scpForm = regexp.MustCompile(`^((?:[^:/]*@)?\[?)([^:/@\[\]]+)(\]?:/?[^/].*)$`)
 )
 
 // plainDestination is what ssh is asked about. It holds no character a shell acts
 // on, nor a "%" that could encode one, because ssh expands the user and the host
 // into the commands of a "Match exec".
-var plainDestination = regexp.MustCompile(`^(ssh://)?([\w.+~-]*@)?[\w.-]+(:\d+)?$`)
+var plainDestination = regexp.MustCompile(`^([\w.+~@-]*@)?[\w.-]+$`)
 
 // URLs returns every URL a match pattern is tested against: repoURL, followed by
 // the same URL for each host its own host is an SSH alias of. A pattern written
@@ -68,20 +68,17 @@ var plainDestination = regexp.MustCompile(`^(ssh://)?([\w.+~-]*@)?[\w.-]+(:\d+)?
 func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error) {
 	urls := []string{repoURL}
 	parts := scpForm.FindStringSubmatch(repoURL)
-	var destination string
-	if parts != nil {
-		destination = parts[1] + parts[2]
-	} else {
+	var port string
+	if parts == nil {
 		if parts = urlForm.FindStringSubmatch(repoURL); parts == nil {
 			return urls, nil
 		}
-		_, user, _ := strings.Cut(parts[1], "://")
-		port, _, _ := strings.Cut(parts[3], "/")
-		destination = "ssh://" + user + parts[2] + port
+		port = parts[4]
 	}
 	hosts := hostsOf(ssh, parts[2])
 	if len(hosts) == 0 {
-		host, err := configuredHost(ctx, destination)
+		user := parts[1][strings.LastIndex(parts[1], "/")+1:]
+		host, err := configuredHost(ctx, strings.TrimSuffix(user, "[")+parts[2], port)
 		if err != nil {
 			return nil, fmt.Errorf("look up %q as an SSH alias (ssh.host_aliases in gt's configuration can name its host): %w", parts[2], err)
 		}
@@ -98,13 +95,13 @@ func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error)
 	return urls, nil
 }
 
-// configuredHost is the host ssh connects to for a destination in one of its own
-// forms, [user@]host or ssh://[user@]host[:port]. ssh answers, because the
+// configuredHost is the host ssh connects to for a destination, [user@]host, and
+// a port, which can be empty: what git starts it with. ssh answers, because the
 // wildcards, includes, quoting and order of its configuration are its own rules.
 // It connects to nothing, but does run the "Match exec" commands in there, as it
 // does for every fetch. The host is empty where there is neither an ssh nor a
 // configuration that could hold an alias.
-func configuredHost(ctx context.Context, destination string) (host string, err error) {
+func configuredHost(ctx context.Context, destination, port string) (host string, err error) {
 	if !plainDestination.MatchString(destination) {
 		return host, errors.New("its user or host has a character that is not passed to ssh")
 	}
@@ -117,6 +114,9 @@ func configuredHost(ctx context.Context, destination string) (host string, err e
 	}
 	noConfig := err != nil
 	args := []string{"-G", "--", destination}
+	if port != "" {
+		args = append([]string{"-p", port}, args...)
+	}
 	if ConfigPath != defaultConfigPath() {
 		args = append([]string{"-F", ConfigPath}, args...)
 	}
