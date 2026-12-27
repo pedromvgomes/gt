@@ -778,7 +778,8 @@
         "direct",
         "stop"
       ],
-      "pass": 5
+      "pass": 5,
+      "relay_run": 52063163930
     },
     {
       "closed": false,
@@ -789,7 +790,8 @@
         "direct",
         "stop"
       ],
-      "pass": 5
+      "pass": 5,
+      "relay_run": 52063163930
     },
     {
       "closed": false,
@@ -800,7 +802,8 @@
         "direct",
         "stop"
       ],
-      "pass": 5
+      "pass": 5,
+      "relay_run": 52063163930
     }
   ],
   "steps": [
