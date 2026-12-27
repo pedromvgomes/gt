@@ -797,16 +797,396 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:missing-notice",
+      "commit": "81b5d90ca9e7e30c640c74096dcaaf0ae786416a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:missing-notice",
+        "failure_scenario": "An operator runs `gt repo fleet sync --owner o` with gt v6 over v5 repositories. sweepOne sets res.Upgrade, but applyAndPropose (source/gt/internal/repogov/fleetsync.go:184-188) creates the PR with only the body \"Automated `gt repo fleet sync`, run locally because it updates files under `.github/workflows/`...\". A repo owner who did not see the operator's terminal merges this routine-looking `chore(gt): sync repository governance` PR. Their cd-preflight still emits only `run-publish=false`, so the next held-back tag runs deploy and verify on an artefact that was never published. A second path: the push succeeds but `gh pr create` fails. Then r.Err is set, the branch is already pushed, and no upgrade warning is printed for that repo.",
+        "fingerprint": "418dcff2083a",
+        "issue": "In a fleet sync the major-upgrade notice exists only as a stderr warning in the terminal of whoever ran the sweep. The PR that `fleet sync` opens in each repository has a fixed body that never mentions the major or the required edits. The person who reviews and merges that PR therefore gets no sign that it changes what their cd-preflight means. The warning is also suppressed by --quiet, and is skipped entirely when the repo ends in an error, because printFleetResults takes the `r.Err != nil` branch first.",
+        "origin": "introduced",
+        "path": "source/gt/internal/cli/repo_fleet.go",
+        "roots": [
+          5064644381
+        ],
+        "severity": "AMBER",
+        "start_line": 116
+      },
+      "fingerprint": "418dcff2083a",
+      "fix_files": [
+        "README.md",
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo_fleet.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 116,
+      "loses": "whoever merges the sync is not told of the break, or loses the edit",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/cli/repo_fleet.go",
+      "reachable_by": "source/gt/internal/cli/repo_fleet.go:116",
+      "reason": "The owner directed it: https://github.com/pedromvgomes/gt/pull/299#discussion_r5064688764",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInANewPullRequest",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss",
+      "commit": "81b5d90ca9e7e30c640c74096dcaaf0ae786416a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss",
+        "failure_scenario": "An operator runs `gt repo fleet sync` on v6, which opens a PR on `gt/repo-sync` for a repo whose cd-preflight emits only `run-publish=false`. Following the README, the owner pushes a commit adding `run-deploy=false` and `run-verify=false` to that PR. Before it merges, the operator re-runs `gt repo fleet sync`, for example because another repo failed. The default branch is still v5, so the repo is still drifted. ensureClone resets to origin/<default> (source/gt/internal/repogov/fleetsync.go:137-140), applyAndPropose runs `switch -C gt/repo-sync` (line 154) and `push --force origin gt/repo-sync` (line 172), and it returns the same PR URL. The owner's commit is gone from the PR. The weekly job also force-pushes this branch (.github/workflows/reusable-sync.yml:197-200) when non-workflow files drift. Once the PR merges, the next tag held back with `run-publish=false` runs deploy and verify against something never published.",
+        "fingerprint": "e899cfc78f1e",
+        "issue": "The upgrade procedure tells owners to put their cd-preflight/ci-preflight edits in the same pull request as the sync. For a fleet sync that PR lives on `gt/repo-sync`, a branch gt recreates from the default branch and pushes with plain `--force` on every run. A commit the owner adds there is silently discarded by the next run. The lost edit is the one that stops an unpublished delivery from deploying. ADR 0008 gives a different instruction: make the edit before syncing.",
+        "origin": "introduced",
+        "path": "README.md",
+        "roots": [
+          5064644377
+        ],
+        "severity": "AMBER",
+        "start_line": 524
+      },
+      "fingerprint": "e899cfc78f1e",
+      "fix_files": [
+        "README.md",
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo_fleet.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 524,
+      "loses": "whoever merges the sync is not told of the break, or loses the edit",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "README.md",
+      "reachable_by": "README.md:528",
+      "reason": "The owner directed it: https://github.com/pedromvgomes/gt/pull/299#discussion_r5064688727",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInANewPullRequest",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:unsafe-upgrade",
+      "commit": "81b5d90ca9e7e30c640c74096dcaaf0ae786416a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:unsafe-upgrade",
+        "failure_scenario": "A governed repository records `gt_version: 5.2.1`, and its own cd-preflight.yml emits only `run-publish=false` to hold back a delivery. On v5 the implicit success() also skips deploy and verify. Someone runs `gt repo fleet sync --owner o` with gt 6.0.0 (entry point: source/gt/internal/cli/repo_fleet.go:87). sweepOne sets res.Upgrade, then applyAndPropose opens a pull request titled `chore(gt): sync repository governance`, with a body that mentions neither the major nor the preflight change. A maintainer of that repository, who did not see the operator's stderr, merges it as routine. On the next matching tag, publish is skipped, and the new guard accepts a skipped dependency. `run-deploy` is empty, so it is not 'false', and cd-deploy.yml runs with the repository's inherited secrets and write token against something that was never published. cd-gate passes if the deploy itself exits 0.",
+        "fingerprint": "336fc624e4ce",
+        "issue": "The change makes a `run-publish=false` hold no longer hold back `deploy` and `verify`. The only per-repository warning for a fleet upgrade is a terminal line on the operator's machine. The notice is stored in `res.Upgrade` and printed with `inv.Warning` (source/gt/internal/cli/repo_fleet.go:116-118). It is not passed to `applyAndPropose`, whose pull request body (fleetsync.go:187-188) still describes a routine sync. The notice itself says to act \"before merging\", but whoever merges that pull request is never told. Warnings are also silenced by `--quiet`, according to the comment at repo_fleet.go:220. The harm is an unintended production delivery running with `secrets: inherit` and `contents: write`/`packages: write`. No attacker is needed and no outsider gains access, so this is a fail-open upgrade rather than a privilege gain. It overlaps with the correctness axis.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064644383
+        ],
+        "severity": "AMBER",
+        "start_line": 96
+      },
+      "fingerprint": "336fc624e4ce",
+      "fix_files": [
+        "README.md",
+        "source/gt/internal/repogov/fleetsync.go",
+        "source/gt/internal/cli/repo_fleet.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+        "fingerprints": [
+          "1c81374653f2",
+          "69d0f7817247",
+          "4dc9c7620b2c"
+        ]
+      },
+      "line": 96,
+      "loses": "whoever merges the sync is not told of the break, or loses the edit",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:187",
+      "reason": "The owner directed it: https://github.com/pedromvgomes/gt/pull/299#discussion_r5064688810",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestFleetSyncPutsTheMajorUpgradeNoticeInANewPullRequest",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-pull-request-match",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/fleetsync.go:176-177",
+        ".github/workflows/reusable-sync.yml:207"
+      ],
+      "finding": {
+        "category": "security:untrusted-pull-request-match",
+        "failure_scenario": "On a public governed repository, an outsider forks it, pushes a branch named `gt/repo-sync` with altered workflow files, and opens a pull request. The owner runs `gt repo fleet sync --owner o`. gt pushes its own branch to origin, then `gh pr list --head gt/repo-sync` returns the fork's pull request. The function returns at line 183 and never calls `pr create`. printFleetResults (repo_fleet.go:111-115) prints `N file(s) to change -> <fork PR URL>` and exits 0. The governance sync has no pull request, and the owner is directed to the outsider's workflow changes as if they were gt's.",
+        "fingerprint": "0e5ef29af1bf",
+        "issue": "applyAndPropose treats any open pull request whose head branch is named gt/repo-sync as gt's own, including one from a fork. The new comment acknowledges that a fork's pull request can match, but the code only withholds the notice and still returns that URL as the sync's result. Somebody with no access to the repository can therefore stop the real sync pull request from being opened and have their own pull request reported as gt's. It still takes a maintainer to merge it.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064696975
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "0e5ef29af1bf",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "pedromvgomes/gt#302",
+      "line": 1,
+      "loses": "the owner is pointed at an outsider pull request as if it were the sync",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:176",
+      "reason": "The lookup is unchanged from main, and the weekly workflow has the same one. Both are fixed together in the issue.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-input",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/fleetsync.go:176-177",
+        ".github/workflows/reusable-sync.yml:207"
+      ],
+      "finding": {
+        "category": "security:untrusted-input",
+        "failure_scenario": "The branch name is public and fixed: DefaultFleetBranch = \"gt/repo-sync\" (fleetsync.go:50). Any GitHub user forks a public governed repository, pushes a branch named gt/repo-sync containing a malicious workflow edit, and opens a pull request titled \"chore(gt): sync repository governance\". The owner then runs `gt repo fleet sync --owner o` (repo_fleet.go:87) while that repository has drifted. gt force-pushes the real branch to origin, then runs `gh pr list --repo o/r --head gt/repo-sync --state open`. That command matches on head branch name and includes fork pull requests, so `.[0].url` is the attacker's when no genuine sync pull request is open, or when the attacker's is listed first. applyAndPropose returns it with a nil error and never reaches `gh pr create`. printFleetResults prints \"o/r  N file(s) to change  -> <attacker PR URL>\" (repo_fleet.go:111-115) and the command exits 0. The real sync has no pull request, and the owner is pointed at attacker-written workflow changes labelled as gt's.",
+        "fingerprint": "078808f6f7ed",
+        "issue": "Fleet sync looks up its own pull request by head branch name alone, so a fork's pull request from a branch with the same name is taken for gt's. The change's new comment states that this match can happen. It only withholds the notice text from the fork's pull request, and still returns that pull request's URL as gt's result. An outsider with no access to the repository can therefore stop gt from opening its sync pull request. They can also have the owner's terminal present the outsider's pull request as the governance sync, which by nature edits .github/workflows/ and is expected to be merged. THREAT_MODEL.md lists pull request content and forks as untrusted, and requires a dependabot/ branch name to be accepted only from this repository because a fork can use the same one (ADR 0007). This lookup has no such check. It is AMBER because the owner still has to merge the pull request. It overlaps the correctness axis, since the sync pull request is silently never opened.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064697004
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "078808f6f7ed",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "pedromvgomes/gt#302",
+      "line": 1,
+      "loses": "the owner is pointed at an outsider pull request as if it were the sync",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:176",
+      "reason": "The lookup is unchanged from main, and the weekly workflow has the same one. Both are fixed together in the issue.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:missing-upgrade-notice",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/fleetsync.go:179-183",
+        "README.md:524-528"
+      ],
+      "finding": {
+        "category": "correctness:missing-upgrade-notice",
+        "failure_scenario": "A repository on v5 holds back deliveries with only `run-publish=false`. Its weekly gt-sync job has opened a pull request on gt/repo-sync. An operator runs `gt repo fleet sync` with gt v6. The branch is force-pushed with the v6 orchestrators, `pr list` finds the open pull request, and the function returns at line 183. The notice appears only in the operator's terminal, as one warning among those for the whole fleet. A different maintainer merges the pull request. The next tag push skips publish but runs deploy and verify.",
+        "fingerprint": "06f55c08a29a",
+        "issue": "When a sync pull request is already open, fleet sync force-pushes the major upgrade into it but leaves the description without the major-upgrade notice. That is an ordinary case, because DefaultFleetBranch is deliberately the branch the weekly in-repo sync uses. Whoever reviews and merges sees only 'Automated gt repo sync', although the merge changes what run-publish=false means. The README documents the limitation, but the pull request itself carries no warning. The harm is a deploy of something that was never published.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/fleetsync.go",
+        "roots": [
+          5064697039
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "06f55c08a29a",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#302",
+      "line": 1,
+      "loses": "whoever merges an already open sync pull request sees no notice in it",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "deferred",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reachable_by": "source/gt/internal/repogov/fleetsync.go:179",
+      "reason": "The owner chose this limit in the session. Lifting it needs the lookup to exclude forks first, which the issue does.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:gate-passes-without-running",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:201-208"
+      ],
+      "finding": {
+        "category": "correctness:gate-passes-without-running",
+        "failure_scenario": "A repository owns ci-preflight.yml (a scaffold gt never rewrites) and puts a job-level condition on its only job, e.g. `if: github.event_name == 'pull_request' && !github.event.pull_request.draft`, or a paths-based condition. On an event where it is false, every job in the called workflow is skipped, so `needs.preflight.result` is `skipped` while attest reports validated != 'true'. build, test and end2end are all skipped by `needs.preflight.result == 'success'`. ci-gate (ci-orchestration.yml.tmpl:201-208) checks only for 'failure' and 'cancelled', passes, and posts gt/validated-tree for an untested tree. A later push or tag of that tree then skips CI and passes verify-attestation. At the origin base the implicit success() gave the same result. The step not confirmed by running it is that GitHub reports a reusable-workflow call whose jobs were all skipped as `skipped`.",
+        "fingerprint": "1c19c91e28eb",
+        "issue": "The guard stops every gated stage when preflight's result is anything but success. When that result is `skipped`, nothing reports it: both gates fail only on `failure` and `cancelled`, so ci-gate goes green and attests the tree with no build, test or end2end run, and cd-gate reports a successful delivery that delivered nothing. ADR 0008 rejects this same outcome elsewhere ('would do nothing and report success'; 'a pull request merges with its tests never run'). The threat model lists the meaning of a green gate as an asset. The writer of ci-preflight.yml already has push access to the repository, so this is a silent failure and not a privilege gain. The question is whether the gap should be closed at the gate.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5064696940
+        ],
+        "severity": "AMBER",
+        "start_line": 30
+      },
+      "fingerprint": "1c19c91e28eb",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#303",
+      "lands_on": {
+        "commit": "0faa318f0518420d2955924714665a4cdaee1e44",
+        "fingerprints": [
+          "cf7d7e66e046",
+          "8601788dd7d9",
+          "cb6d957698ae"
+        ]
+      },
+      "line": 30,
+      "loses": "a tree nothing tested is attested as validated",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:201",
+      "reason": "The gate accepts a skipped preflight on main too, with the same outcome. This change is about when a stage runs, not what the gate accepts.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "correctness:false-upgrade-warning",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "75f672bd6595",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/fleetsync.go",
+      "reason": "Fixed with the lookup, in pedromvgomes/gt#302.",
+      "severity": "GREEN"
     }
   ],
   "max": 7,
-  "open": {
-    "head": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
-    "pass": 6,
-    "review_base": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
-    "started": "2026-12-27T05:32:50Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "questions": [
@@ -949,6 +1329,27 @@
       "head_before": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
       "pass": 5,
       "recorded": "2026-12-27T05:31:14Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "81b5d90ca9e7e30c640c74096dcaaf0ae786416a"
+      ],
+      "fingerprints": [
+        "06f55c08a29a",
+        "078808f6f7ed",
+        "0e5ef29af1bf",
+        "1c19c91e28eb",
+        "336fc624e4ce",
+        "418dcff2083a",
+        "e899cfc78f1e"
+      ],
+      "head_after": "81b5d90ca9e7e30c640c74096dcaaf0ae786416a",
+      "head_before": "87d8e39c446b805ccac0d83b1841fdfb9dec0298",
+      "pass": 6,
+      "recorded": "2026-12-27T05:36:14Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
