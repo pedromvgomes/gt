@@ -4,8 +4,6 @@ saw:
   - source/gt/internal/worktree/inspect.go
   - source/gt/internal/clone/clone.go
   - source/gt/tests/worktree_loss_test.go
-targets: null
-verdict: new
 ---
 
 `git worktree remove` without `--force` (git 2.43.0) refuses for uncommitted changes, a lock and any
