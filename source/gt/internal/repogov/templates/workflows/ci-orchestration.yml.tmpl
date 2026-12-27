@@ -18,10 +18,8 @@ name: gt CI
 on:
   # No `branches:` filter: a PR stacked onto a feature branch must run CI too.
   pull_request:
-    # `ready_for_review` asks a stage's own `if:` again once a draft is ready:
-    # without it the green gate of the draft, which can have left stages out,
-    # stays the one the pull request merges on. It does hold until the gate of
-    # the new run reports, so let that run finish before merging.
+    # `ready_for_review` runs everything again once a draft is ready, because the
+    # tree of a draft is never recorded as validated.
 {{- if .PRTitleEnforced }}
     # `edited` is load-bearing: without it, correcting a rejected title leaves
     # the check red until an unrelated push.
@@ -220,6 +218,14 @@ jobs:
             exit 1
           fi
 {{- end }}
+{{- if .EverySkipDecided }}
+          # A green gate on a draft would hold after it is ready, until the gate of
+          # the new run reports, and let it merge without the stages left out.
+          if [[ "${{ "{{" }} github.event.pull_request.draft == true && needs.attest.outputs.validated != 'true' && !({{ .EverySkipDecided }}) {{ "}}" }}" == "true" ]]; then
+            echo "::error::an if: in a stage's own file skipped it on this draft. The gate passes once the pull request is ready and every stage has run."
+            exit 1
+          fi
+{{- end }}
 
       - uses: {{ pin "actions/checkout" }}
 
@@ -234,15 +240,22 @@ jobs:
           GH_TOKEN: ${{ "{{" }} github.token {{ "}}" }}
           REPO: ${{ "{{" }} github.repository {{ "}}" }}
           SHA: ${{ "{{" }} github.event.pull_request.head.sha || github.sha {{ "}}" }}
+          # A tree that was validated already keeps its attestation in both.
+          DRAFT: ${{ "{{" }} github.event.pull_request.draft == true && needs.attest.outputs.validated != 'true' {{ "}}" }}
 {{- if .EverySkipDecided }}
-          # A tree that was validated already keeps its attestation.
           DECIDED: ${{ "{{" }} needs.attest.outputs.validated == 'true' || ({{ .EverySkipDecided }}) {{ "}}" }}
 {{- end }}
         run: |
           set -euo pipefail
+          # A job can leave itself out of a draft while its stage reports success,
+          # so what passes on a draft is no proof for the run that merges.
+          if [[ "$DRAFT" == "true" ]]; then
+            echo "::notice::tree not recorded as validated, because the pull request is a draft. The run that starts when it is ready records it."
+            exit 0
+          fi
 {{- if .EverySkipDecided }}
-          # A stage's own `if:` can depend on the event and not on the tree, on a
-          # draft for one, so a later run has to ask it again.
+          # A stage's own `if:` can depend on the event and not on the tree, so a
+          # later run has to ask it again.
           if [[ "$DECIDED" != "true" ]]; then
             echo "::warning::tree not recorded as validated, because an if: in a stage's own file skipped it. A tag of this tree is not delivered. To skip a stage for good, emit run-<stage>=false in ci-preflight, or leave it out of pipeline.ci.stages."
             exit 0

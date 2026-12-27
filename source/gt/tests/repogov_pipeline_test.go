@@ -834,8 +834,37 @@ func TestAReadyPullRequestRunsAgain(t *testing.T) {
 	}
 }
 
+// The green gate of a draft holds until the run that starts when it is ready
+// reports, so on a draft the gate fails when a stage's own file skipped it.
+func TestGateFailsOnADraftThatLeftAStageOut(t *testing.T) {
+	const expr = "${{ github.event.pull_request.draft == true && needs.attest.outputs.validated != 'true' && !(needs.build.result != 'skipped' && needs.test.result != 'skipped') }}"
+	spec := repospec.Default()
+	spec.Pipeline.CI.Stages = []string{"build", "test"}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct{ Run string } `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(pipelineFiles(t, spec)[".github/workflows/ci-orchestration.yml"], &wf); err != nil {
+		t.Fatal(err)
+	}
+	script := wf.Jobs["ci-gate"].Steps[0].Run
+	if !strings.Contains(script, expr) {
+		t.Fatalf("the gate does not ask %s:\n%s", expr, script)
+	}
+	for leftOut, wantFail := range map[string]bool{"true": true, "false": false} {
+		run := regexp.MustCompile(`\$\{\{.*?\}\}`).ReplaceAllString(strings.ReplaceAll(script, expr, leftOut), "false")
+		cmd := exec.Command("bash", "-c", run)
+		cmd.Env = append(os.Environ(), "RESULTS=[]")
+		if out, err := cmd.CombinedOutput(); (err != nil) != wantFail {
+			t.Errorf("left out = %s: error = %v, want one: %v\n%s", leftOut, err, wantFail, out)
+		}
+	}
+}
+
 // An attested tree is not tested again. The `if:` of a stage's own file can depend
-// on the event, so a tree it left a stage out of is not one that passed.
+// on the event, so a tree it left a stage out of is not one that passed, and a
+// draft can leave out a job that no result shows.
 func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 	const validated = "needs.attest.outputs.validated == 'true' || "
 	for name, tc := range map[string]struct {
@@ -867,15 +896,26 @@ func TestTreeIsAttestedOnlyWhenPreflightDecidedEverySkip(t *testing.T) {
 					if step.Env["DECIDED"] != tc.want {
 						t.Errorf("DECIDED = %q\nwant %q", step.Env["DECIDED"], tc.want)
 					}
-					if tc.want == "" {
-						return
+					if want := "${{ github.event.pull_request.draft == true && needs.attest.outputs.validated != 'true' }}"; step.Env["DRAFT"] != want {
+						t.Errorf("DRAFT = %q\nwant %q", step.Env["DRAFT"], want)
 					}
-					for decided, wantAttested := range map[string]bool{"true": true, "false": false} {
+					for _, run := range []struct {
+						draft, decided string
+						says           string
+					}{
+						{"false", "true", "attested\n"},
+						{"true", "true", "::notice::"},
+						{"false", "false", "::warning::"},
+					} {
+						if tc.want == "" && run.decided == "false" {
+							continue
+						}
 						cmd := exec.Command("bash", "-c", "git() { echo tree; }\ngh() { echo attested >&2; }\n"+regexp.MustCompile(`\$\{\{.*?\}\}`).ReplaceAllString(step.Run, "x"))
-						cmd.Env = append(os.Environ(), "DECIDED="+decided, "REPO=o/r", "SHA=abc")
+						cmd.Env = append(os.Environ(), "DRAFT="+run.draft, "DECIDED="+run.decided, "REPO=o/r", "SHA=abc")
 						out, err := cmd.CombinedOutput()
-						if err != nil || strings.Contains(string(out), "attested\n") != wantAttested || strings.Contains(string(out), "::warning::") == wantAttested {
-							t.Errorf("decided = %s: want attested %v, or else a warning: %v\n%s", decided, wantAttested, err, out)
+						attested := strings.Contains(string(out), "attested\n")
+						if err != nil || !strings.Contains(string(out), run.says) || attested != (run.says == "attested\n") {
+							t.Errorf("draft %s, decided %s: want %q: %v\n%s", run.draft, run.decided, run.says, err, out)
 						}
 					}
 					return

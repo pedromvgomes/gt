@@ -430,9 +430,14 @@ skips every stage without a decision about any of them, and a green gate would
 attest a tree nothing tested. The gate fails on it, unless the tree was already
 validated and gt itself skipped the pipeline.
 A stage that its own file skips passes too, but the tree is not attested. That
-`if:` can depend on more than the tree, on a pull request being a draft for one,
-so a later run of the same tree has to ask it again. What preflight skips holds
-for the tree.
+`if:` can depend on more than the tree, on the event for one, so a later run of
+the same tree has to ask it again. What preflight skips holds for the tree.
+
+A draft is never attested, and its gate fails on such a stage. A stage with
+several jobs reports success when only some were skipped, and a green gate holds
+until the run that starts when the draft is ready reports. Either would let a
+pull request merge without the jobs a draft left out. The cost is a full run when
+a draft is ready.
 
 ## `ci-gate` is a job, not a file
 
