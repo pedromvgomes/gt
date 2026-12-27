@@ -354,7 +354,6 @@ type ciData struct {
 	LyditeCoverage  bool
 	LyditeRelay     string
 	AttestContext   string
-	CheckoutRef     string
 	SkipGuard       string
 	CIStages        []stageJob
 	GateNeeds       string
@@ -374,11 +373,6 @@ type cdData struct {
 	GateNeeds         string
 	AttestWorkflowRef string
 }
-
-// checkoutRef is the SHA-pinned checkout action the gate uses to read the tree
-// it validated. Third-party actions are pinned because a tag their owner
-// controls can be repointed at code we never reviewed.
-const checkoutRef = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
 
 func buildCIData(in Input, shared templateData) (ciData, error) {
 	stages, err := buildStages(
@@ -407,7 +401,6 @@ func buildCIData(in Input, shared templateData) (ciData, error) {
 		LyditeCoverage:  in.Spec.Lydite.Coverage,
 		LyditeRelay:     in.Spec.Lydite.Relay,
 		AttestContext:   AttestContext,
-		CheckoutRef:     checkoutRef,
 		SkipGuard:       attestGuard,
 		CIStages:        stages,
 		GateNeeds:       gateNeeds("attest", stages, fixed...),

@@ -26,7 +26,10 @@ updates:
     # gt pins the actions in these workflows itself and ships bumps in its
     # releases, so a Dependabot bump here would only be drift.
     exclude-paths:
+      - ".github/workflows/ci-orchestration.yml"
       - ".github/workflows/dependabot-auto-merge.yml"
+      - ".github/workflows/gt-lydite-clearance.yml"
+      - ".github/workflows/gt-sync.yml"
 
   # The SHAs gt writes into the workflows it renders live in this manifest, so
   # Dependabot tracks each pin once, here.

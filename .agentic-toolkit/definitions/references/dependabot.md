@@ -310,15 +310,17 @@ major, which may read a different policy, is never installed into a file written
 for an earlier one; within a major the `gt repo config --json` keys it reads
 must stay backward compatible.
 
-The SHAs of the actions in the job are written once, in
-`templates/pins/action.yml`, a composite action that is never run. gt's
+The SHAs of the actions in the job, and in every other workflow gt renders, are
+written once, in `templates/pins/action.yml`, a composite action that is never run. gt's
 Dependabot configuration tracks that directory, so a bump is a normal pull
 request against gt that ships in the next release. The rendered
-`dependabot.yml` excludes the workflow from every repository's
-`github-actions` entry (`exclude-paths`): a bump landed there by Dependabot
-would only be drift that `gt repo check` reports.
+`dependabot.yml` excludes every managed workflow it renders from the
+repository's `github-actions` entry (`exclude-paths`), the reusable-workflow
+callers included: a bump landed there by Dependabot would only be drift that
+`gt repo check` reports. The stage workflows gt scaffolds belong to the
+repository, so Dependabot updates those.
 
 A bump of `templates/pins/action.yml` fails gt's own governance check until the
-checked-in workflow is re-rendered, and that is intended: a pin change needs a
+checked-in workflows are re-rendered, and that is intended: a pin change needs a
 gt release, and the release is what carries it to every repository, so none is
 left on an old pin.

@@ -373,12 +373,11 @@ func buildData(in Input) templateData {
 // AutoMergeWorkflowPath is the managed workflow holding the auto-merge job.
 const AutoMergeWorkflowPath = WorkflowDir + "/dependabot-auto-merge.yml"
 
-// dependabotExcludePaths lists the files an entry must not update. Only a
-// github-actions entry that scans the workflow directory can see the
-// auto-merge workflow, and only where gt renders it. That is the repository
-// root, whose scan covers .github/workflows, and the workflow directory itself.
-// Paths are relative to the repository root whichever directory the entry
-// names.
+// dependabotExcludePaths lists the files an entry must not update: every
+// managed workflow the spec renders. Only a github-actions entry that scans the
+// workflow directory can see them. That is the repository root, whose scan
+// covers .github/workflows, and the workflow directory itself. Paths are
+// relative to the repository root whichever directory the entry names.
 func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []string {
 	if e.Ecosystem != "github-actions" {
 		return nil
@@ -386,10 +385,14 @@ func dependabotExcludePaths(spec repospec.Spec, e repospec.DependabotEntry) []st
 	if dir := strings.TrimRight(e.Directory, "/"); dir != "" && dir != "/"+WorkflowDir {
 		return nil
 	}
-	if !spec.WantsFile("dependabot-auto-merge") || !spec.DependabotAutoMerge.Enabled {
-		return nil
+	var paths []string
+	for _, f := range registry() {
+		if f.workflow && f.mode == ModeManaged && f.wanted(spec) {
+			paths = append(paths, f.pathIn(spec))
+		}
 	}
-	return []string{AutoMergeWorkflowPath}
+	sort.Strings(paths)
+	return paths
 }
 
 // autoMergeEnvironment is the environment the auto-merge job joins: the one
@@ -439,7 +442,8 @@ func MajorTag(version string) string {
 }
 
 // pinManifest is the composite action whose `uses:` lines hold every action
-// SHA gt writes into a rendered workflow. Dependabot tracks it in gt's own
+// SHA gt writes into a rendered workflow. Actions are pinned because a tag
+// their owner controls can be repointed at code nobody here reviewed. Dependabot tracks it in gt's own
 // repository, so a bump is one reviewed change that reaches consumers in the
 // next release.
 const pinManifest = "templates/pins/action.yml"

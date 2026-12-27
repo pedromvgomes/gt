@@ -207,7 +207,7 @@ jobs:
             exit 1
           fi
 
-      - uses: {{ .CheckoutRef }}
+      - uses: {{ pin "actions/checkout" }}
 
       # Records the tree this run validated, so a later push or tag can prove
       # the same content already passed rather than re-running to find out.

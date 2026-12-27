@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -729,54 +730,48 @@ func TestAutoMergeBuildsGTOnlyInTheUpstreamRepository(t *testing.T) {
 	}
 }
 
-// Dependabot leaves the rendered workflow alone: gt owns its action pins, and a
-// bump landed there is drift `gt repo check` reports.
-func TestDependabotExcludesTheAutoMergeWorkflow(t *testing.T) {
+// Dependabot leaves the managed workflows alone: gt owns what they pin, and a
+// bump landed there is drift `gt repo check` reports. The scaffolded stages are
+// the repository's own, so they get their bumps.
+func TestDependabotExcludesTheManagedWorkflows(t *testing.T) {
 	spec := repospec.Default()
-	spec.DependabotAutoMerge.Enabled = true
-	spec.GTBotApp = &repospec.GTBotApp{}
-	spec.Dependabot = []repospec.DependabotEntry{
-		{Ecosystem: "github-actions", Directory: "/"},
-		{Ecosystem: "gomod", Directory: "/"},
-	}
-	files := renderMap(t, testInput(spec))
-	var cfg struct {
-		Updates []struct {
-			Ecosystem    string   `yaml:"package-ecosystem"`
-			ExcludePaths []string `yaml:"exclude-paths"`
-		} `yaml:"updates"`
-	}
-	if err := yaml.Unmarshal(files[".github/dependabot.yml"], &cfg); err != nil {
-		t.Fatalf("unmarshal dependabot.yml: %v", err)
-	}
-	for _, u := range cfg.Updates {
-		switch u.Ecosystem {
-		case "github-actions":
-			if len(u.ExcludePaths) != 1 || u.ExcludePaths[0] != autoMergePath {
-				t.Errorf("github-actions exclude-paths = %v, want [%s]", u.ExcludePaths, autoMergePath)
-			}
-		default:
-			if len(u.ExcludePaths) != 0 {
-				t.Errorf("%s excludes %v", u.Ecosystem, u.ExcludePaths)
-			}
-		}
-	}
-
-	// An entry rooted at the workflow directory scans the same file.
-	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "github-actions", Directory: "/.github/workflows"}}
-	files = renderMap(t, testInput(spec))
-	if err := yaml.Unmarshal(files[".github/dependabot.yml"], &cfg); err != nil {
-		t.Fatalf("unmarshal dependabot.yml: %v", err)
-	}
-	if got := cfg.Updates[0].ExcludePaths; len(got) != 1 || got[0] != autoMergePath {
-		t.Errorf("workflow-directory entry exclude-paths = %v, want [%s]", got, autoMergePath)
-	}
-
-	spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: "github-actions", Directory: "/"}}
+	spec.Pipeline.CI.Enabled = true
+	spec.Pipeline.CD.Enabled = true
+	spec.Lydite.Enabled = true
 	spec.DependabotAutoMerge.Enabled = false
-	files = renderMap(t, testInput(spec))
-	if strings.Contains(string(files[".github/dependabot.yml"]), "exclude-paths") {
-		t.Error("exclude-paths rendered although no auto-merge workflow is")
+	managed := []string{
+		".github/workflows/cd-orchestration.yml",
+		".github/workflows/ci-orchestration.yml",
+		".github/workflows/gt-lydite-clearance.yml",
+		".github/workflows/gt-sync.yml",
+	}
+	for _, tc := range []struct {
+		name, ecosystem, directory string
+		autoMerge                  bool
+		want                       []string
+	}{
+		{"the root", "github-actions", "/", false, managed},
+		{"the workflow directory", "github-actions", "/.github/workflows", false, managed},
+		{"with auto-merge", "github-actions", "/", true, []string{managed[0], managed[1], autoMergePath, managed[2], managed[3]}},
+		{"a directory without workflows", "github-actions", "/tools/action", false, nil},
+		{"another ecosystem", "gomod", "/", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec.DependabotAutoMerge.Enabled = tc.autoMerge
+			spec.GTBotApp = &repospec.GTBotApp{}
+			spec.Dependabot = []repospec.DependabotEntry{{Ecosystem: tc.ecosystem, Directory: tc.directory}}
+			var cfg struct {
+				Updates []struct {
+					ExcludePaths []string `yaml:"exclude-paths"`
+				} `yaml:"updates"`
+			}
+			if err := yaml.Unmarshal(renderMap(t, testInput(spec))[".github/dependabot.yml"], &cfg); err != nil {
+				t.Fatalf("unmarshal dependabot.yml: %v", err)
+			}
+			if got := cfg.Updates[0].ExcludePaths; !slices.Equal(got, tc.want) {
+				t.Errorf("exclude-paths = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
