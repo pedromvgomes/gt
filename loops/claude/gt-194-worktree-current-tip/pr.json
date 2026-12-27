@@ -638,6 +638,30 @@
   "open": null,
   "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
+  "questions": [
+    {
+      "closed": false,
+      "finding": "bcaa4d948998",
+      "id": "tyrjq2edibes",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 2
+    },
+    {
+      "closed": false,
+      "finding": "93a647b97c62",
+      "id": "ea6r2ewhe32n",
+      "options": [
+        "defer",
+        "direct",
+        "stop"
+      ],
+      "pass": 2
+    }
+  ],
   "steps": [
     {
       "commits": [
