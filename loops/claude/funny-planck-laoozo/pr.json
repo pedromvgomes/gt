@@ -1,0 +1,17 @@
+{
+  "branch": "claude/funny-planck-laoozo",
+  "created": "2026-12-27T04:43:19Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "77a5ffce9f8508e7e55ab433a516779fcf185b0e",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T04:43:19Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
