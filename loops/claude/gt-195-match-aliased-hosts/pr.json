@@ -4029,16 +4029,161 @@
       "path": "source/gt/internal/clone/clone.go",
       "reason": "Each answer takes milliseconds without a slow Match exec, which git's own connections run as often.",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:error-handling",
+      "commit": "277a7316cf5de6368850d973c4ba53474470b250",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:error-handling",
+        "failure_scenario": "The config has one profile with match [\"github.com:acme/*\"] and the origin is git@github.com:acme/app.git. ~/.ssh/config exists, but `ssh -G` cannot answer: ssh is not installed in the container, the uid has no passwd entry, or the config has a directive this ssh version rejects. `gt set-auth --yes` (cli/local.go:271) reaches ResolveProfile, URLs returns an error, and .envrc is not written. The first profile matches urls[0] whatever ssh would have said. A README-style sweep over existing clones then fails on every SSH clone on that machine.",
+        "fingerprint": "4df95af2ed29",
+        "issue": "The SSH lookup runs, and its failure is fatal, before any pattern is tried against the URL as it is. A repository whose first pattern-bearing profile already matches the plain origin has its answer without ssh. `gt set-auth` and `gt clone` still stop with an error, where the same input succeeds at the origin base. setup.Select (setup.go:456-459) does the same for templates, even when every template matches the raw URL. The harm is a refused command with a clear message, not a wrong profile.",
+        "origin": "introduced",
+        "path": "source/gt/internal/setauth/profile.go",
+        "roots": [
+          5066459509
+        ],
+        "severity": "AMBER",
+        "start_line": 64
+      },
+      "fingerprint": "4df95af2ed29",
+      "fix_files": [
+        "source/gt/internal/setup/setup.go",
+        "source/gt/internal/setauth/profile.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "e962c278b0a210b4e1ca045f7ddfb51ff02f19f9",
+        "fingerprints": [
+          "cfed5a28b788",
+          "f7593ee2cacd"
+        ]
+      },
+      "line": 64,
+      "loses": "a sweep over clones stops where no alias is involved",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/setauth/profile.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The alias was looked up before the URL as it is was tried.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAnInvalidSSHConfigIsAnErrorOnlyWhereItIsNeeded",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:wrong-credential-scope",
+      "commit": "277a7316cf5de6368850d973c4ba53474470b250",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:wrong-credential-scope",
+        "failure_scenario": "The config has `ssh.host_aliases: {github.com: github-work}` and the profiles `[{name: work, match: [\"github.com*acme/*\"]}, {name: personal, match: [\"*\"]}]`. The user runs `gt set-auth` in a clone whose origin is `git+ssh://git@github-work/acme/app.git` (read at setauth.go:214), or passes that URL to `gt clone` (clone.go:51). scpForm does not match because `://` follows the first colon, and urlForm needs `^ssh://`, so URLs returns only the raw URL. `work` does not match, `*` does, and `personal` is exported in .envrc with no warning. The same origin written as `ssh://git@github-work/acme/app.git` selects `work`. `git@[github-work]:acme/app.git` is skipped in the same way. The step not run here is git accepting these forms; that is from knowledge of git's URL parsing.",
+        "fingerprint": "501016e6b04d",
+        "issue": "URLs() resolves an alias only in `ssh://` and plain scp-form URLs. Git also accepts `git+ssh://`, `ssh+git://` and a bracketed scp host (`git@[alias]:path`) as SSH. For these forms URLs() returns the raw URL alone, with no error. Its own doc comment says a match must not be skipped in silence, because that hands the repository to another account's profile. The profile for the real host is passed over and a later catch-all is written to .envrc, so tools started in the checkout run with another account's environment. The person running gt supplies the URL and owns both profiles, so no attacker gains access; the harm is a silent mix-up of accounts. Overlaps the correctness axis.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5066459514
+        ],
+        "severity": "AMBER",
+        "start_line": 51
+      },
+      "fingerprint": "501016e6b04d",
+      "fix_files": [
+        "source/gt/internal/sshalias/sshalias.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 51,
+      "loses": "the wrong account's credentials",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "Three forms that git accepts were not recognised.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestURLsAddTheHostAnAliasStandsFor",
+      "tracked": null
+    },
+    {
+      "category": "correctness:ordering",
+      "commit": "277a7316cf5de6368850d973c4ba53474470b250",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "171ea20a8c52",
+      "fix_files": [],
+      "line": 72,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/clone/clone.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "correctness:test-coverage",
+      "commit": "277a7316cf5de6368850d973c4ba53474470b250",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "8f7f137d2c35",
+      "fix_files": [],
+      "line": 113,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 6,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reason": "",
+      "severity": "GREEN"
+    },
+    {
+      "category": "performance:repeated-work",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "e9860d8ca168",
+      "fix_files": [],
+      "line": 1,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 6,
+      "path": "source/gt/internal/clone/clone.go",
+      "reason": "Each answer takes milliseconds without a slow Match exec, which git's own connections run as often.",
+      "severity": "GREEN"
     }
   ],
   "max": 6,
-  "open": {
-    "head": "3de92e4a122af19b797f7198a3693602e00338c9",
-    "pass": 6,
-    "review_base": "f92969ff31c8bafd1e9304505646f15a042294f3",
-    "started": "2026-12-27T13:13:44Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
   "questions": [
@@ -4233,6 +4378,22 @@
       "head_before": "f92969ff31c8bafd1e9304505646f15a042294f3",
       "pass": 5,
       "recorded": "2026-12-27T13:13:11Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "277a7316cf5de6368850d973c4ba53474470b250"
+      ],
+      "fingerprints": [
+        "4df95af2ed29",
+        "501016e6b04d"
+      ],
+      "head_after": "277a7316cf5de6368850d973c4ba53474470b250",
+      "head_before": "3de92e4a122af19b797f7198a3693602e00338c9",
+      "pass": 6,
+      "recorded": "2026-12-27T13:21:46Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
