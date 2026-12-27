@@ -383,8 +383,7 @@ deployment go.
 as `"false"` to skip a stage. The stub emits nothing, so everything runs until
 you say otherwise. A skipped stage passes the gate, but preflight itself has to
 run: a job-level `if:` that skips it leaves nothing that ran, and the gate fails.
-So does a pipeline without a preflight whose stages were all skipped. An `if:` on
-the job of a single stage file is your decision to skip that stage: the gate
+An `if:` on the job of any other stage file is your decision to skip that stage: the gate
 passes, and that tree counts as validated without it, on later runs too.
 `cd-preflight` does the same for `run-publish`, `run-deploy` and `run-verify`.
 
@@ -539,9 +538,10 @@ next time a sync replaces it:
     back with it alone deploys something that was never published.
   - `run-deploy=false` leaves `verify` running.
   - `run-build=false` leaves `test` and `end2end` running.
+  - An `if:` that skips the job of a stage file leaves the later stages running
+    too, also in a pipeline without a preflight.
 - **To v6.** `ci-gate` and `cd-gate` fail when the only job of `ci-preflight` or
-  `cd-preflight` is skipped, or of every stage where there is no preflight. An
-  `if:` that leaves out draft pull requests does that. Remove it, so that drafts
+  `cd-preflight` is skipped. An `if:` that leaves out draft pull requests does that. Remove it, so that drafts
   are tested. Skipping every stage on a draft some other way is no substitute: the
   gate passes, and the same tree is not tested when the pull request is ready.
 

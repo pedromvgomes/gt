@@ -44,14 +44,14 @@ deployment go.
 `ci-preflight` decides what runs: it emits `run-build`, `run-test` or
 `run-end2end` as `"false"` to skip a stage. The stub emits nothing, so
 everything runs until a repository says otherwise. **A skipped stage passes the
-gate** — see the note of the same name in the memory store. A pipeline in which
-**no** stage could run does not: preflight itself was skipped, or every stage where
-there is none. `nothingRan` in `pipeline.go` is the condition the gate fails on,
-because the tree would be attested all the same.
+gate** — see the note of the same name in the memory store. A skipped
+**preflight** does not, because no stage runs without one and the tree would be
+attested all the same: `nothingRan` in `pipeline.go` is that condition. An `if:`
+in any other stage's own file is the repository's decision and passes.
 
 Each output decides its own stage and no other. Skipping a stage does not skip
 the stages after it, so a stage can run without the artefacts of a skipped
-predecessor. `afterSkipGuard` is what makes that true: without a
+predecessor. `afterSkipGuard` is what makes that true, with a preflight or without: without a
 status-check function in its `if:`, a job gets an implicit `success()`, which a
 skipped dependency makes false. A failed or cancelled dependency still stops the
 stage. So does a preflight that did not succeed: its outputs are empty, which

@@ -25,10 +25,12 @@ const attestGuard = "needs.attest.outputs.validated != 'true'"
 // or cancelled one. Without a status-check function GitHub adds an implicit
 // success(), which a skipped dependency makes false, so skipping one stage
 // would skip every stage after it. cancelled() is about the workflow run, so a
-// single cancelled dependency has to be read from the results. preflight itself
-// has to have run: skipped, it has no outputs, and every run-<stage> check
-// would hold.
-const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
+// single cancelled dependency has to be read from the results.
+const afterSkipGuard = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+
+// preflightRan is what a stage asks of preflight on top. Skipped, preflight has
+// no outputs, and every run-<stage> check would hold.
+const preflightRan = "needs.preflight.result == 'success'"
 
 // stageJob is one rendered orchestrator job.
 type stageJob struct {
@@ -205,8 +207,11 @@ func buildStages(
 		gated := w.gated && hasPreflight
 
 		var conds []string
-		if gated {
+		if len(needs) > 1 {
 			conds = append(conds, afterSkipGuard)
+		}
+		if gated {
+			conds = append(conds, preflightRan)
 		}
 		if guard != "" {
 			conds = append(conds, guard)
@@ -345,21 +350,19 @@ func buildLyditeClearanceData(in Input) lyditeClearanceData {
 	}
 }
 
-// nothingRan is the condition a gate fails on although no job did: the pipeline
-// was meant to run, which guard says, and no stage could. A repository's own `if:`
-// on its preflight job does that, because every stage asks for a preflight that
-// succeeded (afterSkipGuard). With no preflight, it takes one on every stage.
+// nothingRan is the condition a gate fails on although no job did: preflight did
+// not run, and every stage with it (preflightRan), while the pipeline was meant
+// to, which guard says. A repository's own `if:` on its preflight job does that.
 //
-// A single stage that its own file skips passes: that is the repository's
-// decision, as `run-<stage>=false` is.
+// Any other skip passes. A stage is skipped by `run-<stage>=false` or by an `if:`
+// in its own file, never because another was, so each is the repository's
+// decision. Without a preflight stage there is nothing to ask,
+// and the condition is empty.
 func nothingRan(stages []string, guard string) string {
-	if slices.Contains(stages, repospec.StagePreflight) {
-		stages = []string{repospec.StagePreflight}
+	if !slices.Contains(stages, repospec.StagePreflight) {
+		return ""
 	}
-	var conds []string
-	for _, name := range stages {
-		conds = append(conds, fmt.Sprintf("needs.%s.result != 'success'", name))
-	}
+	conds := []string{"needs.preflight.result != 'success'"}
 	if guard != "" {
 		conds = append(conds, guard)
 	}

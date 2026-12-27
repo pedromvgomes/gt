@@ -182,7 +182,7 @@ jobs:
 
   # The single required check. `if: always()` so it still reports when a stage
   # was skipped, and a skipped stage passes — that is the point of preflight. A
-  # pipeline that ran nothing without that decision does not.
+  # preflight that was itself skipped does not.
   {{ .GateJob }}:
     name: {{ .GateJob }}
     needs: [{{ .GateNeeds }}]
@@ -207,11 +207,13 @@ jobs:
             echo "::error::a required stage was cancelled"
             exit 1
           fi
-          # Nobody decided to skip these: the stage files' own jobs did not run.
+{{- if .NothingRan }}
+          # Nobody decided to skip the stages: they wait for a preflight that ran.
           if [[ "${{ "{{" }} {{ .NothingRan }} {{ "}}" }}" == "true" ]]; then
-            echo "::error::no stage ran: ci-preflight was skipped, or every stage where there is none. Its job has to run."
+            echo "::error::no stage ran, because ci-preflight was skipped. Its job has to run."
             exit 1
           fi
+{{- end }}
 
       - uses: {{ pin "actions/checkout" }}
 

@@ -410,10 +410,11 @@ stage cannot do without those artefacts emits `"false"` for that stage too.
 The rendered condition has to ask for this. A job whose `if:` contains no
 status-check function gets an implicit `success()`, which a skipped job in its
 `needs:` makes false, and the gate would then pass on stages that nobody chose
-to skip. So every stage preflight gates starts with:
+to skip. So every stage that waits for another starts with this, and one that preflight
+gates with `needs.preflight.result == 'success'` as well:
 
 ```
-!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'
+!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')
 ```
 
 A failed dependency still stops the stages after it. So does a cancelled one,
@@ -427,8 +428,9 @@ the point of change detection: a skipped leaf is a legitimate outcome, not a
 missing one. A skipped *preflight* is not: a repository's own `if:` on that job
 skips every stage without a decision about any of them, and a green gate would
 attest a tree nothing tested. The gate fails on it, unless the tree was already
-validated and gt itself skipped the pipeline. Without a preflight stage the gate
-asks the same of the stages: one of them has to have succeeded.
+validated and gt itself skipped the pipeline.
+A stage whose own file skips it passes like one that preflight skipped: the
+repository wrote both.
 
 ## `ci-gate` is a job, not a file
 
@@ -445,8 +447,8 @@ own.
 
 So `ci-orchestration.yml` holds the stages *and* the `ci-gate` job. That still
 gives a single gt-managed required check that accounts for which stages ran —
-the `if: always()` job fails on `failure`, on `cancelled` and when no stage could
-run, so a stage preflight skipped passes. Only the file boundary is different, and keeping the
+the `if: always()` job fails on `failure`, on `cancelled` and on a preflight that
+was itself skipped, so a stage preflight skipped passes. Only the file boundary is different, and keeping the
 `ci-` prefix on the job name means the required check still reads as part of
 the same family.
 

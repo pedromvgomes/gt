@@ -737,7 +737,8 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 		ci = ".github/workflows/ci-orchestration.yml"
 		cd = ".github/workflows/cd-orchestration.yml"
 
-		status = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.result == 'success'"
+		after  = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+		status = after + " && needs.preflight.result == 'success'"
 		attest = " && needs.attest.outputs.validated != 'true'"
 	)
 	files := pipelineFiles(t, repospec.Default())
@@ -763,9 +764,8 @@ func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
 }
 
 // A gate that passes when no stage ran attests a tree nobody tested. Every stage
-// needs a preflight that ran, so its result answers for all of them; without one
-// each stage's own does. In CI a tree that was validated already runs nothing on
-// purpose.
+// needs a preflight that ran, so a skipped one leaves nothing that did. In CI a
+// tree that was validated already runs nothing on purpose.
 func TestGateFailsWhenNoStageRan(t *testing.T) {
 	without := repospec.Default()
 	without.Pipeline.CI.Stages = []string{"build", "test"}
@@ -777,8 +777,8 @@ func TestGateFailsWhenNoStageRan(t *testing.T) {
 	}{
 		{"ci", ".github/workflows/ci-orchestration.yml", "ci-gate", "needs.preflight.result != 'success' && needs.attest.outputs.validated != 'true'", repospec.Default()},
 		{"cd", ".github/workflows/cd-orchestration.yml", "cd-gate", "needs.preflight.result != 'success'", repospec.Default()},
-		{"ci without preflight", ".github/workflows/ci-orchestration.yml", "ci-gate", "needs.build.result != 'success' && needs.test.result != 'success' && needs.attest.outputs.validated != 'true'", without},
-		{"cd without preflight", ".github/workflows/cd-orchestration.yml", "cd-gate", "needs.publish.result != 'success' && needs.deploy.result != 'success'", without},
+		{"ci without preflight", ".github/workflows/ci-orchestration.yml", "ci-gate", "", without},
+		{"cd without preflight", ".github/workflows/cd-orchestration.yml", "cd-gate", "", without},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var wf struct {
@@ -793,6 +793,12 @@ func TestGateFailsWhenNoStageRan(t *testing.T) {
 			}
 			// The first step, so that it stops the job before the tree is attested.
 			script := wf.Jobs[tc.gate].Steps[0].Run
+			if tc.want == "" {
+				if strings.Contains(script, "no stage ran") {
+					t.Errorf("the gate asks for a preflight the spec leaves out:\n%s", script)
+				}
+				return
+			}
 			expr := "${{ " + tc.want + " }}"
 			if !strings.Contains(script, expr) {
 				t.Fatalf("the gate does not ask %s:\n%s", expr, script)
@@ -806,6 +812,26 @@ func TestGateFailsWhenNoStageRan(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSkippedStageDoesNotSkipTheStagesAfterItWithoutPreflight(t *testing.T) {
+	const after = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+	spec := repospec.Default()
+	spec.Pipeline.CI.Stages = []string{"build", "test"}
+	spec.Pipeline.CD.Stages = []string{"publish", "deploy"}
+	files := pipelineFiles(t, spec)
+
+	ci, cd := workflowJobs(t, files[".github/workflows/ci-orchestration.yml"]), workflowJobs(t, files[".github/workflows/cd-orchestration.yml"])
+	for got, want := range map[string]string{
+		ci["build"].If:   "needs.attest.outputs.validated != 'true'",
+		ci["test"].If:    after + " && needs.attest.outputs.validated != 'true'",
+		cd["publish"].If: "",
+		cd["deploy"].If:  after,
+	} {
+		if got != want {
+			t.Errorf("if = %q\nwant %q", got, want)
+		}
 	}
 }
 
