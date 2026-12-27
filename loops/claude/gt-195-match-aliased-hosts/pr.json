@@ -2992,16 +2992,163 @@
       "severity": "AMBER",
       "test": "TestURLsAddTheHostAnAliasStandsFor",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:error-ordering",
+      "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:error-ordering",
+        "failure_scenario": "The config has one profile matching `github.com:acme/*` and no ssh aliases. ~/.ssh/config cannot be read by the user (for example root-owned 0600), or holds a line longer than bufio.Scanner's 64 KB limit. The user runs `gt clone git@github.com:acme/app.git --user me` (entry point cli/local.go:51). resolveFromSSHConfig (clone.go:409-412) warns and returns github.com, and git clones and creates the worktrees. setauth.Run (clone.go:190) then reaches ResolveProfile and sshalias.URLs, configuredHost(\"github.com\") returns the read error, and Run exits before writing .envrc or running templates. A second `gt clone` fails with `folder \"app\" already exists`. At the origin base the same clone matched the profile on the literal URL and succeeded.",
+        "fingerprint": "1577046c1c10",
+        "issue": "An unreadable or unscannable ~/.ssh/config now fails `gt clone` after the repository has been downloaded. ResolveAlias treats the same read error as a warning and carries on, so the clone completes. setauth.Run then calls ResolveProfile, which returns the error as fatal. The user is left with a populated folder, no .envrc (so no scoped GH_TOKEN or profile) and no setup run. Retrying `gt clone` stops on \"folder already exists\". checkProfileSelection in clone.go exists to prevent this for bad profile names, but nothing checks this new failure early. It also hits plain git@github.com origins that use no alias, because configuredHost reads the file for any SSH host missing from gt's alias maps.",
+        "origin": "introduced",
+        "path": "source/gt/internal/setauth/profile.go",
+        "roots": [
+          5065872627
+        ],
+        "severity": "AMBER",
+        "start_line": 62
+      },
+      "fingerprint": "1577046c1c10",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "lands_on": {
+        "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+        "fingerprints": [
+          "007b2e30ff2d",
+          "293a1b3cf403",
+          "0ad35f960237",
+          "52d8b95c987a"
+        ]
+      },
+      "line": 62,
+      "loses": "a half-made clone that blocks the retry",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/setauth/profile.go",
+      "reachable_by": "source/gt/internal/cli/local.go:51",
+      "reason": "The selection was made only after the download.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestCloneStopsBeforeItCreatesAnythingWhenItCannotSelect",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:ssh-config-parsing",
+      "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:ssh-config-parsing",
+        "failure_scenario": "Quoted case: ~/.ssh/config has `Host \"github-work\"` with `Hostname github.com`, and the profiles are `work` (match `github.com:acme/*`) then `personal` (match `*`). For an origin of git@github-work:acme/app.git, `gt set-auth` (cli/local.go:271) gets an alias stored as `\"github-work\"` with its quotes, so configuredHost(\"github-work\") finds nothing and returns no error. The `personal` profile's credentials are written to .envrc without a warning. Comment case: `Host github-work # work` with `Hostname github.com` comes before `Host work` with `Hostname gitlab.corp`. An origin of git@work:acme/app.git resolves to github.com from the comment word, and the github.com profile and templates apply to a GitLab repository.",
+        "fingerprint": "c235ce2b3455",
+        "issue": "The Host line is split with plain strings.Fields, so quotes stay attached to alias names and the words of a trailing comment become aliases. The change handles both forms for Hostname (lines 109-111) but not for Host. These entries now decide which credentials profile and which setup templates apply through URLs/configuredHost, so a misread Host line silently selects the wrong profile. The parsing line predates the change, but the path from it to profile selection is new. The one step not confirmed by running it is that ssh accepts quoted Host arguments and trailing comments.",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshconfig.go",
+        "roots": [
+          5065872673
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "c235ce2b3455",
+      "fix_files": [
+        "source/gt/internal/sshalias/sshalias.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a profile skipped with nothing said",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/sshalias/sshconfig.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "gt parsed a file whose rules are ssh's own.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestURLsAddTheHostAnAliasStandsFor",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:wrong-credential-selection",
+      "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:wrong-credential-selection",
+        "failure_scenario": "~/.ssh/config, read through ConfigPath at sshconfig.go:49, contains `Host \"github-work\"` followed by `Hostname github.com`. The gt config has no `ssh` entry and lists profile `work` with match `github.com:acme/*`, then profile `personal` with match `*`. The origin is `git@github-work:acme/app.git`, and ssh connects to it normally. The user runs `gt set-auth` (cli/local.go:271), or `gt clone` with that URL. `configured()` stores the alias as `\"github-work\"` including the quotes, so `e.Alias == name` is false in `configuredHost` and `URLs` returns only the raw URL. `work` does not match and `personal` does. The .envrc then exports the personal account's variables for the work repository, with no warning that the alias was not resolved. At the origin base the same input also selected `personal`, because aliases were never resolved for matching.",
+        "fingerprint": "cbd5786b39d1",
+        "issue": "The parser strips quotes from a `Hostname` value but not from the names on a `Host` line. OpenSSH accepts `Host \"github-work\"`, but gt records the alias with its quotes. `configuredHost` then finds no entry and returns the name unchanged with no error or warning. Profile matching silently falls through to the next profile, which can export another account's environment. This is the outcome the `URLs` doc comment says must be an error and not silent. The person running gt writes ~/.ssh/config and already holds both accounts, so nobody gains access. The harm is that work in the checkout silently uses the wrong account's credentials. The question is whether to close this in the parser, where it starts; no guard around it is needed. This overlaps with the correctness axis. I could not run `ssh -G` here, so OpenSSH's handling of quoted Host names is from knowledge and not tested.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/sshalias/sshconfig.go",
+        "roots": [
+          5065872729
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "cbd5786b39d1",
+      "fix_files": [
+        "source/gt/internal/sshalias/sshalias.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "line": 1,
+      "loses": "the wrong account's credentials",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/sshalias/sshconfig.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "gt parsed a file whose rules are ssh's own.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestURLsAddTheHostAnAliasStandsFor",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
-    "pass": 3,
-    "review_base": "47c048354d16cb9c8c9e2f0aef94d8b20792ada9",
-    "started": "2026-12-27T10:51:46Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
   "steps": [
@@ -3049,6 +3196,23 @@
       ],
       "pass": 2,
       "recorded": "2026-12-27T10:51:39Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "22753d0cc1c4211bd820b2cd4899f17076f77e97"
+      ],
+      "fingerprints": [
+        "1577046c1c10",
+        "c235ce2b3455",
+        "cbd5786b39d1"
+      ],
+      "head_after": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+      "head_before": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
+      "pass": 3,
+      "recorded": "2026-12-27T11:24:47Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
