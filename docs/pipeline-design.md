@@ -649,8 +649,8 @@ removing an edge you do not have is not rearranging the pipeline.
 The dependency on preflight is never removed. preflight produces no artefact —
 it is the gate deciding whether a stage runs at all, and the rendered `if:`
 reads its outputs, so dropping it from `needs:` would leave a condition that is
-never true. `preflight` itself cannot be declared independent; it has no
-sibling dependency to drop.
+always true and `run-<stage>` would be ignored. `preflight` itself cannot be
+declared independent; it has no sibling dependency to drop.
 
 Detaching a stage does **not** remove it from `ci-gate`. A failing end2end
 still blocks the merge; only its start time moves.

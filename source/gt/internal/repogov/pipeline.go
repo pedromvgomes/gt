@@ -197,8 +197,8 @@ func buildStages(
 			needs = append(needs, dep)
 		}
 
-		// Only gate on preflight's output when preflight actually exists;
-		// referencing outputs of an absent job would never be true.
+		// Only gate on preflight's output when preflight actually exists. The output
+		// of an absent job is empty, so a condition reading it always holds.
 		gated := w.gated && hasPreflight
 
 		var conds []string
