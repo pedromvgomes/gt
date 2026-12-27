@@ -1569,16 +1569,283 @@
       "path": "source/gt/internal/repogov/pipeline.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A governed repository's ci-build.yml, ci-test.yml and ci-end2end.yml each carry `if: github.event.pull_request.draft == false` on their only job, and ci-preflight.yml is the stock stub. A draft pull request is opened: preflight succeeds, and build, test and end2end all report `skipped`. `needs.preflight.result != 'success'` is false, so ci-gate passes and its 'Attest the validated tree' step posts gt/validated-tree for that tree. The pull request is then marked ready with no new commit. The attest job finds the matching tree and returns validated=true, so every stage is skipped by attestGuard and the gate passes again. The pull request merges with its tests never run. The trigger is a repository-owned leaf file; none in this tree has such an `if:` that I found.",
+        "fingerprint": "bd68561b7f5f",
+        "issue": "The gate only detects 'nothing ran' through preflight's own result. If preflight succeeds and every other stage is skipped by an `if:` in its own leaf workflow, or the spec has no preflight stage and the leaves are skipped, ci-gate still passes and attests a tree nothing tested. That attestation then suppresses the later run that would have tested it. This is the same harm the change sets out to close. The README upgrade note admits it for drafts, but nothing in the gate reports it. Whoever writes the leaf `if:` already has push access to the governed repository, so this is a silent mistake rather than an attack. The owner should decide whether the gap is worth closing where the attestation is written.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5068972205
+        ],
+        "severity": "AMBER",
+        "start_line": 351
+      },
+      "fingerprint": "bd68561b7f5f",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#309",
+      "lands_on": {
+        "commit": "ac9266e149d9a2f05781b370c470411265c3f61c",
+        "fingerprints": [
+          "60a665e1cbc0",
+          "b1778e8056eb",
+          "cf52520efdb6",
+          "6eb2bdd8712f"
+        ]
+      },
+      "line": 351,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 6,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "What a skip by a stage file proves for the attestation is as at the base; this change is about a preflight that was itself skipped.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The repository-owned ci-test.yml has a `lint` job with no condition and a `unit` job with `if: github.event.pull_request.draft == false`. On a draft, lint succeeds and unit is skipped, so `needs.test.result` is 'success', DECIDED is true and ci-gate posts gt/validated-tree. On `ready_for_review` for the same tree, attest reports validated=true, every stage is skipped and ci-gate is green. The merge to the default branch and a tag of that tree also match the attestation, so the tree is delivered with unit never run and no warning.",
+        "fingerprint": "8173a6a2233e",
+        "issue": "`everySkipDecided` reads only the called workflow's aggregate result. A stage file with several jobs, one of them skipped by an event-dependent `if:`, reports success and the tree is attested. The later run that should ask the `if:` again then finds the tree validated and skips the whole pipeline, so the skipped job never runs. This is the failure the function exists to prevent. The code comment and README admit the limitation, but nothing warns at run time and the stage scaffold says nothing about it.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5067405249
+        ],
+        "severity": "AMBER",
+        "start_line": 375
+      },
+      "fingerprint": "8173a6a2233e",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#309",
+      "lands_on": {
+        "commit": "ac9266e149d9a2f05781b370c470411265c3f61c",
+        "fingerprints": [
+          "60a665e1cbc0",
+          "b1778e8056eb",
+          "cf52520efdb6",
+          "6eb2bdd8712f"
+        ]
+      },
+      "line": 375,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "4njqj5x444hq",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068960860"
+      },
+      "pass": 6,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to split the draft rules from this change; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:check-bypass",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "security:check-bypass",
+        "failure_scenario": "`ci-test.yml` has two jobs: `unit`, and `integration` with `if: github.event.pull_request.draft != true`. A draft pull request runs: `unit` succeeds, `integration` is skipped, and the called workflow's result is `success`. `needs.test.result != 'skipped'` holds, `DECIDED` is true, and `gt/validated-tree` is posted for the tree. The author marks the pull request ready: attest finds the matching tree, reports `validated=true`, and every stage is skipped. `ci-gate` is green, the pull request merges, and a tag of that tree is delivered although `integration` never ran.",
+        "fingerprint": "eda3524eb3ef",
+        "issue": "The new check sees a skip only when every job of a stage file was skipped. A stage whose test job was skipped while another job ran reports `success`, so the tree is attested without a warning. That attestation then skips every stage of later runs of the tree, including the new `ready_for_review` run, and lets a tag of it through `verify-attestation`. The function comment and the README state the limitation, but nothing in a run shows it, so it fails silently for a repository that did not follow the advice. Whoever writes the stage file already has push access, so nobody gains access; the question is whether the gap is worth closing or stays documented only. Overlaps with correctness.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5067405252
+        ],
+        "severity": "AMBER",
+        "start_line": 384
+      },
+      "fingerprint": "eda3524eb3ef",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "pedromvgomes/gt#309",
+      "line": 384,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "m22luoionhqa",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068960973"
+      },
+      "pass": 6,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to split the draft rules from this change; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A repository follows the README's v6 note and puts `if: github.event.pull_request.draft == false` on the only job of ci-test.yml. A draft pull request is opened: test is skipped, ci-gate succeeds on head SHA X, and the tree is not attested. The author clicks 'Ready for review' (GitHub's `pull_request` event), which starts a new run on the same SHA X. While build and test run there, the only completed ci-gate check run on X is the draft's success, so the pull request is mergeable. Someone merges before test finishes or fails, and the default branch gets a tree whose tests never passed.",
+        "fingerprint": "f8a8f9b46ae1",
+        "issue": "The `ready_for_review` trigger starts a second run, but does not withdraw the green `ci-gate` the draft run left on the same head SHA. `ci-gate` needs every stage, so its new check run appears only once those stages finish. Until then the draft's success is still the newest `ci-gate` on that commit and satisfies branch protection. The comment presents the trigger as what stops a merge on the draft's gate, and the README tells owners to move their draft `if:` into stage files on that basis. A pull request can therefore merge with a stage that never ran. One step is unconfirmed: that GitHub creates no check run for a job still waiting on `needs:`.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        "roots": [
+          5067405257
+        ],
+        "severity": "AMBER",
+        "start_line": 21
+      },
+      "fingerprint": "f8a8f9b46ae1",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#309",
+      "line": 21,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "shbm5io2xw2u",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068961020"
+      },
+      "pass": 6,
+      "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to split the draft rules from this change; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:check-bypass",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "security:check-bypass",
+        "failure_scenario": "The job in `ci-test.yml` has `if: github.event.pull_request.draft != true`, as the README's v6 note allows. An author opens a draft with failing tests: test is skipped, the first gate step passes, `DECIDED` is false so the attest step only warns and exits 0, and `ci-gate` is green on the head SHA. The author marks the pull request ready. The new run is queued, and its `ci-gate` waits on attest, preflight, build and test, so the latest `ci-gate` on that SHA is still the draft's success. A maintainer who merges at that point, seeing the required check green, lands code whose tests never ran.",
+        "fingerprint": "e7f7c5db5ccb",
+        "issue": "`ready_for_review` starts a new run but does not withdraw the green `ci-gate` that the draft run already recorded on the same head commit. Until the new run's `ci-gate` job gets a check run, the required check is still satisfied by a run that skipped the tests. The repository's own auto-merge workflow notes this property: \"a job waiting on its needs has no check run yet\" (.github/workflows/dependabot-auto-merge.yml:197). The change narrows the hole but does not close it, while its comment says the trigger prevents a merge on the draft's gate, and the README tells repositories to move draft conditions into the stage files. The threat model lists the meaning of a green gate as a protected asset. A pull request author, including one from a fork, chooses the draft state; the merge itself still needs someone with write access or auto-merge. The step I could not confirm is how GitHub evaluates the required check in the seconds after the event.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+        "roots": [
+          5067405262
+        ],
+        "severity": "AMBER",
+        "start_line": 21
+      },
+      "fingerprint": "e7f7c5db5ccb",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "pedromvgomes/gt#309",
+      "line": 21,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "tyo42zajt3wz",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068960922"
+      },
+      "pass": 6,
+      "path": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to split the draft rules from this change; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 6,
-  "open": {
-    "head": "ac9266e149d9a2f05781b370c470411265c3f61c",
-    "pass": 6,
-    "review_base": "bd9f75b4c43ce35c5aa540ea73ba35cdf146956c",
-    "started": "2026-12-27T23:06:43Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
   "questions": [
@@ -1830,6 +2097,23 @@
       ],
       "pass": 5,
       "recorded": "2026-12-27T23:04:43Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "8173a6a2233e",
+        "bd68561b7f5f",
+        "e7f7c5db5ccb",
+        "eda3524eb3ef",
+        "f8a8f9b46ae1"
+      ],
+      "head_after": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "head_before": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "pass": 6,
+      "recorded": "2026-12-27T23:09:36Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
