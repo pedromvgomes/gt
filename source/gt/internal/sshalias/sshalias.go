@@ -95,13 +95,13 @@ func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error)
 // It connects to nothing, but does run the "Match exec" commands in there, as it
 // does for every fetch. The host is empty where there is neither an ssh nor a
 // configuration that could hold an alias.
-func configuredHost(ctx context.Context, destination string) (string, error) {
+func configuredHost(ctx context.Context, destination string) (host string, err error) {
 	// ssh passes over its own configuration in silence when it cannot read it.
 	f, err := os.Open(ConfigPath)
 	if err == nil {
 		_ = f.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return host, err
 	}
 	noConfig := err != nil
 	args := []string{"-G", "--", destination}
@@ -117,7 +117,7 @@ func configuredHost(ctx context.Context, destination string) (string, error) {
 	if errors.As(err, &exit) {
 		err = errors.New(strings.TrimSpace(string(exit.Stderr)))
 	}
-	_, host, _ := strings.Cut("\n"+string(out), "\nhostname ")
+	_, host, _ = strings.Cut("\n"+string(out), "\nhostname ")
 	host, _, _ = strings.Cut(host, "\n")
 	return host, err
 }
