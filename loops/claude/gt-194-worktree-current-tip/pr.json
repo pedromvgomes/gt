@@ -640,6 +640,7 @@
   "phase": "pr",
   "questions": [
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "bcaa4d948998",
       "id": "tyrjq2edibes",
@@ -649,9 +650,11 @@
         "stop"
       ],
       "pass": 2,
-      "relay_run": 52067884655
+      "relay_run": 52067884655,
+      "thread": 5064853024
     },
     {
+      "bot": "agtk-code-review[bot]",
       "closed": false,
       "finding": "93a647b97c62",
       "id": "ea6r2ewhe32n",
@@ -661,7 +664,8 @@
         "stop"
       ],
       "pass": 2,
-      "relay_run": 52067884655
+      "relay_run": 52067884655,
+      "thread": 5064852990
     }
   ],
   "steps": [
