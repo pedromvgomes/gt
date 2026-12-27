@@ -298,6 +298,13 @@
           "4c3b8030c68c: fixed by b273b6771c3e, which is not in this step's range"
         ],
         "head": "b273b6771c3ec270edb726c188b33634ffa9da6a"
+      },
+      {
+        "at": "2026-12-27T08:31:14Z",
+        "errors": [
+          "4c3b8030c68c: dismissed, and a rejected report decided it otherwise; a decision may move to fix or defer, never to a new dismissal"
+        ],
+        "head": "b273b6771c3ec270edb726c188b33634ffa9da6a"
       }
     ]
   },
