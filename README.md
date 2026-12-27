@@ -552,7 +552,8 @@ next time a sync replaces it:
   again when the pull request is ready.
 - **To v6.** A tree with a stage that an `if:` in its own file skipped is not
   recorded as validated. When no run of a tree has all stages, because one is
-  skipped on every run or each on another event, no tag of it is delivered: emit `"false"` for them in `ci-preflight` instead.
+  skipped on every run or each on another event, no tag of it is delivered: emit
+  `"false"` for them in `ci-preflight` instead.
 
 Your own gt configuration can need a change too:
 
