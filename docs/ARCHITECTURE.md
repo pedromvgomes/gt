@@ -92,7 +92,8 @@ flowchart LR
 ## Boundaries
 
 `gt` meets the outside through the programs it starts: `git`, `gh` (`repogov`, `setauth`), `direnv`
-(`setauth`) and the shell that runs setup templates (`setup`). `selfupdate` downloads releases from
+(`setauth`), `ssh` (`sshalias`, which only asks what an alias stands for) and the shell that runs setup
+templates (`setup`). `selfupdate` downloads releases from
 GitHub through a library. The rendered pipeline calls `lydite/actions`, and
 [toleo](https://github.com/pedromvgomes/toleo) makes the releases. Who is trusted at each is in the
 [threat model](THREAT_MODEL.md).

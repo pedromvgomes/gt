@@ -1,6 +1,7 @@
 package setauth
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func (p Profile) Empty() bool {
 // alias replaced by its host. Anything else resolves to the empty profile. There is deliberately no prompt: set-auth
 // runs from clone hooks and CI, where a question is a hang, and the config
 // already holds the answer.
-func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit string, noProfile bool) (Profile, error) {
+func ResolveProfile(ctx context.Context, profiles []config.Profile, ssh config.SSH, repoURL, explicit string, noProfile bool) (Profile, error) {
 	if noProfile {
 		return Profile{}, nil
 	}
@@ -59,7 +60,7 @@ func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit
 	if len(profiles) == 0 {
 		return Profile{}, nil
 	}
-	urls, err := sshalias.URLs(ssh, repoURL)
+	urls, err := sshalias.URLs(ctx, ssh, repoURL)
 	if err != nil {
 		return Profile{}, err
 	}

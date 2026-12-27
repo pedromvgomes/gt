@@ -3,6 +3,7 @@
 package sshalias
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -46,9 +47,11 @@ func hostsOf(ssh config.SSH, alias string) []string {
 }
 
 // The two forms of an SSH URL, as what precedes the host, the host and the rest.
+// The user and the host hold no character a shell acts on, because ssh expands
+// both into the commands of a "Match exec".
 var (
-	urlForm = regexp.MustCompile(`^(ssh://(?:[^/@]*@)?)([^:/]+)([:/].*)$`)
-	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/]+)(:/?[^/].*)$`)
+	urlForm = regexp.MustCompile(`^(ssh://(?:[\w.+-]*@)?)([\w.-]+)((?::\d+)?/.*)$`)
+	scpForm = regexp.MustCompile(`^((?:[\w.+-]*@)?)([\w.-]+)(:/?[^/].*)$`)
 )
 
 // URLs returns every URL a match pattern is tested against: repoURL, followed by
@@ -57,20 +60,24 @@ var (
 // way. ssh is asked only about a host gt's configuration does not name as an
 // alias. When it cannot answer that is an error, because a match skipped in
 // silence would hand the repository to another account's profile.
-func URLs(ssh config.SSH, repoURL string) ([]string, error) {
+func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error) {
 	urls := []string{repoURL}
-	parts := urlForm.FindStringSubmatch(repoURL)
+	parts := scpForm.FindStringSubmatch(repoURL)
+	var port string
 	if parts == nil {
-		parts = scpForm.FindStringSubmatch(repoURL)
-	}
-	if parts == nil {
-		return urls, nil
+		if parts = urlForm.FindStringSubmatch(repoURL); parts == nil {
+			return urls, nil
+		}
+		port, _, _ = strings.Cut(parts[3], "/")
 	}
 	hosts := hostsOf(ssh, parts[2])
 	if len(hosts) == 0 {
-		host, err := configuredHost(parts[2])
+		host, err := configuredHost(ctx, parts[1]+parts[2]+port)
 		if err != nil {
 			return nil, fmt.Errorf("look up %q as an SSH alias (ssh.host_aliases in gt's configuration can name its host): %w", parts[2], err)
+		}
+		if host == "" {
+			return urls, nil
 		}
 		hosts = []string{host}
 	}
@@ -82,26 +89,35 @@ func URLs(ssh config.SSH, repoURL string) ([]string, error) {
 	return urls, nil
 }
 
-// configuredHost is the host ssh connects to for name, which is name itself
-// unless ~/.ssh/config says otherwise. ssh answers, because the file's wildcards,
-// includes, quoting and order of precedence are its own; -G only prints.
-func configuredHost(name string) (string, error) {
-	if _, err := os.Stat(ConfigPath); errors.Is(err, os.ErrNotExist) {
-		return name, nil
+// configuredHost is the host ssh connects to for a destination in one of its own
+// forms, [user@]host or ssh://[user@]host[:port]. ssh answers, because the
+// wildcards, includes, quoting and order of its configuration are its own rules.
+// It connects to nothing, but does run the "Match exec" commands in there, as it
+// does for every fetch. The host is empty where there is neither an ssh nor a
+// configuration that could hold an alias.
+func configuredHost(ctx context.Context, destination string) (string, error) {
+	// ssh passes over its own configuration in silence when it cannot read it.
+	f, err := os.Open(ConfigPath)
+	if err == nil {
+		_ = f.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	noConfig := err != nil
+	args := []string{"-G", "--", destination}
+	if ConfigPath != defaultConfigPath() {
+		args = append([]string{"-F", ConfigPath}, args...)
 	}
 	// #nosec G204 -- an argument list, and "--" keeps a name from being an option.
-	out, err := exec.Command("ssh", "-F", ConfigPath, "-G", "--", name).Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			err = errors.New(strings.TrimSpace(string(exit.Stderr)))
-		}
-		return name, err
+	out, err := exec.CommandContext(ctx, "ssh", args...).Output()
+	if noConfig && errors.Is(err, exec.ErrNotFound) {
+		return "", nil
 	}
-	for line := range strings.Lines(string(out)) {
-		if host, found := strings.CutPrefix(line, "hostname "); found {
-			return strings.TrimSpace(host), nil
-		}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = errors.New(strings.TrimSpace(string(exit.Stderr)))
 	}
-	return name, nil
+	_, host, _ := strings.Cut("\n"+string(out), "\nhostname ")
+	host, _, _ = strings.Cut(host, "\n")
+	return host, err
 }

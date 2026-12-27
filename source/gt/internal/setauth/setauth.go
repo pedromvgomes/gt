@@ -118,7 +118,7 @@ func Run(ctx context.Context, runner Runner, inv *spec.Invocation, opts Options)
 	if repoURL == "" && needsRepoURL(opts) {
 		repoURL = originURL(ctx, runner, root)
 	}
-	profile, err := ResolveProfile(opts.Profiles, opts.SSH, repoURL, opts.Profile, opts.NoProfile)
+	profile, err := ResolveProfile(ctx, opts.Profiles, opts.SSH, repoURL, opts.Profile, opts.NoProfile)
 	if err != nil {
 		return err
 	}

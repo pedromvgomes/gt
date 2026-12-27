@@ -345,13 +345,13 @@ func newSetupCommand() *spec.Command {
 				From:   from.Get(inv),
 			}
 			if rcontext.Layout == setup.LayoutBare {
-				plan, err := setup.BarePlan(cfg, rcontext, selectOpts)
+				plan, err := setup.BarePlan(ctx, cfg, rcontext, selectOpts)
 				if err != nil {
 					return err
 				}
 				return setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), runOpts)
 			}
-			templates, err := setup.Select(cfg, rcontext.RepoURL, selectOpts)
+			templates, err := setup.Select(ctx, cfg, rcontext.RepoURL, selectOpts)
 			if err != nil {
 				return err
 			}

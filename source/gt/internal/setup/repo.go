@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -60,8 +61,8 @@ func MergeTemplates(global, repo []config.Template) []config.Template {
 // repository template that reuses a global template's name replaces its body in
 // place, so trust decided per template would let a repository shadow a trusted
 // name and have its command auto-run.
-func BarePlan(cfg config.Config, c Context, opts SelectOptions) (Plan, error) {
-	templates, err := Select(cfg, c.RepoURL, opts)
+func BarePlan(ctx context.Context, cfg config.Config, c Context, opts SelectOptions) (Plan, error) {
+	templates, err := Select(ctx, cfg, c.RepoURL, opts)
 	if err != nil {
 		return Plan{}, err
 	}

@@ -42,17 +42,17 @@ type Options struct {
 // anything lands on disk. Cloning is not idempotent: one made only at the
 // post-clone steps fails with the folder already created, and the obvious retry
 // then dies on "folder already exists" instead of repeating the real error.
-func checkSelection(cfg config.Config, repoURL string, opts Options) error {
+func checkSelection(ctx context.Context, cfg config.Config, repoURL string, opts Options) error {
 	selected := strings.TrimSpace(opts.Profile)
 	if opts.NoSetupAuth && (selected != "" || opts.NoProfile) {
 		return errors.New("--profile and --no-profile need the post-clone auth step; drop --no-setup-auth")
 	}
 	if !opts.NoSetupAuth {
-		if _, err := setauth.ResolveProfile(cfg.Profiles, cfg.SSH, repoURL, selected, opts.NoProfile); err != nil {
+		if _, err := setauth.ResolveProfile(ctx, cfg.Profiles, cfg.SSH, repoURL, selected, opts.NoProfile); err != nil {
 			return err
 		}
 	}
-	_, err := setup.Select(cfg, repoURL, setup.SelectOptions{NoSetup: opts.NoSetup, Names: opts.SetupNames})
+	_, err := setup.Select(ctx, cfg, repoURL, setup.SelectOptions{NoSetup: opts.NoSetup, Names: opts.SetupNames})
 	return err
 }
 
@@ -67,7 +67,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	if err != nil {
 		return err
 	}
-	if err := checkSelection(cfg, repoURL, opts); err != nil {
+	if err := checkSelection(ctx, cfg, repoURL, opts); err != nil {
 		return err
 	}
 	folder := opts.Folder
@@ -211,7 +211,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 		// The repository's own committed .gt.yaml, now checked out in the
 		// default-branch worktree, joins the plan and makes it untrusted; an
 		// explicit --setup subset selects from the global config only.
-		plan, err := setup.BarePlan(cfg, rcontext, setup.SelectOptions{Names: opts.SetupNames})
+		plan, err := setup.BarePlan(ctx, cfg, rcontext, setup.SelectOptions{Names: opts.SetupNames})
 		if err != nil {
 			return err
 		}

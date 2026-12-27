@@ -430,7 +430,7 @@ type SelectOptions struct {
 // names). Otherwise, every template whose match patterns match repoURL, as it is
 // or with an SSH alias replaced by the host it stands for, is
 // returned in config-file order.
-func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Template, error) {
+func Select(ctx context.Context, cfg config.Config, repoURL string, opts SelectOptions) ([]config.Template, error) {
 	if opts.NoSetup {
 		return nil, nil
 	}
@@ -452,7 +452,7 @@ func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Tem
 	if len(cfg.Setup.Templates) == 0 {
 		return nil, nil
 	}
-	urls, err := sshalias.URLs(cfg.SSH, repoURL)
+	urls, err := sshalias.URLs(ctx, cfg.SSH, repoURL)
 	if err != nil {
 		return nil, err
 	}
