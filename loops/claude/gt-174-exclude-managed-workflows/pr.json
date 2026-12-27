@@ -1,0 +1,17 @@
+{
+  "branch": "claude/gt-174-exclude-managed-workflows",
+  "created": "2026-12-27T08:26:43Z",
+  "entries": [],
+  "max": 5,
+  "open": {
+    "head": "b273b6771c3ec270edb726c188b33634ffa9da6a",
+    "pass": 1,
+    "review_base": null,
+    "started": "2026-12-27T08:26:43Z",
+    "step": "pass"
+  },
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
