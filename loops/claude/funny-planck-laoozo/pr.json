@@ -1117,9 +1117,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:gate-passes-without-running",
+      "check_reason": "The cause is the gate's acceptance rule, not the stage conditions this change is about, and nothing gets worse than on main. The fix needs a gate rule that tells an already validated tree from a preflight skipped by its own condition.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:201-208"
@@ -1335,9 +1336,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness:gate-passes-without-running",
+      "check_reason": "The cause is the gate's acceptance rule, not the stage conditions this change is about, and nothing gets worse than on main. The fix needs a gate rule that tells an already validated tree from a preflight skipped by its own condition.",
       "commit": null,
       "decision": "defer",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:201-208"
@@ -1404,13 +1406,7 @@
     }
   ],
   "max": 7,
-  "open": {
-    "head": "f01687e70272afaa54f07df01dd145355f0eff4a",
-    "pass": 7,
-    "review_base": null,
-    "started": "2026-12-27T05:42:10Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
   "questions": [
@@ -1593,6 +1589,19 @@
       "pass": 7,
       "recorded": "2026-12-27T05:38:36Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1c19c91e28eb"
+      ],
+      "head_after": "f01687e70272afaa54f07df01dd145355f0eff4a",
+      "head_before": "f01687e70272afaa54f07df01dd145355f0eff4a",
+      "pass": 7,
+      "recorded": "2026-12-27T05:42:12Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
