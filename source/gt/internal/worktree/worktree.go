@@ -444,7 +444,7 @@ func addExisting(ctx context.Context, runner git.Runner, inv *spec.Invocation, r
 // syncWithOrigin gives a local branch an upstream when it has none and
 // fast-forwards it to origin's. A fetch moves only refs/remotes, so the branch
 // can be behind without anything saying so. A branch with commits of its own,
-// or one that tracks another remote, is never moved.
+// or one that tracks another remote or a pull request, is never moved.
 func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation, root, branch string) error {
 	local, remote := "refs/heads/"+branch, "refs/remotes/origin/"+branch
 	// The configuration, because %(upstream) is empty for a remote given as a
@@ -455,6 +455,11 @@ func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation
 			return err
 		}
 	} else if r := strings.TrimSpace(tracked.Stdout); r != "origin" && r != "." { // "." is this repository
+		return nil
+	} else if merge, err := runner.Run(ctx, "", gitDir(root), "config", "--get", "branch."+branch+".merge"); err == nil &&
+		!strings.HasPrefix(merge.Stdout, "refs/heads/") {
+		// gh pr checkout records refs/pull/<n>/head on origin for a fork it
+		// cannot push to; origin's branch of the same name is unrelated.
 		return nil
 	}
 	counts, err := runner.Run(ctx, "", gitDir(root), "rev-list", "--left-right", "--count", local+"..."+remote)

@@ -215,6 +215,7 @@ func TestWorktreeAddKeepsAnUpstreamTheUserChose(t *testing.T) {
 		{"a local branch", ".", "refs/heads/main", "o2"},
 		// What gh pr checkout records for a fork: origin's branch of the same
 		// name has nothing to do with it.
+		{"a pull request on origin", "origin", "refs/pull/7/head", "o1"},
 		{"a fork by URL", "https://github.com/fork/r.git", "refs/heads/feature/old", "o1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,6 +264,25 @@ func TestAFailedCloneCanBeRetried(t *testing.T) {
 	}
 	if _, err := os.Stat("again/main/m1"); err != nil {
 		t.Errorf("the retried clone has no checkout: %v", err)
+	}
+}
+
+func TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded(t *testing.T) {
+	f := newOriginFixture(t)
+	origin := "file://" + gitOut(t, f.pusher, "remote", "get-url", "origin")
+	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
+	opts := clone.Options{RepoURL: origin, Folder: "nested/again", NoSetupAuth: true, NoSetup: true}
+
+	err := clone.Run(context.Background(), failingRunner{arg: "worktree"}, inv, testConfig(), opts)
+
+	if err == nil || !strings.Contains(err.Error(), "delete the folder to clone again") {
+		t.Errorf("Run() error = %v, want it to say how to clone again", err)
+	}
+	if err := clone.Run(context.Background(), git.ExecRunner{}, inv, testConfig(), opts); err == nil {
+		t.Error("cloned into a folder that exists")
+	}
+	if got := gitOut(t, "nested/again/.bare", "log", "-1", "--format=%s", "origin/feature/old"); got != "o1" {
+		t.Errorf("the download holds feature/old at %q, want o1", got)
 	}
 }
 
