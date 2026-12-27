@@ -1,17 +1,79 @@
 {
   "branch": "claude/gt-216-install-own-major",
   "created": "2026-12-27T05:01:39Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:unsupported-version",
+      "commit": "468fa1790ec9cbb4fe06fbff84a2c1039e7d166a",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:unsupported-version",
+        "failure_scenario": "A governed repository's `.gt-repo.yaml` records `gt_version: 5.2.1`, and its rendered gt-sync caller calls reusable-sync at `@v5`. gt v6.0.0 ships, then a vulnerability in `gt repo sync` is fixed in v6.0.1, the only line SECURITY.md:5 promises to fix. The weekly sync extracts major 5, filters the release list to `^v5\\.`, and installs the last v5 release, which is still vulnerable. It then runs `gt repo sync` with a write-scoped GITHUB_TOKEN. This repeats every week and the job stays green. `gt repo check` compares gt_version only with the running v5 binary, so it does not report that v6 exists. At the base, the same step ran `gh release download` with no tag and would have fetched v6.0.1. The unconfirmed step is that no v5 backport would be released; the documents in the tree promise none.",
+        "fingerprint": "4c3c411a6aff",
+        "issue": "Governed repositories stop receiving security fixes to the gt binary once a later major ships, with nothing to tell them. The step now installs the newest release of the recorded major, where the base installed the latest release. SECURITY.md:5 still says \"Only the latest release gets security fixes.\", and release.md:83, added here, says nothing on `main` reaches the previous tag after the next major. The binary runs in the sync job with `contents: write` and `pull-requests: write` (reusable-sync.yml:32-34), so a flaw fixed only in the newest major stays live in that job. The log prints only the chosen tag and never says a newer major exists. No attacker-controlled input is needed to get here: the state comes from `gt_version`, which gt itself writes (service.go:206). Overlaps correctness and maintainability: this is the cost of the major pin, and the support policy was not changed to match.",
+        "origin": "introduced",
+        "path": ".github/workflows/reusable-sync.yml",
+        "roots": [
+          5064588027
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "4c3c411a6aff",
+      "fix_files": [
+        ".github/workflows/reusable-sync.yml",
+        ".github/workflows/reusable-governance.yml",
+        ".github/workflows/reusable-conventional-commits.yml",
+        "source/gt/tests/reusable_install_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a repository held on an older major runs a gt that gets no security fixes and is not told",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": ".github/workflows/reusable-sync.yml",
+      "reachable_by": "SECURITY.md:5",
+      "reason": "Holding the major is the point of the change, so the run has to say what it costs.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestReusableWorkflowsInstallTheMajorThatRenderedTheRepository",
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "5207045c27c4e604b40c819008489d88e0f5104d",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T05:01:39Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "468fa1790ec9cbb4fe06fbff84a2c1039e7d166a"
+      ],
+      "fingerprints": [
+        "4c3c411a6aff"
+      ],
+      "head_after": "468fa1790ec9cbb4fe06fbff84a2c1039e7d166a",
+      "head_before": "5207045c27c4e604b40c819008489d88e0f5104d",
+      "pass": 1,
+      "recorded": "2026-12-27T05:01:44Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
