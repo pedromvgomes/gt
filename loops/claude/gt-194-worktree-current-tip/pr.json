@@ -948,16 +948,151 @@
       "severity": "AMBER",
       "test": "TestWorktreeAddKeepsAnUpstreamTheUserChose",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The user runs `gt clone <url> foo/` (or `work/foo/`) and foo does not exist. source/gt/internal/cli/local.go:65 passes inv.Args[1] unchanged as opts.Folder. ValidateFolder cleans only a local copy, so folder stays `foo/`. MkdirAll(filepath.Dir(\"foo/\")) creates `foo`, then os.Mkdir(\"foo/\") returns EEXIST, and Run returns `folder \"foo/\" already exists`. Nothing is cloned and an empty `foo` remains, so `gt clone <url> foo` now fails as well. At the base, os.Stat(\"foo/\") returned not-exist and the clone went ahead.",
+        "fingerprint": "c355d2773e79",
+        "issue": "A folder argument with a trailing slash makes every clone fail. `filepath.Dir(\"foo/\")` returns `foo`, not `.`, so the MkdirAll meant for the parent creates the target itself. The exclusive Mkdir that follows then reports ErrExist, and gt says the folder already exists when it did not. The return happens before the cleanup defer is registered, so the empty folder stays behind and a retry without the slash is refused too.",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065219605
+        ],
+        "severity": "RED",
+        "start_line": 1
+      },
+      "fingerprint": "c355d2773e79",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a clone into foo/ always fails",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "filepath.Dir of a path ending in a slash is the path itself.",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "Two `gt clone <url>` runs for the same repository start together (two terminals or two agent sessions in one directory; the entry point is the `gt clone` command). Both pass os.Stat(folder) at clone.go:82 with not-exist. Run A's git creates folder/.bare. Run B's `git clone --bare` then fails because the destination already exists and is not empty. B returns the error with usable == false, and its defer removes the whole folder while A is still cloning into it. A fails or loses its data, so neither run leaves a clone. Without this defer, B fails and A completes.",
+        "fingerprint": "e00d812c2cdd",
+        "issue": "The cleanup deletes `folder` on any failure, on the assumption that this run created it. The only basis is an earlier os.Stat, and nothing claims the folder atomically. When another process creates the folder between the Stat and git's own mkdir, this run's `git clone` fails and the deferred RemoveAll recursively deletes a directory it never created. The loss is another gt process's clone, so it is normally recoverable by cloning again.",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065177734
+        ],
+        "severity": "AMBER",
+        "start_line": 93
+      },
+      "fingerprint": "e00d812c2cdd",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 93,
+      "loses": "a second clone into the same folder deletes the first one's",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "As the owner directed (https://github.com/pedromvgomes/gt/pull/304#discussion_r5065210742): only the run that created the folder removes it.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The user has a global core.hooksPath or init.templateDir with a post-checkout hook that exits non-zero, for example one that calls a tool that is not installed. `gt clone` downloads a large repository and `git worktree add main main` checks out every file. The hook then exits 1, so the command returns non-zero. Run returns at line 146 with usable == false and the defer removes .bare and the populated main/. Each retry downloads everything again and deletes it again.",
+        "fingerprint": "218c4d5737e7",
+        "issue": "`usable` is set only after `git worktree add` exits zero, so a checkout that finished but returned non-zero makes gt delete the complete clone, object store included. `git worktree add` returns the post-checkout hook's exit status, and a failing smudge filter also makes it fail after all objects are downloaded. The user loses a full download and cannot get a clone by retrying, because the same failure deletes it each time. Without the cleanup, the bare repository and checkout stay on disk and can be repaired. I could not run git here to confirm the hook exit status.",
+        "origin": "introduced",
+        "path": "source/gt/internal/clone/clone.go",
+        "roots": [
+          5065177738
+        ],
+        "severity": "AMBER",
+        "start_line": 148
+      },
+      "fingerprint": "218c4d5737e7",
+      "fix_files": [
+        "source/gt/internal/clone/clone.go"
+      ],
+      "gap_because": null,
+      "harm": "data",
+      "issue": null,
+      "line": 148,
+      "loses": "a complete download deleted because a hook failed",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "source/gt/internal/clone/clone.go",
+      "reachable_by": "source/gt/internal/cli/local.go:67",
+      "reason": "As the owner directed (https://github.com/pedromvgomes/gt/pull/304#discussion_r5065210809): a complete download is kept.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestAFailedCloneKeepsWhatItDidNotCreateOrFullyDownloaded",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
-    "pass": 4,
-    "review_base": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
-    "started": "2026-12-27T08:05:48Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "8cd453efd34181e57a6d85811d7b4d7ec429456c",
   "phase": "pr",
   "questions": [
@@ -1069,6 +1204,23 @@
       "head_before": "dc6d2d49aef9d5eb6dcb275ca0dbc1b4b6f0f01a",
       "pass": 3,
       "recorded": "2026-12-27T07:58:47Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d"
+      ],
+      "fingerprints": [
+        "218c4d5737e7",
+        "c355d2773e79",
+        "e00d812c2cdd"
+      ],
+      "head_after": "40f3b2873cd46f7c03f50cbb3c1155b5a425c43d",
+      "head_before": "5dd14cf2642b27bd08c7016d901a4195ee74d8e1",
+      "pass": 4,
+      "recorded": "2026-12-27T08:09:43Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
