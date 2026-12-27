@@ -23,6 +23,8 @@ flow is described in `.agentic-toolkit/definitions/references/release.md`.
    means a major bump; a `feat` a minor; only fixes a patch. If the user named a
    version that disagrees, say so before overriding (`toleo release --bump
    source/gt=vX.Y.Z`).
+   Before a major, release whatever repositories pinned to the current major
+   still need: nothing on `main` reaches their tag afterwards.
 3. **Open the release pull request** with `toleo release`. It force-pushes
    `toleo/release` and opens the PR with `source/gt/CHANGELOG.md` and
    `.toleo/release.yaml`. Its `release-pr` and validate jobs must pass; a

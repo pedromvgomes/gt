@@ -70,6 +70,18 @@ no drift signal**: their caller files are still byte-identical, so `gt repo
 check` reports compliant. That is why the move is verified rather than
 assumed. Do not weaken it.
 
+The reusable workflows install the newest release of the major a repository's
+`gt_version` records, not the newest release overall: a later major renders
+another tag into the callers, so running it against files an earlier one
+rendered reports drift and fails `ci-gate`. The three "Install gt" steps
+(`reusable-governance.yml`, `reusable-conventional-commits.yml`,
+`reusable-sync.yml`) are copies that `TestReusableWorkflowsShareOneInstallStep`
+holds equal.
+
+A repository keeps running the workflows its own major tag points at, so a fix
+it needs before the next major ships has to be released **in its major first**.
+After the next major is out, nothing on `main` reaches the previous tag.
+
 The same property is why `v1` is the ref most likely to be stale in a local
 checkout: a plain `git fetch` will not update a tag that has *moved*, only add
 new ones. Use `git fetch origin --tags --force`.

@@ -28,6 +28,9 @@ override rather than an absent key. Any change to a default must preserve that.
 `gt repo config [--json]` prints the resolved spec with defaults applied. gt's
 own workflows consume that rather than re-parsing YAML with `yq`, whose `//`
 alternative operator treats an explicit `false` exactly like an absent key.
+The exception is the major in `gt_version`, which the reusable workflows'
+"Install gt" steps read with `sed` to choose the release to install, before
+there is a gt to ask. Their pattern has to follow `MajorTag`.
 
 ## Managed vs scaffold
 

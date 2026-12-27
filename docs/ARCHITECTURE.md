@@ -103,7 +103,9 @@ GitHub through a library. The rendered pipeline calls `lydite/actions`, and
   shared with `lydite`
   ([rule](../.agentic-toolkit/definitions/rules/keep-the-referral-context-string-synced-with-lydite.md)).
 - **Workflows read the resolved spec** from `gt repo config --json` and never parse the YAML themselves,
-  because `yq` can read an explicit `false` as a missing key.
+  because `yq` can read an explicit `false` as a missing key. The one exception is
+  the major in `gt_version`: the reusable workflows' "Install gt" steps read it with `sed`, because gt is
+  not installed yet (`TestReusableWorkflowsInstallTheMajorThatRenderedTheRepository`).
 - **Missing or failed**: a named GitHub setting is looked up by listing, because `gh` reports a missing
   one and a broken credential alike
   ([rule](../.agentic-toolkit/definitions/rules/list-rather-than-fetch-named-gh-resources.md)).

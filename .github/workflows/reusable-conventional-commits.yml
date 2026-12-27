@@ -76,9 +76,13 @@ jobs:
       # publishes, and the checksum is verified here rather than by code the
       # release also supplies. Runners are linux/amd64, hence the fixed asset.
       #
-      # Still the *latest* release rather than the tag this workflow was called
-      # at, which is what install.sh did too — a reusable workflow cannot see
-      # its own tag. Worth revisiting once a v2 exists and the two can disagree.
+      # The newest release of the major recorded in `gt_version`, the gt that
+      # rendered this repository's callers. A later major renders another major
+      # tag into them, so `gt repo check` run by one reports every caller as
+      # drifted and fails the gate. Read with sed because gt, which parses the
+      # file everywhere else, is not installed yet; the pattern takes the
+      # major `repogov.MajorTag` does from a top-level, single-line key. Without
+      # one there is no major to hold to, and the latest release is used.
       - name: Install gt
         if: github.repository != 'pedromvgomes/gt'
         env:
@@ -86,8 +90,26 @@ jobs:
           ASSET: gt_linux_amd64.tar.gz
         run: |
           set -euo pipefail
+          tag=""
+          major="$(sed -nE "s/^[\"']?gt_version[\"']?[[:space:]]*:[[:space:]]*[\"']?v?([0-9]+)([.+\"'[:space:]-].*)?\$/\\1/p" .gt-repo.yaml 2>/dev/null || true)"
+          if [[ -n "$major" ]]; then
+            releases="$(gh release list --repo pedromvgomes/gt --limit 1000 \
+              --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' \
+              | { grep -E "^v[0-9]+\.[0-9]+\.[0-9]+\$" || true; } | sort -V)"
+            tag="$({ grep "^v${major}\." <<<"$releases" || true; } | tail -n 1)"
+            if [[ -z "$tag" ]]; then
+              echo "::error::no gt release found for v${major}, the major gt_version names in .gt-repo.yaml."
+              exit 1
+            fi
+            # Only the latest release gets security fixes (SECURITY.md).
+            newest="$(tail -n 1 <<<"$releases")"
+            if [[ "${newest%%.*}" != "v${major}" ]]; then
+              echo "::warning::this repository runs gt ${tag}, and ${newest} is out. Only the latest release gets security fixes: upgrade gt and run 'gt repo sync'."
+            fi
+          fi
+          echo "Installing gt ${tag:-latest}"
           tmp="$(mktemp -d)"
-          gh release download --repo pedromvgomes/gt \
+          gh release download ${tag:+"$tag"} --repo pedromvgomes/gt \
             --pattern "$ASSET" --pattern checksums.txt --dir "$tmp"
           (cd "$tmp" && grep " ${ASSET}\$" checksums.txt | sha256sum -c -)
           tar -xzf "${tmp}/${ASSET}" -C "$tmp"
