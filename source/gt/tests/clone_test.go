@@ -77,7 +77,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"clone", "--bare", "--single-branch", "git@github.com:pedromvgomes/gt.git", filepath.Join("gt", ".bare")},
 		{"--git-dir=.bare", "config", "core.bare", "false"},
 		{"--git-dir=.bare", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
-		{"--git-dir=.bare", "fetch", "--tags", "origin"},
+		{"--git-dir=.bare", "fetch", "--tags", "--force", "origin"},
 		{"--git-dir=.bare", "remote", "show", "origin"},
 		{"--git-dir=.bare", "rev-parse", "--verify", "HEAD"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},

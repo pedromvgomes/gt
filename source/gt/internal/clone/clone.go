@@ -103,7 +103,8 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 		{"--git-dir=.bare", "config", "core.bare", "false"},
 		{"--git-dir=.bare", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
 		// --tags: a fetch follows only the tags on a branch it fetches.
-		{"--git-dir=.bare", "fetch", "--tags", "origin"},
+		// --force: without it, a tag that moved since the clone is an error.
+		{"--git-dir=.bare", "fetch", "--tags", "--force", "origin"},
 	}
 	for _, args := range commands {
 		if _, err := runner.Run(ctx, folder, args...); err != nil {
