@@ -521,15 +521,16 @@ token is stored anywhere.
 ### Upgrading across a major
 
 A major can change what your own `ci-*` and `cd-*` files mean, and gt never
-edits those. `gt repo sync` warns when it moves a repository to a later major,
-and `gt repo fleet sync` says so in the pull request. Make these changes in the
-same pull request as the sync:
+edits those. `gt repo sync` and `gt repo fleet check|sync` warn about every
+repository they move to a later major. Make these changes in the same pull
+request as the sync:
 
-- **To v6.** Each preflight output skips only its own stage. A `cd-preflight`
-  that emits only `run-publish=false` to hold back a delivery deploys without it
-  being published: emit `run-deploy=false` and `run-verify=false` as well. A
-  `ci-preflight` that emits only `run-build=false` or `run-test=false` runs the
-  later stages.
+- **To v6.** Each preflight output skips only its own stage, so emit `"false"`
+  for every stage that must not run without a skipped one:
+  - `run-publish=false` leaves `deploy` and `verify` running, so a delivery held
+    back with it alone deploys something that was never published.
+  - `run-deploy=false` leaves `verify` running.
+  - `run-build=false` leaves `test` and `end2end` running.
 
 ### Getting started
 

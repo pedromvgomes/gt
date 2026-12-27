@@ -20,6 +20,9 @@ type FleetResult struct {
 	Drifted  []Result
 	// PR is the URL of a PR opened by a sync run, when one was opened.
 	PR string
+	// Upgrade is the MajorUpgradeNotice for this repository, empty when the
+	// sync crosses no major.
+	Upgrade string
 	// Err records a per-repo failure. The sweep continues past it: one
 	// inaccessible repo must not hide the state of the other nine.
 	Err error
@@ -90,13 +93,13 @@ func sweepOne(ctx context.Context, gh GH, runner git.Runner, repo string, opts F
 		return res
 	}
 	res.Drifted = Drifted(report.Results)
+	res.Upgrade = MajorUpgradeNotice(report.Spec.GTVersion, opts.GTVersion)
 
 	if !opts.Apply || len(res.Drifted) == 0 {
 		return res
 	}
 
-	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch,
-		MajorUpgradeNotice(report.Spec.GTVersion, opts.GTVersion))
+	url, err := applyAndPropose(ctx, gh, runner, dir, repo, govOpts, opts.Branch)
 	if err != nil {
 		res.Err = err
 		return res
@@ -142,7 +145,7 @@ func ensureClone(ctx context.Context, runner git.Runner, repo, cacheDir string) 
 
 // applyAndPropose syncs the working tree and opens (or updates) a PR.
 func applyAndPropose(
-	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch, notice string,
+	ctx context.Context, gh GH, runner git.Runner, dir, repo string, govOpts Options, branch string,
 ) (string, error) {
 	if _, _, err := Sync(govOpts); err != nil {
 		return "", err
@@ -170,20 +173,10 @@ func applyAndPropose(
 		return "", fmt.Errorf("push %s: %w", branch, err)
 	}
 
-	body := "Automated `gt repo fleet sync`, run locally because it updates files " +
-		"under `.github/workflows/` that `GITHUB_TOKEN` cannot write."
-	if notice != "" {
-		body += "\n\n" + notice
-	}
-
 	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
 		"--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
 	if err == nil {
 		if url := strings.TrimSpace(string(existing)); url != "" {
-			// The branch was just replaced, so the description has to be too.
-			if _, err := gh.Run(ctx, "pr", "edit", url, "--body", body); err != nil {
-				return "", fmt.Errorf("update the description of %s: %w", url, err)
-			}
 			return url, nil
 		}
 	}
@@ -191,7 +184,8 @@ func applyAndPropose(
 	created, err := gh.Run(ctx, "pr", "create", "--repo", repo,
 		"--head", branch,
 		"--title", "chore(gt): sync repository governance",
-		"--body", body)
+		"--body", "Automated `gt repo fleet sync`, run locally because it updates files "+
+			"under `.github/workflows/` that `GITHUB_TOKEN` cannot write.")
 	if err != nil {
 		return "", fmt.Errorf("open PR for %s: %w", repo, err)
 	}

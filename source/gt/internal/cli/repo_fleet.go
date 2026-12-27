@@ -113,6 +113,9 @@ func printFleetResults(inv *spec.Invocation, results []repogov.FleetResult, appl
 				detail += "  -> " + r.PR
 			}
 			_, _ = fmt.Fprintf(inv.Env.Stdout, "  %-40s %s\n", r.Repo, detail)
+			if r.Upgrade != "" {
+				inv.Warning("%s: %s", r.Repo, r.Upgrade)
+			}
 		}
 	}
 
