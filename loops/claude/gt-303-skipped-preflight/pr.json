@@ -1870,16 +1870,190 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A repository sets `pipeline.ci.stages: [build, test]`, a shape the new test itself renders. The only job in its own ci-build.yml has `if: github.event.pull_request.draft == false`. I found no such repository in the tree; the input is the repository-owned stage file. On a draft pull request build is skipped. test needs build and its condition is only `needs.attest.outputs.validated != 'true'`, because afterSkipGuard is added only when preflight exists, so the implicit success() skips test too. Neither 'failure' nor 'cancelled' is in needs.*.result and no NothingRan block was rendered, so ci-gate passes and posts gt/validated-tree. When the pull request is marked ready, the tree is unchanged, attest reports validated=true, every stage skips again, and the pull request merges without build or test having run.",
+        "fingerprint": "a483853d53b9",
+        "issue": "The gate only detects 'no stage ran' when the spec has a preflight stage. For a pipeline without one, nothingRan returns an empty string and the check is not rendered. ci-gate then still passes and attests a tree on which every stage was skipped, which is the failure this change sets out to close. An untested tree gets a green required check and a `gt/validated-tree` status, and later runs of that tree skip the pipeline because of it. The person who writes the `if:` owns the repository's ci-* files and could already change the gate, so this is an honest mistake that fails silently, not a privilege gain. The question for the owner is whether the gap is worth closing where the gate decides.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5068999871
+        ],
+        "severity": "AMBER",
+        "start_line": 353
+      },
+      "fingerprint": "a483853d53b9",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#309",
+      "lands_on": {
+        "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+        "fingerprints": [
+          "683061c9eeba",
+          "f407967aa1e2",
+          "4d6d78fb2d0a",
+          "84f20e604cba",
+          "3bb9ddb67e74"
+        ]
+      },
+      "line": 353,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "nbzcee7tbj4p",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068990659"
+      },
+      "pass": 7,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to keep this change to a preflight that was itself skipped; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A governed repository's ci-build.yml, ci-test.yml and ci-end2end.yml each carry `if: github.event.pull_request.draft == false` on their only job, and ci-preflight.yml is the stock stub. A draft pull request is opened: preflight succeeds, and build, test and end2end all report `skipped`. `needs.preflight.result != 'success'` is false, so ci-gate passes and its 'Attest the validated tree' step posts gt/validated-tree for that tree. The pull request is then marked ready with no new commit. The attest job finds the matching tree and returns validated=true, so every stage is skipped by attestGuard and the gate passes again. The pull request merges with its tests never run. The trigger is a repository-owned leaf file; none in this tree has such an `if:` that I found.",
+        "fingerprint": "bd68561b7f5f",
+        "issue": "The gate only detects 'nothing ran' through preflight's own result. If preflight succeeds and every other stage is skipped by an `if:` in its own leaf workflow, or the spec has no preflight stage and the leaves are skipped, ci-gate still passes and attests a tree nothing tested. That attestation then suppresses the later run that would have tested it. This is the same harm the change sets out to close. The README upgrade note admits it for drafts, but nothing in the gate reports it. Whoever writes the leaf `if:` already has push access to the governed repository, so this is a silent mistake rather than an attack. The owner should decide whether the gap is worth closing where the attestation is written.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5068972205
+        ],
+        "severity": "AMBER",
+        "start_line": 351
+      },
+      "fingerprint": "bd68561b7f5f",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": "pedromvgomes/gt#309",
+      "lands_on": {
+        "commit": "ac9266e149d9a2f05781b370c470411265c3f61c",
+        "fingerprints": [
+          "60a665e1cbc0",
+          "b1778e8056eb",
+          "cf52520efdb6",
+          "6eb2bdd8712f"
+        ]
+      },
+      "line": 351,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "owner_answer": {
+        "by": "pedromvgomes",
+        "question": "j4lq7ouvcev4",
+        "url": "https://github.com/pedromvgomes/gt/pull/308#discussion_r5068990724"
+      },
+      "pass": 7,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The owner chose to keep this change to a preflight that was itself skipped; the behaviour is as at the base.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:gate-bypass",
+      "commit": null,
+      "decision": "defer",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222"
+      ],
+      "finding": {
+        "category": "security:gate-bypass",
+        "failure_scenario": "A governed repository sets pipeline.ci.stages to [build, test], the configuration the new test calls 'ci without preflight'. Its own ci-build.yml has one job with `if: github.event.pull_request.draft == false`. I found no such file in this tree, because stage files belong to governed repositories. (1) A colleague opens a same-repository draft pull request. attest reports validated=false, and build's result is 'skipped'. (2) test needs build and its `if:` has no status-check function, so the implicit success() skips it too. (3) needs.*.result contains no 'failure' or 'cancelled', and NothingRan is \"\", so the template renders no further check. ci-gate passes and posts gt/validated-tree for the tree. (4) The pull request is marked ready with the same tree. reusable-attest.yml finds the status and returns validated=true, so every stage is skipped and ci-gate is green. (5) The squash merge has the same tree, so the push run skips as well, and a tag passes verify-attestation. Code that was never built or tested is merged and can be published.",
+        "fingerprint": "1d66921a6a50",
+        "issue": "The new guard against a green gate on an untested tree is switched off for any pipeline without a preflight stage. There, a job-level `if:` that skips the first stage's only job still leaves nothing that ran, yet ci-gate passes and records `gt/validated-tree`. That status then suppresses later runs and satisfies cd-orchestration's `require: true` check. docs/THREAT_MODEL.md, \"What we protect\" item 5, says ci-gate and `gt/validated-tree` must come from a run that passed. The status is posted only when the token can write, so this path needs a same-repository pull request. Its author already has push access and is trusted not to forge a check, so no privilege is gained. The gate still fails silently, though, for a colleague who only opened a draft. Please decide whether to close the gap at the gate. README's v6 note says that skipping every stage some other way passes the gate, but the change itself wrote that note. This overlaps the correctness axis.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5068999873
+        ],
+        "severity": "AMBER",
+        "start_line": 353
+      },
+      "fingerprint": "1d66921a6a50",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": "pedromvgomes/gt#309",
+      "lands_on": {
+        "commit": "43c5062830b1a640364bb5e094c42e36ef6a3304",
+        "fingerprints": [
+          "683061c9eeba",
+          "f407967aa1e2",
+          "4d6d78fb2d0a",
+          "84f20e604cba",
+          "3bb9ddb67e74"
+        ]
+      },
+      "line": 353,
+      "loses": "untested code merges",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "deferred",
+      "pass": 7,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "source/gt/internal/repogov/templates/workflows/ci-orchestration.yml.tmpl:222",
+      "reason": "The same gap as a483853d53b9: the owner chose to keep this change to a preflight that was itself skipped.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
     }
   ],
   "max": 7,
-  "open": {
-    "head": "ac9266e149d9a2f05781b370c470411265c3f61c",
-    "pass": 7,
-    "review_base": "ac9266e149d9a2f05781b370c470411265c3f61c",
-    "started": "2026-12-27T23:13:46Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "e21d64ed06a2297045209f7fa9521d571c9ed35b",
   "phase": "pr",
   "questions": [
@@ -2203,6 +2377,21 @@
       "unfixed": [
         "a483853d53b9"
       ],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1d66921a6a50",
+        "a483853d53b9",
+        "bd68561b7f5f"
+      ],
+      "head_after": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "head_before": "ac9266e149d9a2f05781b370c470411265c3f61c",
+      "pass": 7,
+      "recorded": "2026-12-27T23:16:23Z",
+      "step": "pass",
+      "unfixed": [],
       "warnings": []
     }
   ],
