@@ -47,12 +47,16 @@ func hostsOf(ssh config.SSH, alias string) []string {
 }
 
 // The two forms of an SSH URL, as what precedes the host, the host and the rest.
-// The user and the host hold no character a shell acts on, because ssh expands
-// both into the commands of a "Match exec".
+// A host in brackets fits neither, and is taken for no alias.
 var (
-	urlForm = regexp.MustCompile(`^(ssh://(?:[\w.+-]*@)?)([\w.-]+)((?::\d+)?/.*)$`)
-	scpForm = regexp.MustCompile(`^((?:[\w.+-]*@)?)([\w.-]+)(:/?[^/].*)$`)
+	urlForm = regexp.MustCompile(`^(ssh://(?:[^/@]*@)?)([^:/\[]+)((?::\d+)?/.*)$`)
+	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/\[]+)(:/?[^/].*)$`)
 )
+
+// plainDestination is what ssh is asked about. It holds no character a shell acts
+// on, nor a "%" that could encode one, because ssh expands the user and the host
+// into the commands of a "Match exec".
+var plainDestination = regexp.MustCompile(`^(ssh://)?([\w.+~-]*@)?[\w.-]+(:\d+)?$`)
 
 // URLs returns every URL a match pattern is tested against: repoURL, followed by
 // the same URL for each host its own host is an SSH alias of. A pattern written
@@ -96,6 +100,9 @@ func URLs(ctx context.Context, ssh config.SSH, repoURL string) ([]string, error)
 // does for every fetch. The host is empty where there is neither an ssh nor a
 // configuration that could hold an alias.
 func configuredHost(ctx context.Context, destination string) (host string, err error) {
+	if !plainDestination.MatchString(destination) {
+		return host, errors.New("its user or host has a character that is not passed to ssh")
+	}
 	// ssh passes over its own configuration in silence when it cannot read it.
 	f, err := os.Open(ConfigPath)
 	if err == nil {
@@ -115,7 +122,7 @@ func configuredHost(ctx context.Context, destination string) (host string, err e
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		err = errors.New(strings.TrimSpace(string(exit.Stderr)))
+		err = fmt.Errorf("ssh -G: %w: %s", err, strings.TrimSpace(string(exit.Stderr)))
 	}
 	_, host, _ = strings.Cut("\n"+string(out), "\nhostname ")
 	host, _, _ = strings.Cut(host, "\n")

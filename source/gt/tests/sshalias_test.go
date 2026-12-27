@@ -31,7 +31,6 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		"git@github-found:acme/app.git":             "git@github.com:acme/app.git",
 		"git@by-user:acme/app.git":                  "git@github.com:acme/app.git",
 		"ssh://git@by-user:22/acme/app.git":         "ssh://git@github.com:22/acme/app.git",
-		"git@$(x):acme/app.git":                     "",
 		"git@github-any-1:acme/app.git":             "git@github.com:acme/app.git",
 		"git@quoted:acme/app.git":                   "git@github.com:acme/app.git",
 		"git@corp:acme/app.git":                     "git@gitlab.corp:acme/app.git",
@@ -90,11 +89,11 @@ func TestAnInvalidSSHConfigIsAnErrorOnlyWhereItIsNeeded(t *testing.T) {
 		if _, err := setup.Select(t.Context(), config.Config{SSH: ssh, Setup: templates}, url, setup.SelectOptions{}); (err != nil) != fails {
 			t.Errorf("Select(%s) error = %v, want an error: %v", url, err, fails)
 		}
-		if _, err := setauth.ResolveProfile(t.Context(), nil, ssh, url, "", false); err != nil {
-			t.Errorf("ResolveProfile(%s) without profiles: %v", url, err)
+		if _, err := setauth.ResolveProfile(t.Context(), []config.Profile{{Name: "by-name"}}, ssh, url, "", false); err != nil {
+			t.Errorf("ResolveProfile(%s) without a pattern: %v", url, err)
 		}
-		if _, err := setup.Select(t.Context(), config.Config{SSH: ssh}, url, setup.SelectOptions{}); err != nil {
-			t.Errorf("Select(%s) without templates: %v", url, err)
+		if _, err := setup.Select(t.Context(), config.Config{SSH: ssh, Setup: config.Setup{Templates: []config.Template{{Name: "by-name"}}}}, url, setup.SelectOptions{}); err != nil {
+			t.Errorf("Select(%s) without a pattern: %v", url, err)
 		}
 	}
 }
@@ -103,6 +102,11 @@ func TestWhenSSHCannotBeAskedAboutAnAlias(t *testing.T) {
 	const origin = "git@gh-work:acme/app.git"
 	writeSSHConfig(t, "")
 	file := sshalias.ConfigPath
+	for _, unsafe := range []string{"git@$(x):acme/app.git", "$(x)@gh-work:acme/app.git", "ssh://a%24b@gh-work/acme/app.git"} {
+		if _, err := sshalias.URLs(t.Context(), config.SSH{}, unsafe); err == nil {
+			t.Errorf("%s is passed to ssh", unsafe)
+		}
+	}
 
 	sshalias.ConfigPath = filepath.Join(file, "below-a-file")
 	if _, err := sshalias.URLs(t.Context(), config.SSH{}, origin); err == nil {

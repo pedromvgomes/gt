@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,7 +58,7 @@ func ResolveProfile(ctx context.Context, profiles []config.Profile, ssh config.S
 		}
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
-	if len(profiles) == 0 {
+	if !slices.ContainsFunc(profiles, func(p config.Profile) bool { return len(p.Match) > 0 }) {
 		return Profile{}, nil
 	}
 	urls, err := sshalias.URLs(ctx, ssh, repoURL)

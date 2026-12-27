@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
@@ -449,7 +450,7 @@ func Select(ctx context.Context, cfg config.Config, repoURL string, opts SelectO
 		}
 		return out, nil
 	}
-	if len(cfg.Setup.Templates) == 0 {
+	if !slices.ContainsFunc(cfg.Setup.Templates, func(t config.Template) bool { return len(t.Match) > 0 }) {
 		return nil, nil
 	}
 	urls, err := sshalias.URLs(ctx, cfg.SSH, repoURL)

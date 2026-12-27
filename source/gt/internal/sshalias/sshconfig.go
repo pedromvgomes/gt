@@ -14,8 +14,8 @@ type HostEntry struct {
 	Identity string
 }
 
-// ConfigPath is the path to the user's SSH client config. Tests may
-// override it; an empty value disables the lookup.
+// ConfigPath is the path to the user's SSH client config, empty where there is
+// no home directory. Tests point it at a file of their own.
 var ConfigPath = defaultConfigPath()
 
 func defaultConfigPath() string {
