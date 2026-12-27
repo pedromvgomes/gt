@@ -1,17 +1,155 @@
 {
   "branch": "claude/funny-planck-laoozo",
   "created": "2026-12-27T04:43:19Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:fail-open-on-skipped-preflight",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/templates/scaffolds/preflight.yml.tmpl:32-46",
+        "source/gt/internal/repogov/templates/scaffolds/preflight.yml.tmpl:5-8",
+        "source/gt/internal/repogov/pipeline.go:147",
+        "source/gt/internal/repogov/pipeline.go:202-213",
+        "source/gt/internal/repogov/pipeline.go:424-427",
+        "README.md:382-385"
+      ],
+      "finding": {
+        "category": "correctness:fail-open-on-skipped-preflight",
+        "failure_scenario": "A governed repository puts a job-level `if:` on the only job in its own cd-preflight.yml, for example `if: github.event_name == 'push'`, to keep workflow_dispatch runs from delivering. On a dispatch, the called workflow's only job is skipped, so the preflight job's result is `skipped` and its outputs are empty. At the base, publish, deploy and verify were all skipped. With this guard, failure() is false, needs.*.result contains no 'cancelled', and '' != 'false' is true, so publish and deploy run. The file belongs to the governed repository, and I found no in-tree instance. The step I could not confirm by running it is that GitHub reports the calling job as `skipped` when every job in the called workflow is skipped.",
+        "fingerprint": "cf7d7e66e046",
+        "issue": "The guard treats a skipped preflight the same as a skipped sibling stage. If preflight itself is skipped its outputs are empty, every `run-<stage> != 'false'` holds, and all stages run. Before the change, a skipped preflight stopped every gated stage through the implicit success(). In CD that turns a delivery that was held back into a full publish and deploy.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5064514010
+        ],
+        "severity": "AMBER",
+        "start_line": 28
+      },
+      "fingerprint": "cf7d7e66e046",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 28,
+      "loses": null,
+      "needs": null,
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": "Searched the whole tree for cd-preflight, preflight, workflow_dispatch and github.event_name. No preflight job carries a job-level if: apart from the CI attest guard, which every gated CI stage carries too, and no document recommends skipping preflight to hold back a delivery.",
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": null,
+      "reason": "Nothing shipped or documented puts the CD preflight job itself in a skipped state; the documented way to hold a stage back is its own run-<stage>=false.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:behaviour-change-on-upgrade",
+      "commit": "991b5fcae709d7f60bec174cdcdec865ba62452f",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:behaviour-change-on-upgrade",
+        "failure_scenario": "A governed repository's cd-preflight.yml emits only run-publish=false for a tag that should not ship, relying on deploy and verify being skipped behind publish. It upgrades gt and syncs, and cd-orchestration.yml is re-rendered. On the next such tag, publish is skipped, `!failure()` and the cancelled check hold, and run-deploy is empty and so != 'false'. cd-deploy.yml runs and deploys a version that was never published, or redeploys an old one. The trigger is the output of the repository-owned cd-preflight.yml. No such repository is in this tree, since gt's own CD is disabled.",
+        "fingerprint": "d4131e2e3c93",
+        "issue": "In CD, `run-publish=false` alone used to stop the whole delivery, because the implicit success() skipped deploy and verify. With the guard, the same preflight output now runs deploy with no published artefact. An existing governed repository gets this on its next `gt repo sync`. Its cd-preflight.yml is a scaffold gt never rewrites, so the new warning in the scaffold header does not reach it, and nothing in the change tells upgraders to revisit their preflight. The harm is an unintended production deploy from a job holding contents: write, packages: write and inherited secrets.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/pipeline.go",
+        "roots": [
+          5064514016
+        ],
+        "severity": "AMBER",
+        "start_line": 205
+      },
+      "fingerprint": "d4131e2e3c93",
+      "fix_files": [
+        "docs/adr/0008-a-skipped-stage-does-not-skip-the-stages-after-it.md"
+      ],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 205,
+      "loses": "The owner of a repository whose cd-preflight emits only run-publish=false gets an unintended deploy after syncing.",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/pipeline.go",
+      "reachable_by": "README.md:384",
+      "reason": "The semantics are deliberate, so the defect is that the break is not declared to upgraders. The owner chose to keep the rule for CD and release it as a new major.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestSkippedStageDoesNotSkipTheStagesAfterIt pins the declared rule; the declaration itself is prose",
+      "tracked": null
+    },
+    {
+      "category": "correctness:misleading-comment",
+      "commit": "b1c4bd66955303726869592cbe52b9bb5bb1712a",
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "2cae01d612f2",
+      "fix_files": [
+        "source/gt/tests/repogov_pipeline_test.go"
+      ],
+      "line": 1,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/tests/repogov_pipeline_test.go",
+      "reason": "The comment said the opposite of what an empty output does.",
+      "severity": "GREEN"
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "77a5ffce9f8508e7e55ab433a516779fcf185b0e",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-27T04:43:19Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "f46d01ba3b0cb69847154f83c536d2cdd2a7e128",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "991b5fcae709d7f60bec174cdcdec865ba62452f",
+        "b1c4bd66955303726869592cbe52b9bb5bb1712a",
+        "f9062f533b85e06ae395082f6baa8b12f8a7cbd3"
+      ],
+      "fingerprints": [
+        "cf7d7e66e046",
+        "d4131e2e3c93"
+      ],
+      "head_after": "f9062f533b85e06ae395082f6baa8b12f8a7cbd3",
+      "head_before": "77a5ffce9f8508e7e55ab433a516779fcf185b0e",
+      "other_commits": [
+        {
+          "commit": "f9062f533b85e06ae395082f6baa8b12f8a7cbd3",
+          "reason": "Re-renders the managed ci-orchestration.yml, the RED finding the review could not attach to a line."
+        }
+      ],
+      "pass": 1,
+      "recorded": "2026-12-27T04:51:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
