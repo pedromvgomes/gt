@@ -2,9 +2,11 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,26 +53,36 @@ func newOriginFixture(t *testing.T) *originFixture {
 	gitOut(t, f.pusher, "switch", "-q", "-C", "main")
 	f.push("main", "m1")
 	f.push("feature/old", "o1")
+	gitOut(t, f.pusher, "switch", "-q", "--detach", "main")
+	f.commit(f.pusher, "released")
 	gitOut(t, f.pusher, "tag", "v1")
 	gitOut(t, f.pusher, "push", "-q", "origin", "v1")
 
 	t.Chdir(base)
-	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
-	if err := clone.Run(context.Background(), git.ExecRunner{}, inv, testConfig(), clone.Options{
-		RepoURL: origin, Folder: "work", NoSetupAuth: true, NoSetup: true,
-	}); err != nil {
-		t.Fatalf("clone: %v", err)
-	}
+	f.clone(git.ExecRunner{}, "file://"+origin)
 	return f
+}
+
+func (f *originFixture) clone(runner git.Runner, url string) {
+	f.t.Helper()
+	inv := testInvocation("", &strings.Builder{}, &strings.Builder{}, false)
+	// A path is cloned by copying every object, which hides what a transport
+	// leaves out.
+	if err := clone.Run(context.Background(), runner, inv, testConfig(), clone.Options{
+		RepoURL: url, Folder: filepath.Base(f.root), NoSetupAuth: true, NoSetup: true,
+	}); err != nil {
+		f.t.Fatalf("clone: %v", err)
+	}
 }
 
 // push adds a commit holding a file called name to branch and pushes it.
 func (f *originFixture) push(branch, name string) {
 	f.t.Helper()
-	if gitOut(f.t, f.pusher, "branch", "--list", branch) == "" && branch != "main" {
+	switch {
+	case gitOut(f.t, f.pusher, "branch", "--list", branch) != "":
+		gitOut(f.t, f.pusher, "switch", "-q", branch)
+	case branch != "main": // main is unborn at its first push
 		gitOut(f.t, f.pusher, "switch", "-q", "-c", branch, "main")
-	} else {
-		gitOut(f.t, f.pusher, "switch", "-q", "-C", branch)
 	}
 	f.commit(f.pusher, name)
 	gitOut(f.t, f.pusher, "push", "-q", "origin", branch)
@@ -108,7 +120,7 @@ func TestCloneKeepsNoLocalCopyOfOtherBranches(t *testing.T) {
 		t.Errorf("local branches = %q, want main alone", got)
 	}
 	if got := gitOut(t, f.root, "tag"); got != "v1" {
-		t.Errorf("tags = %q, want v1, which is on another branch", got)
+		t.Errorf("tags = %q, want v1, which is on no branch", got)
 	}
 	f.push("feature/old", "o2")
 	if _, err := f.add("feature/old", ""); err != nil {
@@ -217,4 +229,31 @@ func TestWorktreeAddReportsABranchCheckedOutElsewhere(t *testing.T) {
 		t.Error("Add() succeeded for a branch that is checked out in another worktree")
 	}
 	assertOmits(t, "stderr", stderr, "Worktree created at ")
+}
+
+type failingRunner struct {
+	git.ExecRunner
+	arg string
+}
+
+func (r failingRunner) Run(ctx context.Context, dir string, args ...string) (git.Result, error) {
+	if slices.Contains(args, r.arg) {
+		return git.Result{}, errors.New("connection lost")
+	}
+	return r.ExecRunner.Run(ctx, dir, args...)
+}
+
+// When origin cannot be asked for its default branch, gt guesses main. The
+// branch HEAD names must still be free to check out.
+func TestCloneThatGuessesTheDefaultBranchLeavesTheRealOneFree(t *testing.T) {
+	f := newOriginFixture(t)
+	origin := gitOut(t, f.pusher, "remote", "get-url", "origin")
+	gitOut(t, origin, "symbolic-ref", "HEAD", "refs/heads/feature/old")
+	f.root = filepath.Join(filepath.Dir(f.root), "guessed")
+
+	f.clone(failingRunner{arg: "show"}, "file://"+origin)
+
+	if _, err := f.add("feature/old", ""); err != nil {
+		t.Errorf("the real default branch cannot be checked out: %v", err)
+	}
 }

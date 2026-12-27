@@ -102,7 +102,8 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	commands := [][]string{
 		{"--git-dir=.bare", "config", "core.bare", "false"},
 		{"--git-dir=.bare", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
-		{"--git-dir=.bare", "fetch", "origin"},
+		// --tags: a fetch follows only the tags on a branch it fetches.
+		{"--git-dir=.bare", "fetch", "--tags", "origin"},
 	}
 	for _, args := range commands {
 		if _, err := runner.Run(ctx, folder, args...); err != nil {
@@ -120,7 +121,9 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 	}
 	inv.Info("Default branch: %s", defaultBranch)
 
-	if result, err := runner.Run(ctx, folder, "--git-dir=.bare", "rev-parse", "refs/heads/"+defaultBranch); err == nil {
+	// Detached, because git refuses to check out in a worktree the branch HEAD
+	// names. HEAD itself is read, since defaultBranch can be a guess.
+	if result, err := runner.Run(ctx, folder, "--git-dir=.bare", "rev-parse", "--verify", "HEAD"); err == nil {
 		commit := strings.TrimSpace(result.Stdout)
 		if commit != "" {
 			if _, err := runner.Run(ctx, folder, "--git-dir=.bare", "update-ref", "--no-deref", "HEAD", commit); err != nil {

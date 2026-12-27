@@ -56,7 +56,7 @@ func TestRunMinimalClonePath(t *testing.T) {
 			"--git-dir=.bare remote show origin": {
 				Stdout: "* remote origin\n  HEAD branch: trunk\n",
 			},
-			"--git-dir=.bare rev-parse refs/heads/trunk": {
+			"--git-dir=.bare rev-parse --verify HEAD": {
 				Stdout: "abc123\n",
 			},
 		},
@@ -77,9 +77,9 @@ func TestRunMinimalClonePath(t *testing.T) {
 		{"clone", "--bare", "--single-branch", "git@github.com:pedromvgomes/gt.git", filepath.Join("gt", ".bare")},
 		{"--git-dir=.bare", "config", "core.bare", "false"},
 		{"--git-dir=.bare", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"},
-		{"--git-dir=.bare", "fetch", "origin"},
+		{"--git-dir=.bare", "fetch", "--tags", "origin"},
 		{"--git-dir=.bare", "remote", "show", "origin"},
-		{"--git-dir=.bare", "rev-parse", "refs/heads/trunk"},
+		{"--git-dir=.bare", "rev-parse", "--verify", "HEAD"},
 		{"--git-dir=.bare", "update-ref", "--no-deref", "HEAD", "abc123"},
 		{"--git-dir=.bare", "worktree", "add", "trunk", "trunk"},
 		{gitDir(root), "worktree", "add", "--detach", filepath.Join(root, "scratch"), "origin/trunk"},
