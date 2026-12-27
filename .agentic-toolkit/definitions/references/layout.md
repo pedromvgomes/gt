@@ -18,7 +18,7 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
     git/                  # the one git seam: Runner, ExecRunner, FindRepoRoot, ParseDefaultBranch
     config/               # global + per-repo YAML: Config, Profile, SSH, Setup, Template; the library's Default, overlay and Validate
     clone/                # gt clone: bare layout, URL resolution, HTTPS→SSH
-    sshalias/             # SSH host aliases from gt's config and ~/.ssh/config: CanonicalHost, ConfiguredFor, URLs
+    sshalias/             # SSH host aliases from gt's config and ~/.ssh/config: CanonicalHost, ConfiguredFor, Resolve
     worktree/             # gt wt add|rm|list|nuke|prune-branches; ParseSpec validates <type>/<name>
     scratch/              # gt scratch, and Ensure, which clone calls to create the detached scratch worktree
     shellinit/            # gt shell-init: the bash/zsh/fish function and RecordCD (the GT_CD_FILE hand-off)

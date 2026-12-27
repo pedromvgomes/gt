@@ -15,8 +15,9 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
-func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
-	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n")
+func TestResolveAddsTheHostAnAliasStandsFor(t *testing.T) {
+	writeSSHConfig(t, "Host github-found other\n  User git\nHost github-found\n  Hostname GitHub.com\n"+
+		"Host github-found\n  Hostname gitlab.com\nHost github.com\n  Hostname ssh.github.com\n")
 	ssh := config.SSH{
 		HostAliases: map[string]string{"github.com": "github-personal"},
 		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work"}},
@@ -39,21 +40,22 @@ func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {
 		if canonical != "" {
 			want = append(want, canonical)
 		}
-		if got := sshalias.URLs(ssh, in); !slices.Equal(got, want) {
-			t.Errorf("URLs(%q) = %q, want %q", in, got, want)
+		alias, got := sshalias.Resolve(ssh, in)
+		if !slices.Equal(got, want) || (alias != "") != (canonical != "") {
+			t.Errorf("Resolve(%q) = %q, %q, want %q", in, alias, got, want)
 		}
 	}
 }
 
-func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
+func TestResolveAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
 	ssh := config.SSH{
 		HostAliases: map[string]string{"www.github.com": "github-work", "github.com": "github-work"},
 		UserAliases: map[string]map[string]string{"work": {"github.com": "github-work", "a.github.com": "github-work", "b.github.com": "github-work", "c.github.com": "github-work"}},
 	}
 	want := []string{"git@github-work:a/b", "git@github.com:a/b", "git@www.github.com:a/b", "git@a.github.com:a/b", "git@b.github.com:a/b", "git@c.github.com:a/b"}
 	for range 20 {
-		if got := sshalias.URLs(ssh, want[0]); !slices.Equal(got, want) {
-			t.Fatalf("URLs() = %q, want %q", got, want)
+		if _, got := sshalias.Resolve(ssh, want[0]); !slices.Equal(got, want) {
+			t.Fatalf("Resolve() = %q, want %q", got, want)
 		}
 		if got := sshalias.CanonicalHost(ssh, "github-work"); got != "github.com" {
 			t.Fatalf("CanonicalHost() = %q, want github.com", got)
@@ -65,6 +67,7 @@ func TestURLsAndCanonicalHostAreStableForAnAliasOfTwoHosts(t *testing.T) {
 // earlier one that covers the whole host. Otherwise the list order decides, for
 // an aliased origin as for any other.
 func TestResolveProfileOrderForAnAliasedOrigin(t *testing.T) {
+	writeSSHConfig(t, "Host github.com\n  Hostname ssh.github.com\n  Port 443\n")
 	ssh := config.SSH{UserAliases: map[string]map[string]string{"work": {"github.com": "github-work"}}}
 	const aliased, plain = "git@github-work:acme/app.git", "git@github.com:acme/app.git"
 	for _, tc := range []struct{ url, first, second, want string }{
@@ -73,6 +76,10 @@ func TestResolveProfileOrderForAnAliasedOrigin(t *testing.T) {
 		{aliased, "github.com:acme/*", "*", "first"},
 		{aliased, "*", "github.com:acme/*", "first"},
 		{aliased, "github.com:other/*", "*", "second"},
+		{aliased, "github.com:acme/*", "git@*:acme/*", "first"},
+		{aliased, "github.com:*", "github-w*:acme/*", "second"},
+		{"git@github-work:acme/github-work-tools.git", "github.com:*", "github-work", "second"},
+		{plain, "github.com:acme/*", "git@github.com:*", "first"},
 	} {
 		profiles := []config.Profile{{Name: "first", Match: []string{tc.first}}, {Name: "second", Match: []string{tc.second}}}
 		got, err := setauth.ResolveProfile(profiles, ssh, tc.url, "", false)

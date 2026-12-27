@@ -47,32 +47,50 @@ var (
 	scpForm = regexp.MustCompile(`^((?:[^:/@]*@)?)([^:/]+)(:.*)$`)
 )
 
-// URLs returns repoURL, followed by the same URL for each host its own host is
-// an SSH alias of. A match pattern written for github.com applies to a clone
-// whose origin is git@github-personal:... that way.
-func URLs(ssh config.SSH, repoURL string) []string {
-	urls := []string{repoURL}
+// Resolve returns the SSH alias in repoURL and every URL a match pattern is
+// tested against: repoURL, followed by the same URL for each host the alias
+// stands for. A pattern written for github.com applies to a clone whose origin is
+// git@github-personal:... that way. The alias is empty when the host is none.
+func Resolve(ssh config.SSH, repoURL string) (alias string, urls []string) {
+	urls = []string{repoURL}
 	parts := urlForm.FindStringSubmatch(repoURL)
 	if parts == nil {
 		parts = scpForm.FindStringSubmatch(repoURL)
 	}
 	if parts == nil {
-		return urls
+		return "", urls
 	}
-	alias := parts[2]
-	hosts := hostsOf(ssh, alias)
-	// A ~/.ssh/config that cannot be read has no answer: ssh needs the same file
-	// to reach the alias.
-	entries, _ := configured()
-	for _, e := range entries {
-		if e.Alias == alias {
-			hosts = append(hosts, strings.ToLower(e.Hostname))
-		}
+	hosts := hostsOf(ssh, parts[2])
+	if host := configuredHost(parts[2]); host != "" {
+		hosts = append(hosts, host)
+	}
+	if len(hosts) == 0 {
+		return "", urls
 	}
 	for _, host := range hosts {
 		if u := parts[1] + host + parts[3]; !slices.Contains(urls, u) {
 			urls = append(urls, u)
 		}
 	}
-	return urls
+	return parts[2], urls
+}
+
+// configuredHost is the host ~/.ssh/config makes name an alias of, or empty. As
+// in ssh, the first Hostname given for a name counts. A Hostname below the name
+// itself, such as ssh.github.com for github.com, redirects a real host and makes
+// no alias of it. A file that cannot be read has no answer: ssh needs the same
+// file to reach the alias.
+func configuredHost(name string) string {
+	entries, _ := configured()
+	for _, e := range entries {
+		host := strings.ToLower(e.Hostname)
+		if e.Alias != name || host == strings.ToLower(name) {
+			continue
+		}
+		if strings.HasSuffix(host, "."+strings.ToLower(name)) {
+			return ""
+		}
+		return host
+	}
+	return ""
 }

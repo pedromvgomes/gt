@@ -449,7 +449,7 @@ func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Tem
 		}
 		return out, nil
 	}
-	urls := sshalias.URLs(cfg.SSH, repoURL)
+	_, urls := sshalias.Resolve(cfg.SSH, repoURL)
 	var out []config.Template
 	for _, t := range cfg.Setup.Templates {
 		if MatchAny(t.Match, urls...) {

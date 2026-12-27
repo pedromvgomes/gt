@@ -128,9 +128,9 @@ authenticates as a different account depending on which terminal started it.
 - gt attaches **no meaning** to the names or values. A CLI it has never heard
   of needs no gt release, just another entry under `env`.
 - `match` is checked against the `origin` URL, and against the same URL with an
-  SSH alias replaced by each host it stands for (`sshalias.URLs`). **First match
-  wins**, so order matters, except that a pattern written for the alias itself
-  goes first: a profile holds credentials, and an earlier `github.com:*` must
+  SSH alias replaced by each host it stands for (`sshalias.Resolve`). **First match
+  wins**, so order matters, except that a pattern that needs the name of the
+  alias to match goes first: a profile holds credentials, and an earlier `github.com:*` must
   not take a clone that belongs to another account. A profile with no `match`
   never applies on its own.
 - **Nothing is opt-out by default.** With no profile matching, the `.envrc` is
@@ -163,7 +163,7 @@ committed `.gt.yaml` joins it, untrusted, unless `--setup` names a subset), and
 `gt scratch`. All of them go through one untrusted-template gate.
 
 - `name` plus exactly one of `run` (inline) or `script` (an executable path).
-- `match` is glob-as-substring against the clone URL and its `sshalias.URLs`. An empty `match` makes
+- `match` is glob-as-substring against the same URLs. An empty `match` makes
   the template runnable only via `--setup <name>`.
 - Environment: `GT_ROOT`, `GT_WORKDIR`, `GT_LAYOUT` (`bare` or `plain`),
   `GT_DEFAULT_BRANCH`, `GT_REPO_OWNER`, `GT_REPO_NAME`, `GT_REPO_URL`, and
