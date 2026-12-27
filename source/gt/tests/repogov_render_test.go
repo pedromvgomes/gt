@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -647,6 +648,10 @@ func TestAutoMergeRenderedWithoutAnAppNeverReadsTheKey(t *testing.T) {
 	}
 }
 
+// usesLine takes any spelling YAML allows, so a reference it would miss is not
+// mistaken for one that needs no pin.
+var usesLine = regexp.MustCompile(`^[\s-]*["']?uses["']?\s*:\s*(.*\S)`)
+
 // Each action in a managed workflow is written exactly as the pin manifest holds
 // it, SHA and version comment included, and each file uses exactly the actions
 // it needs: a pin resolved to the wrong action, or stripped of its comment,
@@ -658,12 +663,12 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 		t.Fatalf("pin manifest not readable: %v", err)
 	}
 	usesRef := func(line string) (action, ref string, ok bool) {
-		_, rest, found := strings.Cut(line, "uses: ")
-		if !found || !strings.Contains(rest, "@") {
+		m := usesLine.FindStringSubmatch(line)
+		if m == nil || strings.HasPrefix(m[1], "./") || strings.HasPrefix(m[1], repogov.Upstream+"/") {
 			return "", "", false
 		}
-		rest = strings.TrimSpace(rest)
-		return rest[:strings.Index(rest, "@")], rest, true
+		action, _, _ = strings.Cut(m[1], "@")
+		return action, m[1], true
 	}
 	manifest := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -685,6 +690,7 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 	}
 	for _, tc := range cases {
 		spec := repospec.Default()
+		spec.Files = repospec.FileKeys
 		spec.DependabotAutoMerge.Enabled = true
 		spec.GTBotApp = &repospec.GTBotApp{}
 		spec.Pipeline.CI.Enabled, spec.Pipeline.CD.Enabled, spec.Lydite.Enabled = true, true, true
@@ -702,7 +708,7 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 			var got []string
 			for _, line := range strings.Split(string(f.Content), "\n") {
 				action, ref, ok := usesRef(line)
-				if !ok || strings.HasPrefix(strings.TrimSpace(line), "#") || strings.HasPrefix(action, repogov.Upstream+"/") {
+				if !ok {
 					continue
 				}
 				got = append(got, action)
@@ -714,6 +720,10 @@ func TestManagedWorkflowActionsComeFromThePinManifest(t *testing.T) {
 			if !slices.Equal(got, want[f.Path]) {
 				t.Errorf("%s/%s: %s uses %v, want %v", tc.owner, tc.name, f.Path, got, want[f.Path])
 			}
+			delete(want, f.Path)
+		}
+		if len(want) != 0 {
+			t.Errorf("%s/%s: not rendered as managed workflows: %v", tc.owner, tc.name, want)
 		}
 	}
 }
