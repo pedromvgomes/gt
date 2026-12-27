@@ -17,13 +17,14 @@ source/gt/              # the Go module (module path github.com/pedromvgomes/gt/
     selfupdate/           # the go.vipengele.org/update Config builder, and the embedded minisign.pub
     git/                  # the one git seam: Runner, ExecRunner, FindRepoRoot, ParseDefaultBranch
     config/               # global + per-repo YAML: Config, Profile, SSH, Setup, Template; the library's Default, overlay and Validate
-    clone/                # gt clone: bare layout, URL resolution, HTTPS→SSH, ~/.ssh/config aliases
+    clone/                # gt clone: bare layout, URL resolution, HTTPS→SSH
+    sshalias/             # SSH host aliases from gt's config and ~/.ssh/config: CanonicalHost, ConfiguredFor, URLs
     worktree/             # gt wt add|rm|list|nuke|prune-branches; ParseSpec validates <type>/<name>
     scratch/              # gt scratch, and Ensure, which clone calls to create the detached scratch worktree
     shellinit/            # gt shell-init: the bash/zsh/fish function and RecordCD (the GT_CD_FILE hand-off)
     setauth/              # gt set-auth: the managed .envrc, GH_TOKEN, environment profiles
     setssh/               # gt set-ssh-remote: rewrite a clone's remote to an SSH alias
-    setup/                # setup templates: Context, Select, MatchURL, Plan, Execute, ExecuteInWorktrees, WorktreeTargets, RunInNewWorktree
+    setup/                # setup templates: Context, Select, MatchURL, MatchAny, Plan, Execute, ExecuteInWorktrees, WorktreeTargets, RunInNewWorktree
     repospec/             # spec.go alone: .gt-repo.yaml's types, Default(), Parse, validation
     repogov/              # everything that acts on a spec — see governance.md
       detect.go           #   ecosystem detection for `repo init`
@@ -56,7 +57,7 @@ install.sh              # the installer, rendered from the update config; stays 
 | `repogov/pipeline.go`, the orchestrator templates, `ci-gate`, attestation | [`pipeline.md`](pipeline.md) |
 | `repogov/settings.go`, branch protection, strict required checks | [`base-freshness.md`](base-freshness.md) |
 | `repogov/{fleet,fleetsync,environment}.go`, `templates/workflows/dependabot-auto-merge.yml.tmpl`, `templates/pins/action.yml` | [`dependabot.md`](dependabot.md) |
-| `internal/{clone,worktree,scratch,shellinit,setauth,setssh,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
+| `internal/{clone,worktree,scratch,shellinit,setauth,setssh,sshalias,setup,config,app,cli}` | [`worktrees-and-setup.md`](worktrees-and-setup.md) |
 | `.toleo.yaml`, `.github/workflows/toleo*.yml`, `source/gt/.goreleaser.yaml`, `install.sh`, `internal/selfupdate`, the release flow, artifacts and signing | [`release.md`](release.md) |
 
 ## Two structural rules

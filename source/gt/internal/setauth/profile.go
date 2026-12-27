@@ -9,6 +9,7 @@ import (
 
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/setup"
+	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 // EnvVar is one resolved export line. Values are already expanded; escaping
@@ -39,7 +40,7 @@ func (p Profile) Empty() bool {
 // resolves to the empty profile. There is deliberately no prompt: set-auth
 // runs from clone hooks and CI, where a question is a hang, and the config
 // already holds the answer.
-func ResolveProfile(profiles []config.Profile, repoURL, explicit string, noProfile bool) (Profile, error) {
+func ResolveProfile(profiles []config.Profile, ssh config.SSH, repoURL, explicit string, noProfile bool) (Profile, error) {
 	if noProfile {
 		return Profile{}, nil
 	}
@@ -55,11 +56,10 @@ func ResolveProfile(profiles []config.Profile, repoURL, explicit string, noProfi
 		}
 		return Profile{}, fmt.Errorf("unknown profile %q", explicit)
 	}
+	urls := sshalias.URLs(ssh, repoURL)
 	for _, p := range profiles {
-		for _, pattern := range p.Match {
-			if setup.MatchURL(pattern, repoURL) {
-				return resolve(p)
-			}
+		if setup.MatchAny(p.Match, urls) {
+			return resolve(p)
 		}
 	}
 	return Profile{}, nil

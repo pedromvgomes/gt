@@ -163,7 +163,7 @@ func TestMatchURL(t *testing.T) {
 
 func TestSelectNoSetup(t *testing.T) {
 	s := config.Setup{Templates: []config.Template{{Name: "a", Match: []string{"*"}, Run: "echo"}}}
-	got, err := setup.Select(s, "url", setup.SelectOptions{NoSetup: true})
+	got, err := setup.Select(config.Config{Setup: s}, "url", setup.SelectOptions{NoSetup: true})
 	if err != nil || got != nil {
 		t.Fatalf("Select(NoSetup) = %v, %v", got, err)
 	}
@@ -174,7 +174,7 @@ func TestSelectExplicitOrderAndUnknown(t *testing.T) {
 		{Name: "a", Match: []string{"*"}, Run: "echo a"},
 		{Name: "b", Match: []string{"*"}, Run: "echo b"},
 	}}
-	got, err := setup.Select(s, "url", setup.SelectOptions{Names: []string{"b", "a"}})
+	got, err := setup.Select(config.Config{Setup: s}, "url", setup.SelectOptions{Names: []string{"b", "a"}})
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestSelectExplicitOrderAndUnknown(t *testing.T) {
 		t.Fatalf("Select() = %#v", got)
 	}
 
-	if _, err := setup.Select(s, "url", setup.SelectOptions{Names: []string{"missing"}}); err == nil {
+	if _, err := setup.Select(config.Config{Setup: s}, "url", setup.SelectOptions{Names: []string{"missing"}}); err == nil {
 		t.Fatal("expected error for unknown template name")
 	}
 }
@@ -194,7 +194,7 @@ func TestSelectMatchesAllInOrder(t *testing.T) {
 		{Name: "other", Match: []string{"gitlab.com/*"}, Run: "echo"},
 		{Name: "no-match", Match: nil, Run: "echo"},
 	}}
-	got, err := setup.Select(s, "git@github.com:pedromvgomes/gt.git", setup.SelectOptions{})
+	got, err := setup.Select(config.Config{Setup: s}, "git@github.com:pedromvgomes/gt.git", setup.SelectOptions{})
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
@@ -205,7 +205,7 @@ func TestSelectMatchesAllInOrder(t *testing.T) {
 
 func TestSelectEmptyMatchSkipsAuto(t *testing.T) {
 	s := config.Setup{Templates: []config.Template{{Name: "manual", Run: "echo"}}}
-	got, err := setup.Select(s, "any", setup.SelectOptions{})
+	got, err := setup.Select(config.Config{Setup: s}, "any", setup.SelectOptions{})
 	if err != nil || len(got) != 0 {
 		t.Fatalf("Select() = %v, err = %v", got, err)
 	}
@@ -795,7 +795,7 @@ func TestBarePlanMergesRepoTemplatesAndMarksUntrusted(t *testing.T) {
 	}
 	global := config.Setup{Templates: []config.Template{{Name: "global", Match: []string{"*"}, Run: "echo global"}}}
 
-	plan, err := setup.BarePlan(global, c, setup.SelectOptions{})
+	plan, err := setup.BarePlan(config.Config{Setup: global}, c, setup.SelectOptions{})
 	if err != nil {
 		t.Fatalf("BarePlan() error = %v", err)
 	}
@@ -806,7 +806,7 @@ func TestBarePlanMergesRepoTemplatesAndMarksUntrusted(t *testing.T) {
 		t.Fatalf("templates = %#v, want global then repo", plan.Templates)
 	}
 
-	named, err := setup.BarePlan(global, c, setup.SelectOptions{Names: []string{"global"}})
+	named, err := setup.BarePlan(config.Config{Setup: global}, c, setup.SelectOptions{Names: []string{"global"}})
 	if err != nil {
 		t.Fatalf("BarePlan(names) error = %v", err)
 	}
@@ -814,7 +814,7 @@ func TestBarePlanMergesRepoTemplatesAndMarksUntrusted(t *testing.T) {
 		t.Fatalf("explicit --setup plan = %#v, want only the trusted global template", named)
 	}
 
-	skipped, err := setup.BarePlan(global, c, setup.SelectOptions{NoSetup: true})
+	skipped, err := setup.BarePlan(config.Config{Setup: global}, c, setup.SelectOptions{NoSetup: true})
 	if err != nil {
 		t.Fatalf("BarePlan(no-setup) error = %v", err)
 	}
@@ -826,7 +826,7 @@ func TestBarePlanMergesRepoTemplatesAndMarksUntrusted(t *testing.T) {
 func TestBarePlanWithoutRepoTemplatesStaysTrusted(t *testing.T) {
 	_, _, c := bareLayout(t)
 	global := config.Setup{Templates: []config.Template{{Name: "global", Match: []string{"*"}, Run: "echo global"}}}
-	plan, err := setup.BarePlan(global, c, setup.SelectOptions{})
+	plan, err := setup.BarePlan(config.Config{Setup: global}, c, setup.SelectOptions{})
 	if err != nil {
 		t.Fatalf("BarePlan() error = %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/clone"
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -36,7 +37,7 @@ func Run(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg confi
 		return fmt.Errorf("origin %q is not an SSH URL (git@host:owner/repo[.git]); switch to SSH first", current)
 	}
 
-	canonical := clone.CanonicalHost(cfg.SSH, host)
+	canonical := sshalias.CanonicalHost(cfg.SSH, host)
 	alias, err := clone.ResolveAlias(inv, cfg.SSH, canonical, opts.User)
 	if err != nil {
 		return err

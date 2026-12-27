@@ -4,13 +4,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/clone"
+	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 // TestMain disables the SSH-config fallback by default so tests don't
 // pick up the developer's real ~/.ssh/config. Tests that exercise the
-// fallback set clone.SSHConfigPath explicitly.
+// fallback set sshalias.ConfigPath explicitly.
 func TestMain(m *testing.M) {
-	clone.SSHConfigPath = ""
+	sshalias.ConfigPath = ""
 	os.Exit(m.Run())
 }

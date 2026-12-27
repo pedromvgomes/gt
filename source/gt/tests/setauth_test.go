@@ -274,7 +274,7 @@ func TestResolveProfileMatchesRepoURLInOrder(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, err := setauth.ResolveProfile(profiles, tc.url, "", false)
+			got, err := setauth.ResolveProfile(profiles, config.SSH{}, tc.url, "", false)
 			if err != nil {
 				t.Fatalf("ResolveProfile() error = %v", err)
 			}
@@ -290,14 +290,14 @@ func TestResolveProfileIgnoresUnmatchedProfiles(t *testing.T) {
 	profiles := []config.Profile{
 		{Name: "personal", Env: map[string]string{"CODEX_HOME": "/p"}},
 	}
-	got, err := setauth.ResolveProfile(profiles, "git@github.com:acme/thing.git", "", false)
+	got, err := setauth.ResolveProfile(profiles, config.SSH{}, "git@github.com:acme/thing.git", "", false)
 	if err != nil {
 		t.Fatalf("ResolveProfile() error = %v", err)
 	}
 	if !got.Empty() {
 		t.Fatalf("ResolveProfile() = %#v, want empty", got)
 	}
-	got, err = setauth.ResolveProfile(profiles, "", "personal", false)
+	got, err = setauth.ResolveProfile(profiles, config.SSH{}, "", "personal", false)
 	if err != nil {
 		t.Fatalf("ResolveProfile() error = %v", err)
 	}
@@ -312,7 +312,7 @@ func TestResolveProfileOptOuts(t *testing.T) {
 	}
 	for name, explicit := range map[string]string{"reserved name": "none", "flag": ""} {
 		t.Run(name, func(t *testing.T) {
-			got, err := setauth.ResolveProfile(profiles, "git@github.com:acme/t.git", explicit, explicit == "")
+			got, err := setauth.ResolveProfile(profiles, config.SSH{}, "git@github.com:acme/t.git", explicit, explicit == "")
 			if err != nil {
 				t.Fatalf("ResolveProfile() error = %v", err)
 			}
@@ -324,7 +324,7 @@ func TestResolveProfileOptOuts(t *testing.T) {
 }
 
 func TestResolveProfileRejectsUnknownName(t *testing.T) {
-	_, err := setauth.ResolveProfile(nil, "", "nope", false)
+	_, err := setauth.ResolveProfile(nil, config.SSH{}, "", "nope", false)
 	if err == nil {
 		t.Fatal("ResolveProfile() succeeded, want error")
 	}
@@ -344,7 +344,7 @@ func TestResolveProfileExpandsHomeAndSortsVariables(t *testing.T) {
 		"CLAUDE_CONFIG_DIR": "~/.claude-personal",
 		"OPAQUE":            "not-a-path",
 	}}}
-	got, err := setauth.ResolveProfile(profiles, "any", "", false)
+	got, err := setauth.ResolveProfile(profiles, config.SSH{}, "any", "", false)
 	if err != nil {
 		t.Fatalf("ResolveProfile() error = %v", err)
 	}

@@ -272,6 +272,7 @@ func newSetAuthCommand() *spec.Command {
 				CWD:        cwd,
 				Identities: cfg.Identities,
 				Profiles:   cfg.Profiles,
+				SSH:        cfg.SSH,
 				User:       user.Get(inv),
 				Profile:    profile.Get(inv),
 				NoProfile:  noProfile.Get(inv),
@@ -344,13 +345,13 @@ func newSetupCommand() *spec.Command {
 				From:   from.Get(inv),
 			}
 			if rcontext.Layout == setup.LayoutBare {
-				plan, err := setup.BarePlan(cfg.Setup, rcontext, selectOpts)
+				plan, err := setup.BarePlan(cfg, rcontext, selectOpts)
 				if err != nil {
 					return err
 				}
 				return setup.ExecuteInWorktrees(ctx, inv, plan, setup.WorktreeTargets(rcontext), runOpts)
 			}
-			templates, err := setup.Select(cfg.Setup, rcontext.RepoURL, selectOpts)
+			templates, err := setup.Select(cfg, rcontext.RepoURL, selectOpts)
 			if err != nil {
 				return err
 			}

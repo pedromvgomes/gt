@@ -85,6 +85,10 @@ type Options struct {
 	Profile   string
 	NoProfile bool
 
+	// SSH holds the host aliases, so a profile matches the host an alias in the
+	// origin URL stands for.
+	SSH config.SSH
+
 	// Identities is the configured git identity per GitHub user.
 	Identities map[string]config.Identity
 
@@ -114,7 +118,7 @@ func Run(ctx context.Context, runner Runner, inv *spec.Invocation, opts Options)
 	if repoURL == "" && needsRepoURL(opts) {
 		repoURL = originURL(ctx, runner, root)
 	}
-	profile, err := ResolveProfile(opts.Profiles, repoURL, opts.Profile, opts.NoProfile)
+	profile, err := ResolveProfile(opts.Profiles, opts.SSH, repoURL, opts.Profile, opts.NoProfile)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/clone"
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
+	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 )
 
 func TestDeriveFolder(t *testing.T) {
@@ -671,13 +672,13 @@ func TestCanonicalHostReversesAliasMaps(t *testing.T) {
 			"pedro-work": {"github.com": "github-work"},
 		},
 	}
-	if got := clone.CanonicalHost(ssh, "github-personal"); got != "github.com" {
+	if got := sshalias.CanonicalHost(ssh, "github-personal"); got != "github.com" {
 		t.Fatalf("CanonicalHost(github-personal) = %q, want github.com", got)
 	}
-	if got := clone.CanonicalHost(ssh, "github-work"); got != "github.com" {
+	if got := sshalias.CanonicalHost(ssh, "github-work"); got != "github.com" {
 		t.Fatalf("CanonicalHost(github-work) = %q, want github.com", got)
 	}
-	if got := clone.CanonicalHost(ssh, "gitlab.com"); got != "gitlab.com" {
+	if got := sshalias.CanonicalHost(ssh, "gitlab.com"); got != "gitlab.com" {
 		t.Fatalf("CanonicalHost(gitlab.com) = %q, want gitlab.com (unchanged)", got)
 	}
 }
@@ -729,9 +730,9 @@ func writeSSHConfig(t *testing.T, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	prev := clone.SSHConfigPath
-	clone.SSHConfigPath = path
-	t.Cleanup(func() { clone.SSHConfigPath = prev })
+	prev := sshalias.ConfigPath
+	sshalias.ConfigPath = path
+	t.Cleanup(func() { sshalias.ConfigPath = prev })
 }
 
 func TestResolveAliasFallsBackToSSHConfigSingleMatch(t *testing.T) {

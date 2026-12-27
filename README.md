@@ -257,7 +257,7 @@ profiles:
 ```
 
 - gt attaches no meaning to the names or the values. It exports what you list and nothing else, so a CLI it has never heard of needs no gt release — just another entry under `env`.
-- `match` uses the same glob syntax as setup templates, checked against the repo's `origin` URL. Selection is **first match wins** over the list, so order matters. A profile with no `match` never applies on its own; select it with `--profile <name>`.
+- `match` uses the same glob syntax as setup templates, checked against the repo's `origin` URL. When its host is an SSH alias, from `ssh` in this file or a `Host` in `~/.ssh/config`, the URL with the host the alias stands for is checked too, so `github.com:acme/*` also matches `git@github-work:acme/app.git`. Selection is **first match wins** over the list, so order matters. A profile with no `match` never applies on its own; select it with `--profile <name>`.
 - **Nothing is opt-out by default.** With no configured profile matching, the `.envrc` is byte-identical to the profile-less output, so running `gt set-auth` across existing clones rewrites none of them. Use `match: ["*"]` for a catch-all, and `--no-profile` (or the reserved name `none`) to escape it for one repo.
 - Values get a leading `~/` or `$HOME` expanded and are then emitted literally into `export VAR="..."`, with `"`, `$`, `` ` `` and `\` escaped. gt does not check that a path exists — both agent CLIs create their profile directory on first use, so a fresh clone legitimately precedes it.
 - There is no prompt. `gt clone` and `gt set-auth` run from clone hooks and CI, where a question is a hang; the config already holds the answer.
@@ -272,7 +272,7 @@ In a gt-managed (bare) layout setup runs only inside worktrees: the default-bran
 
 - Setup runs once per worktree, so `agtk render` in a template renders agent configuration into each worktree and never at the bare root ([ADR 0004](docs/adr/0004-agent-config-renders-in-worktrees-only.md)).
 - Each template needs `name` and exactly one of `run` (inline shell) or `script` (path to an executable file). `${VAR}` references in `script` paths are expanded.
-- `match` is a list of glob patterns checked as substrings against the clone URL. `*` matches any sequence; `?` matches a single character. `match: ["*"]` runs the template for every repo. An empty/missing `match` makes the template only runnable via `--setup <name>`.
+- `match` is a list of glob patterns checked as substrings against the clone URL, and, as for [profiles](#environment-profiles), against the same URL with an SSH alias replaced by its host. `*` matches any sequence; `?` matches a single character. `match: ["*"]` runs the template for every repo. An empty/missing `match` makes the template only runnable via `--setup <name>`.
 - Templates execute in the order they appear in the file. Every template whose `match` matches the URL runs.
 - Available env vars (also substituted into `script:` paths):
   - `GT_ROOT` — gt-managed root, or git repo root when not gt-managed.

@@ -13,6 +13,7 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/config"
 	"github.com/pedromvgomes/gt/v5/internal/git"
 	"github.com/pedromvgomes/gt/v5/internal/shellinit"
+	"github.com/pedromvgomes/gt/v5/internal/sshalias"
 	"go.vipengele.org/cli/spec"
 )
 
@@ -426,15 +427,16 @@ type SelectOptions struct {
 
 // Select returns the templates that should run for repoURL, in the order they
 // will execute. With Names set, exactly those templates run (errors on unknown
-// names). Otherwise, every template whose match patterns match repoURL is
+// names). Otherwise, every template whose match patterns match repoURL, as it is
+// or with an SSH alias replaced by the host it stands for, is
 // returned in config-file order.
-func Select(s config.Setup, repoURL string, opts SelectOptions) ([]config.Template, error) {
+func Select(cfg config.Config, repoURL string, opts SelectOptions) ([]config.Template, error) {
 	if opts.NoSetup {
 		return nil, nil
 	}
 	if len(opts.Names) > 0 {
-		byName := make(map[string]config.Template, len(s.Templates))
-		for _, t := range s.Templates {
+		byName := make(map[string]config.Template, len(cfg.Setup.Templates))
+		for _, t := range cfg.Setup.Templates {
 			byName[t.Name] = t
 		}
 		out := make([]config.Template, 0, len(opts.Names))
@@ -447,19 +449,23 @@ func Select(s config.Setup, repoURL string, opts SelectOptions) ([]config.Templa
 		}
 		return out, nil
 	}
+	urls := sshalias.URLs(cfg.SSH, repoURL)
 	var out []config.Template
-	for _, t := range s.Templates {
-		if matchTemplate(t, repoURL) {
+	for _, t := range cfg.Setup.Templates {
+		if MatchAny(t.Match, urls) {
 			out = append(out, t)
 		}
 	}
 	return out, nil
 }
 
-func matchTemplate(t config.Template, repoURL string) bool {
-	for _, pattern := range t.Match {
-		if MatchURL(pattern, repoURL) {
-			return true
+// MatchAny reports whether one of the patterns matches one of the URLs.
+func MatchAny(patterns, urls []string) bool {
+	for _, pattern := range patterns {
+		for _, u := range urls {
+			if MatchURL(pattern, u) {
+				return true
+			}
 		}
 	}
 	return false
