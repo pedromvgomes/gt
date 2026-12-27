@@ -3145,16 +3145,376 @@
       "severity": "AMBER",
       "test": "TestURLsAddTheHostAnAliasStandsFor",
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:credential-selection",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:credential-selection",
+        "failure_scenario": "~/.ssh/config contains `Match originalhost gh-work user git` followed by `Hostname github.com`. The profiles are `work` (match `github.com:acme/*`) and then `personal` (match `*`). The origin is `git@gh-work:acme/app.git`, which git reaches at github.com. `gt set-auth` calls ResolveProfile, then URLs, then `ssh -G -- gh-work`. The user is the local login, the Match block does not apply, and ssh prints `hostname gh-work`. URLs returns only the original URL, `work` does not match, and `personal` is written to .envrc without an error.",
+        "fingerprint": "7657234e6a48",
+        "issue": "The lookup asks ssh about the host alone and drops the user in the URL (`git@`), which stays in parts[1]. ssh evaluates `Match ... user` against the login user, so without `git@` it uses the local account name and can give a different answer from the one git's connection gets. ssh exits 0, so no error is raised and the alias is silently treated as unresolved. A later catch-all profile then exports another account's credentials or config directory into .envrc. This is the outcome the URLs doc comment says must not happen in silence. The same origin also missed the profile at the origin base, where aliases were never resolved.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065916091
+        ],
+        "severity": "AMBER",
+        "start_line": 72
+      },
+      "fingerprint": "7657234e6a48",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+        "fingerprints": [
+          "007b2e30ff2d",
+          "293a1b3cf403",
+          "0ad35f960237",
+          "52d8b95c987a"
+        ]
+      },
+      "line": 72,
+      "loses": "the wrong account's credentials",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "ssh was asked about the host alone.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:alias-resolution",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:alias-resolution",
+        "failure_scenario": "~/.ssh/config holds `Match originalhost gh-work user git` followed by `Hostname github.com`. The gt config lists profile `work` with match `github.com:acme/*`, then `personal` with match `*`. The user runs `gt set-auth` (cli/local.go:271) in a clone whose origin is git@gh-work:acme/app.git. URLs calls configuredHost(parts[2]) with only `gh-work`, so ssh evaluates `user` as the local login, the block does not apply, and it prints `hostname gh-work`. No second URL is added, `work` does not match, and `personal` is written to .envrc with the other account's credentials. Git itself does reach github.com through that block.",
+        "fingerprint": "c5126301e5d1",
+        "issue": "ssh is asked about the bare host only. The user and port in the origin URL (`git@`, `ssh://git@host:22`) are dropped, although `Match user` blocks in ~/.ssh/config depend on them. `ssh -G -- gh-work` evaluates the config for the local login name, while git connects as `git`. An alias whose Hostname is set under a `Match ... user git` block therefore resolves to itself with no error. This is the silent skipped match that the comment on URLs says must be an error, because it hands the repository to another account's profile.",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065916096
+        ],
+        "severity": "AMBER",
+        "start_line": 93
+      },
+      "fingerprint": "c5126301e5d1",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+        "fingerprints": [
+          "1577046c1c10",
+          "c235ce2b3455",
+          "cbd5786b39d1"
+        ]
+      },
+      "line": 93,
+      "loses": "the wrong account's credentials",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "ssh was asked about the host alone.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:command-execution",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:command-execution",
+        "failure_scenario": "The user's ~/.ssh/config has `Match exec \"check-vpn %h\"` (or %n), their OpenSSH predates 9.6 (which began refusing shell metacharacters in command-line hostnames), and their gt config has at least one setup template. They unpack a checkout from someone else whose .git/config has origin `git@$(touch${IFS}pwned):acme/app.git`, then run `gt setup --dry-run`. detectPlain reads the origin (setup.go:337), Select calls sshalias.URLs (setup.go:455), scpForm captures `$(touch${IFS}pwned)` as the host, and configuredHost runs `ssh -G -- '$(touch${IFS}pwned)'`. ssh expands %h into the exec string and the shell runs the substitution. No confirmation was shown and dry-run was requested. On newer OpenSSH the injection is refused, but the user's `Match exec` commands still run on a dry run.",
+        "fingerprint": "14092f89234f",
+        "issue": "The comment says `ssh -G` only prints, but it also evaluates `Match exec` in ~/.ssh/config, and ssh runs that command through the user's shell with %h/%n expanded. The host in repoURL is passed unvalidated (`[^:/]+` allows `$(...)`, backticks, `;` and spaces), so an origin host from an untrusted checkout can become shell text. This happens during profile or template selection, before the setup confirmation and even under `--dry-run`. `--` only stops the name being read as an option. Whoever writes that origin already controls the checkout's .git/config, and so can set things like core.sshCommand that run when the user contacts the remote. That makes this AMBER. The question is whether gt setup and gt set-auth, which in a plain checkout otherwise only read git config, should execute anything for that host. A user cloning a hostile URL gets the same expansion from git's own ssh call. I could not run ssh here; the `-G` and `Match exec` behaviour is from knowledge of OpenSSH.",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065916093
+        ],
+        "severity": "AMBER",
+        "start_line": 85
+      },
+      "fingerprint": "14092f89234f",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+        "fingerprints": [
+          "1577046c1c10",
+          "c235ce2b3455",
+          "cbd5786b39d1"
+        ]
+      },
+      "line": 85,
+      "loses": "a command from another's checkout runs in the user's shell",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The host was passed with any character.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:alias-resolution",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:alias-resolution",
+        "failure_scenario": "A managed workstation defines `Host gh-work` / `Hostname github.com` in /etc/ssh/ssh_config.d/corp.conf. The profiles are `work: github.com:acme/*`, then `personal: *`. In a clone with origin git@gh-work:acme/app.git, `gt set-auth` either returns at the os.Stat check or runs `ssh -F ~/.ssh/config -G`, which does not read the system file. The answer is `gh-work`, so `work` is skipped and the `personal` credentials go into .envrc, while `git fetch` works normally through the system alias.",
+        "fingerprint": "132f30042148",
+        "issue": "The function claims to return the host ssh connects to, but it ignores the system-wide configuration in two ways. It returns early when ~/.ssh/config does not exist, and otherwise it passes `-F`, which makes ssh skip /etc/ssh/ssh_config and its ssh_config.d includes. An alias defined there works for git but resolves to itself here without an error, so a later catch-all profile is applied in silence.",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065916095
+        ],
+        "severity": "AMBER",
+        "start_line": 88
+      },
+      "fingerprint": "132f30042148",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "64b7c7b7250467a86a6897cc478a3bbaf0135ea5",
+        "fingerprints": [
+          "007b2e30ff2d",
+          "293a1b3cf403",
+          "0ad35f960237",
+          "52d8b95c987a"
+        ]
+      },
+      "line": 88,
+      "loses": "an alias of the system's configuration skipped",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "-F leaves out the system's configuration.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance:missing-deadline",
+      "commit": null,
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "performance:missing-deadline",
+        "failure_scenario": "~/.ssh/config contains the common `Match exec \"nc -z bastion.corp 22\"` pattern and the user is off the VPN, where packets are dropped. `gt setup --dry-run` (cli/local.go:348 or 354) with any template configured, in a clone whose host gt's config does not name as an alias, calls Select, URLs and exec.Command. It blocks until nc's TCP timeout, for a command that otherwise needs no network. `gt clone` waits up to four times over. Cancelling the ctx passed to Run does not stop the wait.",
+        "fingerprint": "70a1e61a71ab",
+        "issue": "The ssh subprocess has no context and no deadline, although every caller up the stack (clone.Run, setauth.Run, the setup command) holds a ctx. The comment that `-G only prints` is not accurate: evaluating the config runs `Match exec` commands, and `CanonicalizeHostname yes` does DNS lookups. Either can block, and the caller's cancellation never reaches the child. One `gt clone` with both profiles and templates configured repeats the lookup up to four times (checkSelection twice, setauth.Run, BarePlan).",
+        "origin": "introduced",
+        "path": "source/gt/internal/sshalias/sshalias.go",
+        "roots": [
+          5065916100
+        ],
+        "severity": "AMBER",
+        "start_line": 93
+      },
+      "fingerprint": "70a1e61a71ab",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+        "fingerprints": [
+          "1577046c1c10",
+          "c235ce2b3455",
+          "cbd5786b39d1"
+        ]
+      },
+      "line": 93,
+      "loses": "a wait that the caller cannot end",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "asked",
+      "pass": 4,
+      "path": "source/gt/internal/sshalias/sshalias.go",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "No context reached the process.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:trust-boundary-documentation",
+      "commit": "e962c278b0a210b4e1ca045f7ddfb51ff02f19f9",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:trust-boundary-documentation",
+        "failure_scenario": "A maintainer or reviewer uses the Boundaries section to list where repository-controlled values leave gt. They miss `exec.Command(\"ssh\", ..., name)` in sshalias.go:93, so the host from an untrusted origin that reaches ssh, and any `Match exec` it evaluates, is not considered.",
+        "fingerprint": "cfed5a28b788",
+        "issue": "The change makes gt start a new external program, `ssh`, from `sshalias` and gives it a host taken from the repository URL. The Boundaries section still lists only `git`, `gh`, `direnv` and the setup shell as the programs gt starts, and points to the threat model for who is trusted at each. That statement is now untrue. review-notes/architecture.md makes this a finding when the document is left as it was; the change edited only the code map table. This overlaps with a documentation or architecture axis.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "roots": [
+          5065916182
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "cfed5a28b788",
+      "fix_files": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a boundary missing from the map",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The document was left as it was.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "conventions:architecture-doc",
+      "commit": "e962c278b0a210b4e1ca045f7ddfb51ff02f19f9",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "conventions:architecture-doc",
+        "failure_scenario": "Someone reads Boundaries to audit which external programs gt depends on or to judge a trust question, as the section directs. They conclude that gt never starts ssh itself. In fact `gt setup`, `gt set-auth` and `gt clone` run `ssh -F ~/.ssh/config -G` (sshalias.go:93) and stop with an error when it fails or is not installed.",
+        "fingerprint": "f7593ee2cacd",
+        "issue": "review-notes/architecture.md says a change that makes a statement in docs/ARCHITECTURE.md untrue and leaves it as it was is a finding. The Boundaries section lists the programs gt starts as git, gh, direnv and the setup shell. The new `sshalias` package starts `ssh` directly, and the change updated the code map in this file but not this list.",
+        "origin": "introduced",
+        "path": "docs/ARCHITECTURE.md",
+        "roots": [
+          5065916234
+        ],
+        "severity": "AMBER",
+        "start_line": 1
+      },
+      "fingerprint": "f7593ee2cacd",
+      "fix_files": [
+        "docs/ARCHITECTURE.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 1,
+      "loses": "a boundary missing from the map",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 4,
+      "path": "docs/ARCHITECTURE.md",
+      "reachable_by": "source/gt/internal/cli/local.go:271",
+      "reason": "The document was left as it was.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
-    "pass": 4,
-    "review_base": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
-    "started": "2026-12-27T11:24:49Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "b273b6771c3ec270edb726c188b33634ffa9da6a",
   "phase": "pr",
   "steps": [
@@ -3219,6 +3579,34 @@
       "head_before": "830404a44cd0e38fb3bd2b83a9cf2a0e95113ca2",
       "pass": 3,
       "recorded": "2026-12-27T11:24:47Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "e962c278b0a210b4e1ca045f7ddfb51ff02f19f9",
+        "f92969ff31c8bafd1e9304505646f15a042294f3"
+      ],
+      "fingerprints": [
+        "132f30042148",
+        "14092f89234f",
+        "70a1e61a71ab",
+        "7657234e6a48",
+        "c5126301e5d1",
+        "cfed5a28b788",
+        "f7593ee2cacd"
+      ],
+      "head_after": "f92969ff31c8bafd1e9304505646f15a042294f3",
+      "head_before": "22753d0cc1c4211bd820b2cd4899f17076f77e97",
+      "other_commits": [
+        {
+          "commit": "f92969ff31c8bafd1e9304505646f15a042294f3",
+          "reason": "refactor(sshalias): name the results of the ssh lookup"
+        }
+      ],
+      "pass": 4,
+      "recorded": "2026-12-27T13:05:13Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
