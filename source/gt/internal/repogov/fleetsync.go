@@ -93,7 +93,9 @@ func sweepOne(ctx context.Context, gh GH, runner git.Runner, repo string, opts F
 		return res
 	}
 	res.Drifted = Drifted(report.Results)
-	res.Upgrade = MajorUpgradeNotice(report.Spec.GTVersion, opts.GTVersion)
+	if len(res.Drifted) > 0 {
+		res.Upgrade = MajorUpgradeNotice(report.Spec.GTVersion, opts.GTVersion)
+	}
 
 	if !opts.Apply || len(res.Drifted) == 0 {
 		return res
@@ -173,22 +175,27 @@ func applyAndPropose(
 		return "", fmt.Errorf("push %s: %w", branch, err)
 	}
 
-	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
-		"--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url")
-	if err == nil {
-		if url := strings.TrimSpace(string(existing)); url != "" {
-			// Its description stays as it is, without the notice: a fork's pull
-			// request can match --head, and must not be given gt's words. The
-			// caller prints the notice either way.
-			return url, nil
-		}
-	}
-
 	body := "Automated `gt repo fleet sync`, run locally because it updates files " +
 		"under `.github/workflows/` that `GITHUB_TOKEN` cannot write."
 	if notice != "" {
 		body += "\n\n" + notice
 	}
+
+	// --head matches the branch name in a fork too, and anyone can use it.
+	existing, err := gh.Run(ctx, "pr", "list", "--repo", repo,
+		"--head", branch, "--state", "open", "--json", "url,isCrossRepository",
+		"--jq", "[.[] | select(.isCrossRepository | not)][0].url // empty")
+	if err == nil {
+		if url := strings.TrimSpace(string(existing)); url != "" {
+			if notice != "" {
+				if _, err := gh.Run(ctx, "pr", "edit", url, "--body", body); err != nil {
+					return "", fmt.Errorf("%s was updated, but its description does not say that it crosses a major: %w", url, err)
+				}
+			}
+			return url, nil
+		}
+	}
+
 	created, err := gh.Run(ctx, "pr", "create", "--repo", repo,
 		"--head", branch,
 		"--title", "chore(gt): sync repository governance",

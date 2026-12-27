@@ -522,8 +522,8 @@ token is stored anywhere.
 
 A major can change what your own `ci-*` and `cd-*` files mean, and gt never
 edits those. `gt repo sync` and `gt repo fleet check|sync` warn about every
-repository they move to a later major, and a pull request that fleet sync opens
-says so too. A sync pull request that was already open keeps its description.
+repository they move to a later major, and the pull request of a fleet sync says
+so too.
 
 Merge these changes to the default branch **before** the sync. They are safe
 there under the older major, and a commit pushed to gt's sync branch is lost the

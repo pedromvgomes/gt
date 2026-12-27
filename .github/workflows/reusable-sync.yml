@@ -204,7 +204,9 @@ jobs:
             body="${body}"$'\n\n'"⚠️ These workflow files also drifted but could not be written by \`GITHUB_TOKEN\`: ${PENDING}."$'\n'"Run \`gt repo fleet sync --owner <owner>\` locally to update them."
           fi
 
-          if existing=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number') && [[ -n "$existing" ]]; then
+          # --head matches the branch name in a fork too, and anyone can use it.
+          if existing=$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty') && [[ -n "$existing" ]]; then
             gh pr edit "$existing" --body "$body"
             echo "Updated existing PR #${existing}."
           else

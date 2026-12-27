@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -322,6 +324,7 @@ func TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor(t *testing.T) {
 		for _, sub := range []string{"check", "sync"} {
 			gh := fleetRepoListGH("o/drift")
 			gh.responses["pr list --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
+			gh.responses["pr edit"] = ""
 			deps := gtcli.Deps{Version: "6.1.0", GH: gh,
 				Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
 
@@ -335,28 +338,91 @@ func TestFleetSweepWarnsAboutEachRepositoryCrossingAMajor(t *testing.T) {
 	}
 }
 
-func TestFleetSyncPutsTheMajorUpgradeNoticeInANewPullRequest(t *testing.T) {
-	const notice = "from gt v5 to v6"
-	run := func(recorded string, createErr error) (*fakeFleetGH, appRun) {
-		gh := fleetRepoListGH("o/drift")
-		gh.responses["pr list --repo o/drift"] = ""
-		gh.responses["pr create --repo o/drift"] = "https://github.com/o/drift/pull/1\n"
-		if createErr != nil {
-			gh.errs = map[string]error{"pr create": createErr}
-		}
-		deps := gtcli.Deps{Version: "6.1.0", GH: gh,
-			Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: recorded}}
-		return gh, runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
+func TestFleetSyncPutsTheMajorUpgradeNoticeInThePullRequest(t *testing.T) {
+	const (
+		notice = "from gt v5 to v6"
+		url    = "https://github.com/o/drift/pull/1"
+	)
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name, recorded, open, call string
+		err                        error
+		told, warned               bool
+	}{
+		{name: "new", recorded: "5.2.1", call: "pr create", told: true, warned: true},
+		{name: "already open", recorded: "5.2.1", open: url, call: "pr edit " + url, told: true, warned: true},
+		{name: "same major", recorded: "6.0.0", call: "pr create"},
+		{name: "same major, already open", recorded: "6.0.0", open: url, call: "pr list"},
+		// The branch is pushed by then, so the warning matters more, not less.
+		{name: "create refused", recorded: "5.2.1", call: "pr create", err: refused, told: true, warned: true},
+		{name: "edit refused", recorded: "5.2.1", open: url, call: "pr edit " + url, err: refused, told: true, warned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := fleetRepoListGH("o/drift")
+			gh.responses["pr list --repo o/drift"] = tc.open
+			if tc.err != nil {
+				gh.errs = map[string]error{tc.call: tc.err}
+			} else if tc.call != "pr list" {
+				gh.responses[tc.call] = url + "\n"
+			}
+			deps := gtcli.Deps{Version: "6.1.0", GH: gh,
+				Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}, version: tc.recorded}}
+
+			got := runFleetLoud(t, deps, "repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
+
+			if failed := got.code != vcli.ExitOK; failed != (tc.err != nil) {
+				t.Errorf("exit = %d; stderr = %q", got.code, got.stderr)
+			}
+			if tc.err != nil && tc.open != "" {
+				assertContains(t, "stderr", got.stderr, url+" was updated")
+			}
+			if told := strings.Contains(strings.Join(gh.calls, "\n"), notice); told != tc.told {
+				t.Errorf("notice in the pull request = %t, want %t: %q", told, tc.told, gh.calls)
+			}
+			if warned := strings.Contains(got.stderr, notice); warned != tc.warned {
+				t.Errorf("warned = %t, want %t; stderr = %q", warned, tc.warned, got.stderr)
+			}
+		})
 	}
+}
 
-	gh, _ := run("5.2.1", nil)
-	assertContains(t, "gh calls", strings.Join(gh.calls, "\n"), notice)
-	gh, _ = run("6.0.0", nil)
-	assertOmits(t, "gh calls", strings.Join(gh.calls, "\n"), notice)
+// A fork can open a pull request from a branch with the sync branch's name.
+func TestSyncPullRequestLookupsIgnoreForks(t *testing.T) {
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq not installed")
+	}
+	workflow, err := os.ReadFile("../../../.github/workflows/reusable-sync.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := fleetRepoListGH("o/drift")
+	gh.responses["pr create"] = "https://github.com/o/drift/pull/2\n"
+	gh.responses["pr list"] = ""
+	runFleetLoud(t, gtcli.Deps{GH: gh, Git: fleetCloneGit{governed: map[string]bool{"o/drift": false}}},
+		"repo", "fleet", "sync", "--owner", "o", "--cache-dir", t.TempDir())
 
-	// The branch is pushed by then, so the warning matters more, not less.
-	_, got := run("5.2.1", errors.New("create refused"))
-	assertContains(t, "stderr", got.stderr, "create refused", notice)
+	for name, text := range map[string]string{
+		"fleet sync": strings.Join(gh.calls, "\n"), "reusable-sync.yml": string(workflow),
+	} {
+		filter := regexp.MustCompile(`--jq '?(\[\.\[\] \|.*// empty)`).FindStringSubmatch(text)
+		if filter == nil {
+			t.Fatalf("%s: found no filter on the pull request lookup in %q", name, text)
+		}
+		for in, want := range map[string]string{
+			`[{"url":"7","number":7,"isCrossRepository":true}]`:                                                  "",
+			`[{"url":"7","number":7,"isCrossRepository":true},{"url":"8","number":8,"isCrossRepository":false}]`: "8",
+			`[]`: "",
+		} {
+			// #nosec G204 -- the filter comes from this repository.
+			cmd := exec.Command(jq, "-r", filter[1])
+			cmd.Stdin = strings.NewReader(in)
+			out, err := cmd.CombinedOutput()
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Errorf("%s: %s picked %q, %v, want %q", name, in, out, err, want)
+			}
+		}
+	}
 }
 
 func TestFleetMergePendingReportsTheScanAndTheCounts(t *testing.T) {
