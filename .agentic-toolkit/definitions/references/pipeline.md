@@ -46,6 +46,14 @@ deployment go.
 everything runs until a repository says otherwise. **A skipped stage passes the
 gate** — see the note of the same name in the memory store.
 
+Each output decides its own stage and no other. Skipping a stage does not skip
+the stages after it, so a stage can run without the artefacts of a skipped
+predecessor. `afterSkipGuard` is what makes that true: without a
+status-check function in its `if:`, a job gets an implicit `success()`, which a
+skipped dependency makes false. A failed or cancelled dependency still stops the
+stage. The guard reads cancellation from `needs.*.result`, so a stage has to
+name in `needs:` every stage whose cancellation must stop it.
+
 ## The gate, and the second required check
 
 Branch protection always requires **`ci-gate`**. It is a plain job in a

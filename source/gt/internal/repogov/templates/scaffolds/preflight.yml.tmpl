@@ -9,6 +9,10 @@
 #
 # A typical implementation sets these from a paths filter, so an untouched area
 # is not rebuilt. A skipped stage still passes the gate.
+#
+# Each output decides its own stage only: skipping one does not skip the stages
+# after it, which then run without the artefacts it would have produced. Emit
+# `false` for those as well when they cannot do without them.
 name: {{ .Name }}
 
 on:

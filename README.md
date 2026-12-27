@@ -381,7 +381,14 @@ deployment go.
 
 `ci-preflight` decides what runs: emit `run-build`, `run-test` or `run-end2end`
 as `"false"` to skip a stage. The stub emits nothing, so everything runs until
-you say otherwise. A skipped stage passes the gate.
+you say otherwise. A skipped stage passes the gate. `cd-preflight` does the same
+for `run-publish`, `run-deploy` and `run-verify`.
+
+Each output decides its own stage and no other. Skipping a stage does not skip
+the stages after it, so a stage can run without the artefacts of a skipped
+predecessor: `run-build=false` on its own still runs `test`, and
+`run-publish=false` still runs `deploy`. To stop those too, emit `"false"` for
+each of them. A stage that fails or is cancelled does stop the stages after it.
 
 The `lydite` job forwards entirely to lydite's own reusable pipeline —
 referral, scan, test and publish, orchestrated as one in

@@ -725,6 +725,54 @@ func TestLyditeSurvivesASkippedDependency(t *testing.T) {
 	}
 }
 
+// Each run-<stage> output decides its own stage and no other. A condition with
+// no status-check function gets an implicit success(), which a skipped job in
+// needs: makes false, so skipping build would silently skip test as well and
+// the gate would pass. A failed or cancelled dependency still has to stop the
+// stages after it.
+func TestSkippedStageDoesNotSkipTheStagesAfterIt(t *testing.T) {
+	const (
+		ci = ".github/workflows/ci-orchestration.yml"
+		cd = ".github/workflows/cd-orchestration.yml"
+
+		status = "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')"
+		attest = " && needs.attest.outputs.validated != 'true'"
+	)
+	files := pipelineFiles(t, repospec.Default())
+
+	for _, tc := range []struct{ file, stage, want string }{
+		{ci, "build", status + attest + " && needs.preflight.outputs.run-build != 'false'"},
+		{ci, "test", status + attest + " && needs.preflight.outputs.run-test != 'false'"},
+		{ci, "end2end", status + attest + " && needs.preflight.outputs.run-end2end != 'false'"},
+		{cd, "publish", status + " && needs.preflight.outputs.run-publish != 'false'"},
+		{cd, "deploy", status + " && needs.preflight.outputs.run-deploy != 'false'"},
+		{cd, "verify", status + " && needs.preflight.outputs.run-verify != 'false'"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			job, ok := workflowJobs(t, files[tc.file])[tc.stage]
+			if !ok {
+				t.Fatalf("no %s job in %s", tc.stage, tc.file)
+			}
+			if job.If != tc.want {
+				t.Errorf("if = %q\nwant %q", job.If, tc.want)
+			}
+		})
+	}
+}
+
+// A cancelled stage skips the one after it, so a stage further down sees the
+// cancellation only if it needs the cancelled stage itself. Losing an edge
+// here would let verify run after a cancelled publish.
+func TestStagesNeedEveryStageThatCanStopThem(t *testing.T) {
+	files := pipelineFiles(t, repospec.Default())
+	verify := workflowJobs(t, files[".github/workflows/cd-orchestration.yml"])["verify"]
+	for _, dep := range []string{"verify-attestation", "preflight", "publish", "deploy"} {
+		if !contains(verify.Needs, dep) {
+			t.Errorf("verify needs = %v, want %s among them", verify.Needs, dep)
+		}
+	}
+}
+
 // With CI disabled nothing renders ci-orchestration.yml, so requiring the gate
 // context would block every PR on a check that can never report.
 func TestBranchProtectionOnlyRequiresTheGateWhenCIIsEnabled(t *testing.T) {

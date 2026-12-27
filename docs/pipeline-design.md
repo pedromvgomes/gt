@@ -101,19 +101,19 @@ jobs:
 
   build:
     needs: [attest, preflight]
-    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-build != 'false'"
     uses: ./.github/workflows/ci-build.yml
     secrets: inherit
 
   test:
     needs: [attest, preflight, build]
-    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-test != 'false'"
     uses: ./.github/workflows/ci-test.yml
     secrets: inherit
 
   end2end:
     needs: [attest, preflight, build]
-    if: needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-end2end != 'false'
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.attest.outputs.validated != 'true' && needs.preflight.outputs.run-end2end != 'false'"
     uses: ./.github/workflows/ci-end2end.yml
     secrets: inherit
 
@@ -201,20 +201,20 @@ jobs:
     secrets: inherit
 
   publish:
-    needs: preflight
-    if: needs.preflight.outputs.run-publish != 'false'
+    needs: [verify-attestation, preflight]
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-publish != 'false'"
     uses: ./.github/workflows/cd-publish.yml
     secrets: inherit
 
   deploy:
-    needs: [preflight, publish]
-    if: needs.preflight.outputs.run-deploy != 'false'
+    needs: [verify-attestation, preflight, publish]
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-deploy != 'false'"
     uses: ./.github/workflows/cd-deploy.yml
     secrets: inherit
 
   verify:
-    needs: deploy
-    if: needs.preflight.outputs.run-verify != 'false'
+    needs: [verify-attestation, preflight, publish, deploy]
+    if: "!cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.preflight.outputs.run-verify != 'false'"
     uses: ./.github/workflows/cd-verify.yml
     secrets: inherit
 
@@ -397,6 +397,25 @@ run-build, run-test, run-end2end   # "false" skips the stage; anything else runs
 The orchestrator gates on `!= 'false'`, so the scaffolded stub — which emits
 nothing — runs everything. A repo opts into change detection by filling in
 `ci-preflight.yml`; it never has to opt out.
+
+Each output decides its own stage and no other. Skipping a stage does not skip
+the stages after it, so a stage can run without the artefacts of a skipped
+predecessor: `run-build=false` alone still runs `test` and `end2end`, and
+`run-publish=false` alone still runs `deploy` and `verify`. A repo whose later
+stage cannot do without those artefacts emits `"false"` for that stage too.
+
+The rendered condition has to ask for this. A job whose `if:` contains no
+status-check function gets an implicit `success()`, which a skipped job in its
+`needs:` makes false, and the gate would then pass on stages that nobody chose
+to skip. So every stage preflight gates starts with:
+
+```
+!cancelled() && !failure() && !contains(needs.*.result, 'cancelled')
+```
+
+A failed dependency still stops the stages after it. So does a cancelled one,
+which needs the explicit `contains()`: `cancelled()` is true only when the
+workflow run is cancelled, not when a single job in it is.
 
 Skipped stages pass `ci-gate`, matching wardnet's `all-checks-passed`. That is
 the point of change detection: a skipped leaf is a legitimate outcome, not a

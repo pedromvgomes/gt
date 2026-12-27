@@ -56,7 +56,7 @@ jobs:
   {{ .Name }}:
     needs: [{{ .Needs }}]
 {{- if .If }}
-    if: {{ .If }}
+    if: "{{ .If }}"
 {{- end }}
     uses: ./.github/workflows/cd-{{ .Name }}.yml
     # `inherit` rather than an enumerated `secrets:` block, and semgrep's
