@@ -1151,16 +1151,320 @@
       "path": "source/gt/internal/worktree/inspect.go",
       "reason": "",
       "severity": "GREEN"
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "security:untrusted-repository-config",
+      "commit": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "security:untrusted-repository-config",
+        "failure_scenario": "1. A hostile branch (a fork or pull request branch, or a hostile repository) tracks these at its top level: `HEAD`, `objects/x`, `refs/x`, and a `config` with `[core] bare=false, worktree=., fsmonitor=<command>`. Git allows all of these names, since only `.git` is refused. 2. The user checks it out as `feature/x`. The checkout is harmless while `.git` is there. 3. The directory loses its `.git` file but keeps those files. One way is a `git worktree remove` that fails part way on a file it cannot delete, such as a root-owned container build output: git deletes entries in directory order and drops the admin directory even when the deletion failed. Another is a user deleting `.git` by hand. 4. The user runs `gt wt nuke` to clean up. `collectWorktrees` (worktree.go:535-538) lists the leftover because it is a directory, `nukeOne` calls `nestedWorktrees`, which succeeds with no nested worktrees, and then `inspect`. 5. `git -C <root>/feature/x status` finds no `.git`, accepts the directory as a bare repository, reads the branch's `config` and runs the fsmonitor command with the user's access, GitHub token included. `gt scratch --delete` reaches the same line through `RemoveScratch` and `removeAsking`.",
+        "fingerprint": "ca56a66c82aa",
+        "issue": "`inspect` runs `git -C <path> status` without first establishing that `path` is still a linked worktree, meaning that it has the `.git` pointer file git wrote. `collectWorktrees` hands `nuke` every directory below a type folder, and `nestedWorktrees` only stats the path and never requires it to be registered. When `.git` is missing, git discovery treats the directory itself as a bare repository if its files look like one, and reads its `config`. Those files come from the checked-out branch, so a hostile branch can run a command as the user through `core.fsmonitor`. The change recognises this mechanism for submodule paths ('A branch can put files at its path that git takes for a repository with a configuration of its own, core.fsmonitor included') but leaves the worktree path itself open. At the origin base `wt nuke` and `scratch --delete` ran only `git --git-dir=.bare worktree remove <path>`, which refuses an unregistered directory without reading its config. The change brings both to this sink. `wt rm` already ran status there. The threat model lists the user's machine and credentials as protected when the cloned repository is hostile. Not executed here: the git behaviour is from reading and from how git discovers bare repositories when `safe.bareRepository` is at its default.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/inspect.go",
+        "roots": [
+          5070700981
+        ],
+        "severity": "RED",
+        "start_line": 28
+      },
+      "fingerprint": "ca56a66c82aa",
+      "fix_files": [
+        "source/gt/internal/worktree/inspect.go"
+      ],
+      "gap_because": null,
+      "harm": "security",
+      "issue": null,
+      "lands_on": {
+        "commit": "95e559f430de53a3d55f4de835a9c7bd8ef4b804",
+        "fingerprints": [
+          "95ef253ce034",
+          "e1f184c9583a",
+          "fce6a89c3690",
+          "3a0f9450c585",
+          "7d3eb147a078",
+          "75ceeeabfb4a",
+          "e6aaecb2d265",
+          "cc1449848696",
+          "cd975525761a",
+          "e2f5f54082be",
+          "8d7389a43347",
+          "bf61569bd4eb"
+        ]
+      },
+      "line": 28,
+      "loses": "a command from a hostile branch runs",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/inspect.go",
+      "reachable_by": "source/gt/internal/worktree/inspect.go:28",
+      "reason": "git ran in a directory without its .git file.",
+      "redesign": true,
+      "risk": null,
+      "severity": "RED",
+      "test": "TestADirectoryThatIsNoWorktreeIsNotAskedForItsStatus",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss",
+      "commit": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss",
+        "failure_scenario": "In feature/x the user runs `git merge other`, hits conflicts, resolves every one in favour of the current branch, and runs `git add` without committing. The index and working tree now equal HEAD, so `git status --porcelain` prints nothing while MERGE_HEAD exists in the worktree's git directory. `gt wt rm x` or `gt wt nuke` runs inspect: status is empty, none of the three listed names exists, and HEAD is on a branch. losses is empty and the worktree is removed without asking, so the unfinished merge is lost.",
+        "fingerprint": "a109a2f87d4a",
+        "issue": "The unfinished-operation check looks for rebase directories and MERGE_AUTOSTASH but not MERGE_HEAD. An ordinary merge in progress whose result equals HEAD has an empty porcelain status, so it is not detected. The README added by this change says gt asks about \"a rebase or merge that is not finished\". The merge state and the user's conflict resolution are deleted without a question.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/worktree/inspect.go",
+        "roots": [
+          5070700987
+        ],
+        "severity": "AMBER",
+        "start_line": 39
+      },
+      "fingerprint": "a109a2f87d4a",
+      "fix_files": [
+        "source/gt/internal/worktree/inspect.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "95e559f430de53a3d55f4de835a9c7bd8ef4b804",
+        "fingerprints": [
+          "95ef253ce034",
+          "e1f184c9583a",
+          "fce6a89c3690",
+          "3a0f9450c585",
+          "7d3eb147a078",
+          "75ceeeabfb4a",
+          "e6aaecb2d265",
+          "cc1449848696",
+          "cd975525761a",
+          "e2f5f54082be",
+          "8d7389a43347",
+          "bf61569bd4eb"
+        ]
+      },
+      "line": 39,
+      "loses": "resolved conflicts",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/inspect.go",
+      "reachable_by": "source/gt/internal/worktree/inspect.go:39",
+      "reason": "MERGE_HEAD was not looked for.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestRemovalThatLosesSomethingIsRefusedWithoutATerminal/merge_resolved_to_what_HEAD_has",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss",
+      "commit": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss",
+        "failure_scenario": "In the default detached scratch the user commits work, then runs `gt scratch --reset` (resetScratch in scratch.go:158-171), which switches HEAD to origin/main and prints one warning line. Later they run `gt scratch --delete`. deleteScratch calls RemoveScratch, removeAsking and inspect. Status is clean and HEAD is origin/main, so UnkeptCommits returns nothing, losses is empty, and the worktree goes without a prompt along with logs/HEAD. The commits are then unreferenced and can only be found with fsck until gc. The same happens with `git switch --detach`, commit, `git switch feature/x`, `gt wt rm x`.",
+        "fingerprint": "58f358a31b00",
+        "issue": "inspect only counts commits reachable from the worktree's current HEAD. Commits made on a detached HEAD that has since moved away are named only by that worktree's own HEAD reflog, which `git worktree remove` deletes. gt then removes the worktree with no question and no mention, and the user loses the only name for those commits. The comment on UnkeptCommits states this mechanism (\"Once HEAD leaves them, only a reflog names them, and removing the worktree removes that too\"), but inspect does not check for it. `gt scratch --reset` creates exactly this state.",
+        "origin": "preexisting",
+        "path": "source/gt/internal/worktree/inspect.go",
+        "roots": [
+          5070700990
+        ],
+        "severity": "AMBER",
+        "start_line": 44
+      },
+      "fingerprint": "58f358a31b00",
+      "fix_files": [
+        "source/gt/internal/worktree/inspect.go",
+        "README.md"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 44,
+      "loses": "commits only a reflog names",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "preexisting",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/inspect.go",
+      "reachable_by": "source/gt/internal/worktree/inspect.go:44",
+      "reason": "The README did not say that they go.",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "none, a document",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "The user's git runs in a translated locale such as LANG=de_DE.UTF-8, and origin's default branch is `develop`. The default-branch worktree is not present, so git allows deleting the branch. In feature/x the user switches to `develop` and commits locally. `gt wt nuke --branches` calls keep(), ParseDefaultBranch finds no \"HEAD branch:\" prefix, and defaultBranch returns \"main\". \"develop\" != \"main\", so the worktree is removed and `git branch -D develop` deletes the default branch with its unpushed commit. `gt wt rm x --branch --force` does the same.",
+        "fingerprint": "699fb7086e13",
+        "issue": "The promise that a worktree switched to the default branch leaves that branch alone rests on defaultBranch(). That function parses the human-readable \"HEAD branch:\" line of `git remote show origin` and silently falls back to \"main\" when it does not match. The runner in internal/git/git.go sets no LC_ALL, and git translates that line. When the line reads \"(unknown)\", that literal is returned as the branch name. In either case the real default branch is not recognised and is force-deleted. The change newly uses this guess as the guard before a `branch -D`.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5070700996
+        ],
+        "severity": "AMBER",
+        "start_line": 159
+      },
+      "fingerprint": "699fb7086e13",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "b3f8146ecb07a796444bfc305486e0c95e6db7fb",
+        "fingerprints": [
+          "26cd50e3e590",
+          "23dd4def6a3d",
+          "da7914ad20b7",
+          "479407e547a9",
+          "682f5872d9af",
+          "22fe416d8228",
+          "2f21e76b0f25",
+          "f39bfa99f272",
+          "db724cd0434c",
+          "4f960c10b8e5",
+          "94c540bf0405",
+          "343a25c1182a",
+          "da9d00375675"
+        ]
+      },
+      "line": 159,
+      "loses": "the default branch",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/worktree/worktree.go:159",
+      "reason": "A translated line was parsed.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTheDefaultBranchIsKeptUnderAnyName",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness:data-loss",
+      "commit": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [],
+      "finding": {
+        "category": "correctness:data-loss",
+        "failure_scenario": "A repository's default branch is `develop`, and `main` is its release branch. In feature/x the user runs `git switch main` and commits a release fix without pushing. `gt wt nuke --branches` without --force finds no losses, because inspect does not examine commits on a branch. branchToDelete returns \"main\" since it is neither \"feature/x\" nor \"develop\". The worktree is removed and `git branch -D main` drops the unpushed commit. Before this change nuke would have deleted only the branch named feature/x.",
+        "fingerprint": "f5336de6c17a",
+        "issue": "branchToDelete now deletes whatever branch is checked out, sparing only the one origin reports as default. PruneBranches in the same file protects the default branch plus `main`, `master` and `scratch`. So `gt wt nuke --branches`, which never asks and never checks for unpushed branch commits, can force-delete a long-lived `main`, `master` or `scratch` branch that prune-branches refuses to touch. Any unpushed commits on it are lost without --force. The README does say unpushed commits go with nuked branches, but not that these protected names do.",
+        "origin": "introduced",
+        "path": "source/gt/internal/worktree/worktree.go",
+        "roots": [
+          5070701002
+        ],
+        "severity": "AMBER",
+        "start_line": 192
+      },
+      "fingerprint": "f5336de6c17a",
+      "fix_files": [
+        "source/gt/internal/worktree/worktree.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "b3f8146ecb07a796444bfc305486e0c95e6db7fb",
+        "fingerprints": [
+          "26cd50e3e590",
+          "23dd4def6a3d",
+          "da7914ad20b7",
+          "479407e547a9",
+          "682f5872d9af",
+          "22fe416d8228",
+          "2f21e76b0f25",
+          "f39bfa99f272",
+          "db724cd0434c",
+          "4f960c10b8e5",
+          "94c540bf0405",
+          "343a25c1182a",
+          "da9d00375675"
+        ]
+      },
+      "line": 192,
+      "loses": "a long-lived branch",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 3,
+      "path": "source/gt/internal/worktree/worktree.go",
+      "reachable_by": "source/gt/internal/worktree/worktree.go:192",
+      "reason": "Only the default branch was kept.",
+      "redesign": true,
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestTheBranchDeletedIsTheOneCheckedOut/a_long-lived_branch",
+      "tracked": null
     }
   ],
   "max": 5,
-  "open": {
-    "head": "95e559f430de53a3d55f4de835a9c7bd8ef4b804",
-    "pass": 3,
-    "review_base": "63a757f7edd0b0c06fb3c834e077aab7b14fcf5f",
-    "started": "2026-12-28T05:35:20Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "ac9266e149d9a2f05781b370c470411265c3f61c",
   "phase": "pr",
   "steps": [
@@ -1215,6 +1519,25 @@
       "head_before": "63a757f7edd0b0c06fb3c834e077aab7b14fcf5f",
       "pass": 2,
       "recorded": "2026-12-28T05:35:06Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [
+        "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7"
+      ],
+      "fingerprints": [
+        "58f358a31b00",
+        "699fb7086e13",
+        "a109a2f87d4a",
+        "ca56a66c82aa",
+        "f5336de6c17a"
+      ],
+      "head_after": "f3c26cc5cfb7c8f2a6970309d8a84813f70ab0f7",
+      "head_before": "95e559f430de53a3d55f4de835a9c7bd8ef4b804",
+      "pass": 3,
+      "recorded": "2026-12-28T05:53:55Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
