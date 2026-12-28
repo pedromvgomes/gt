@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	go.vipengele.org/cli/core v0.4.0
 	go.vipengele.org/cli/spec v0.3.1
-	go.vipengele.org/config v0.2.0
+	go.vipengele.org/config v0.2.2
 	go.vipengele.org/update v0.2.1
 	golang.org/x/mod v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
