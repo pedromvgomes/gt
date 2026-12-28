@@ -119,7 +119,10 @@ var losses = []struct {
 		gitOut(f.t, path, "commit", "-q", "-m", "submodule")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
 	}},
-	{"changes a rebase stashed", "an unfinished rebase or merge", func(f lossFixture, path string) {
+	{"merge resolved to what HEAD has", "an unfinished rebase, merge, cherry-pick or revert", func(f lossFixture, path string) {
+		gitOut(f.t, path, "merge", "-q", "--no-commit", "-s", "ours", "--allow-unrelated-histories", "origin/feature/old")
+	}},
+	{"changes a rebase stashed", "an unfinished rebase, merge, cherry-pick or revert", func(f lossFixture, path string) {
 		writeFile(f.t, path, "m1", "changed")
 		gitOut(f.t, path, "-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "--autostash", "HEAD")
 	}},
@@ -277,6 +280,7 @@ func TestTheBranchDeletedIsTheOneCheckedOut(t *testing.T) {
 		{"another", []string{"switch", "-q", "-c", "feature/other", "origin/main"}, "feature/x main"},
 		{"none", []string{"switch", "-q", "--detach", "origin/main"}, "feature/x main"},
 		{"the default branch", []string{"checkout", "-q", "--ignore-other-worktrees", "main"}, "feature/x main"},
+		{"a long-lived branch", []string{"switch", "-q", "-c", "master"}, "feature/x main master"},
 	} {
 		for command, run := range remove {
 			t.Run(tc.name+"/"+command, func(t *testing.T) {
@@ -287,7 +291,7 @@ func TestTheBranchDeletedIsTheOneCheckedOut(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
-				if says := strings.Contains(out, "is on no branch that can be deleted"); command == "rm" && says != (tc.name == "none" || tc.name == "the default branch") {
+				if says := strings.Contains(out, "is on no branch that can be deleted"); command == "rm" && says != (tc.name != "its own" && tc.name != "another") {
 					t.Errorf("output = %q, want it to say when no branch is deleted", out)
 				}
 				f.assertExists(f.path, false)
@@ -299,16 +303,56 @@ func TestTheBranchDeletedIsTheOneCheckedOut(t *testing.T) {
 	}
 }
 
+// The name of the default branch decides what is kept, whatever it is.
+func TestTheDefaultBranchIsKeptUnderAnyName(t *testing.T) {
+	f := newLossFixture(t)
+	gitOut(t, filepath.Join(filepath.Dir(f.root), "origin.git"), "symbolic-ref", "HEAD", "refs/heads/feature/old")
+	gitOut(t, f.path, "switch", "-q", "feature/old")
+	if _, err := f.nuke(worktree.NukeOptions{DeleteBranches: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.branches(); got != "feature/old feature/x main" {
+		t.Errorf("branches = %q, want feature/old kept", got)
+	}
+}
+
+// What is left of a worktree is a directory with the branch's files, which git
+// can take for a repository.
+func TestADirectoryThatIsNoWorktreeIsNotAskedForItsStatus(t *testing.T) {
+	f := newLossFixture(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	for _, dir := range []string{"objects", "refs"} {
+		if err := os.Mkdir(filepath.Join(f.path, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, f.path, "HEAD", "ref: refs/heads/main\n")
+	writeFile(t, f.path, "config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = touch "+ran+"\n")
+	if err := os.Remove(filepath.Join(f.path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.nuke(worktree.NukeOptions{})
+	if err == nil || !strings.Contains(out, "is not a worktree") {
+		t.Errorf("error = %v, output = %q, want the directory kept", err, out)
+	}
+	f.assertExists(ran, false)
+	f.assertExists(f.path, true)
+}
+
 // Without an answer to which branch is the default one, nothing is removed.
 func TestRemovalStopsWhenTheDefaultBranchIsUnknown(t *testing.T) {
 	f := newLossFixture(t)
 	gitOut(t, f.path, "switch", "-q", "-c", "feature/other")
-	gitOut(t, f.root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
-	if _, err := f.rm("", worktree.RemoveOptions{DeleteBranch: true}); err == nil {
-		t.Error("rm reported success")
-	}
-	if _, err := f.nuke(worktree.NukeOptions{DeleteBranches: true}); err == nil {
-		t.Error("nuke reported success")
+	empty := filepath.Join(t.TempDir(), "empty.git")
+	gitOut(t, f.root, "init", "-q", "--bare", empty)
+	for _, origin := range []string{filepath.Join(t.TempDir(), "gone"), empty} {
+		gitOut(t, f.root, "remote", "set-url", "origin", origin)
+		if _, err := f.rm("", worktree.RemoveOptions{DeleteBranch: true}); err == nil {
+			t.Error("rm reported success")
+		}
+		if _, err := f.nuke(worktree.NukeOptions{DeleteBranches: true}); err == nil {
+			t.Error("nuke reported success")
+		}
 	}
 	f.assertExists(f.path, true)
 }

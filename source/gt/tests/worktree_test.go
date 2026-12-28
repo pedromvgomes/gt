@@ -176,6 +176,7 @@ func TestWorktreeRemoveCleanRemovesWithoutPrompt(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, path, ".git", "gitdir: x\n")
 	runner := &fakeGitRunner{} // empty status response => clean
 	var out, stderr bytes.Buffer
 	// Empty input at a terminal: a question asked here would end the run
@@ -204,6 +205,7 @@ func TestWorktreeRemoveReturnsBranchDeleteFailure(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, path, ".git", "gitdir: x\n")
 	runner := &fakeGitRunner{
 		responses: map[string]git.Result{branchKey(path): {Stdout: "refs/heads/feature/stale\n"}},
 		errs: map[string]error{
@@ -233,6 +235,7 @@ func TestWorktreeRemoveDirtyForcedSkipsPrompt(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, path, ".git", "gitdir: x\n")
 	// No status response is configured: --force must skip the dirty probe.
 	runner := &fakeGitRunner{}
 	var out bytes.Buffer
@@ -286,6 +289,7 @@ func TestWorktreeNukeDeletesBranchesWhenRequested(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "feature", "one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(root, "feature", "one"), ".git", "gitdir: x\n")
 	runner := &fakeGitRunner{responses: map[string]git.Result{
 		branchKey(filepath.Join(root, "feature", "one")): {Stdout: "refs/heads/feature/one\n"},
 	}}
@@ -309,6 +313,7 @@ func TestWorktreeNukeForceUsesForceRemoval(t *testing.T) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, path, ".git", "gitdir: x\n")
 	runner := &fakeGitRunner{}
 
 	err := worktree.Nuke(context.Background(), runner, quietInvocation(), testConfig(), worktree.NukeOptions{
@@ -377,6 +382,7 @@ func TestWorktreeNukeReturnsErrorOnPartialFailure(t *testing.T) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		writeFile(t, p, ".git", "gitdir: x\n")
 	}
 	runner := &fakeGitRunner{errs: map[string]error{
 		gitDirKey(root, "worktree", "remove", bad): errors.New("worktree is dirty"),
@@ -464,6 +470,7 @@ func TestWorktreeNukeReportsScratchKeptAndDoesNotRemoveIt(t *testing.T) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		writeFile(t, p, ".git", "gitdir: x\n")
 	}
 	runner := &fakeGitRunner{}
 	var out bytes.Buffer

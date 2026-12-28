@@ -89,19 +89,19 @@ Create a typed worktree and branch, for example `gt wt add feature/new-thing --f
 
 ### `gt wt rm [--branch] [--force] <name>`
 
-Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and a worktree that was switched to the default branch leaves that branch alone.
+Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and a worktree that was switched to the default branch, `main`, `master` or `scratch` leaves that branch alone.
 
 Before removing, gt looks for what exists nowhere else:
 
 - uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says;
-- a rebase or merge that is not finished, which can hold changes `--autostash` put away;
+- a rebase, merge, cherry-pick or revert that is not finished, which can hold resolved conflicts or changes `--autostash` put away;
 - commits on a detached `HEAD` that no branch or tag reaches;
 - submodules, since a worktree has its own copy of each submodule's repository. gt does not look inside for unpushed commits, so it asks whenever there is one;
 - another worktree inside this one, for example below an ignored `.claude/worktrees/`.
 
 Then:
 
-- With none of them the worktree is removed without prompting. **Ignored files are deleted with it and not mentioned**, such as build output or a `.env`, and so are changes in a file marked `skip-worktree` or `assume-unchanged`.
+- With none of them the worktree is removed without prompting. **Ignored files are deleted with it and not mentioned**, such as build output or a `.env`, and so are changes in a file marked `skip-worktree` or `assume-unchanged` and commits that only the reflog of the worktree names, as a rebase or `gt scratch --reset` leaves behind.
 - Otherwise gt names what it found and asks in an interactive terminal (`Force delete and lose them? [y/N]`); answering no aborts with a non-zero exit and leaves the worktree untouched.
 - Without a terminal it aborts with an error instead — pass `--force`/`-f` to remove it anyway.
 

@@ -157,7 +157,7 @@ func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg co
 	t := target{Path: path, Label: fmt.Sprintf("worktree %q", opts.Name), Force: opts.Force, Flag: "--force"}
 	if opts.DeleteBranch {
 		t.Branch, err = branchToDelete(ctx, runner, root, path, typ+"/"+opts.Name, func() (string, error) {
-			return defaultBranch(ctx, runner, root)
+			return originHead(ctx, runner, root)
 		})
 		if err != nil {
 			return err
@@ -176,8 +176,8 @@ func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg co
 // branchToDelete returns the branch checked out at path, which is not always
 // own, the one the directory is named after. It is empty when there is none to
 // delete: HEAD is detached, the branch has no commit yet, or another branch is
-// checked out and it is the default one. keep answers which that is by asking
-// origin, so it is called for no worktree still on its own branch.
+// checked out and it is a long-lived one. keep answers which is the default
+// branch by asking origin, so it is called for no worktree still on its own.
 func branchToDelete(ctx context.Context, runner git.Runner, root, path, own string, keep func() (string, error)) (branch string, err error) {
 	branch, onBranch := CheckedOutBranch(ctx, runner, path)
 	if !onBranch {
@@ -190,8 +190,30 @@ func branchToDelete(ctx context.Context, runner git.Runner, root, path, own stri
 		return branch, nil
 	}
 	kept, err := keep()
-	if err != nil || branch == kept {
+	if err != nil || longLived(branch, kept) {
 		return "", err
+	}
+	return branch, nil
+}
+
+// longLived reports whether branch is one that prune-branches and the removal of
+// a worktree named after another leave alone.
+func longLived(branch, defaultBranch string) bool {
+	return slices.Contains([]string{defaultBranch, "main", "master", "scratch"}, branch)
+}
+
+// originHead returns the branch origin's HEAD names. It reads the protocol's
+// answer, which is in no language, and fails when there is none: a branch is
+// deleted on what it says.
+func originHead(ctx context.Context, runner git.Runner, root string) (string, error) {
+	res, err := runner.Run(ctx, "", gitDir(root), "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", err // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
+	}
+	ref, _, _ := strings.Cut(res.Stdout, "\t")
+	branch, ok := strings.CutPrefix(ref, "ref: refs/heads/")
+	if !ok {
+		return "", errors.New("origin does not say which branch is its default one") // [lydite:exclude_from_mutation][the string is discarded: every caller returns on the non-nil error without reading it]
 	}
 	return branch, nil
 }
@@ -250,7 +272,7 @@ func Nuke(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg conf
 	failed := 0
 	branchFailed := 0
 	branches := make([]string, 0, len(items))
-	keep := sync.OnceValues(func() (string, error) { return defaultBranch(ctx, runner, root) })
+	keep := sync.OnceValues(func() (string, error) { return originHead(ctx, runner, root) })
 	for _, item := range items {
 		branch, err := nukeOne(ctx, runner, root, item, opts, keep)
 		if err != nil {
@@ -340,11 +362,10 @@ func PruneBranches(ctx context.Context, runner git.Runner, inv *spec.Invocation,
 	if err != nil {
 		return err
 	}
-	protected := map[string]bool{defaultBranch: true, "main": true, "master": true, "scratch": true}
 	count := 0
 	failed := 0
 	for _, branch := range lines(result.Stdout) {
-		if protected[branch] || worktrees[branch] {
+		if longLived(branch, defaultBranch) || worktrees[branch] {
 			continue
 		}
 		count++

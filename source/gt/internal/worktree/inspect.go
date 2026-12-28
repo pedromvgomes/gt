@@ -21,8 +21,16 @@ import (
 //
 // Ignored files are not looked at. Nearly every worktree has some, so asking
 // about them would make --force a habit. Changes in a file marked skip-worktree
-// or assume-unchanged are not either: the user told git not to see them.
+// or assume-unchanged are not either: the user told git not to see them. Nor are
+// commits that HEAD has left and only its reflog names, because every rebase
+// and amend leaves some.
 func inspect(ctx context.Context, runner git.Runner, path string, nested []string) (losses []string, err error) {
+	// Without the file git writes there, git takes the directory itself for a
+	// repository when the files of the branch look like one, and status then runs
+	// the command their config names. Git refuses to track a path named .git.
+	if pointer, err := os.Lstat(filepath.Join(path, ".git")); err != nil || !pointer.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a worktree, because it has no .git file", path)
+	}
 	status, err := runner.Run(ctx, "", "-C", path, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return nil, fmt.Errorf("check worktree status: %w", err)
@@ -35,11 +43,14 @@ func inspect(ctx context.Context, runner git.Runner, path string, nested []strin
 		return nil, fmt.Errorf("find the worktree's git directory: %w", err)
 	}
 	gitDir := strings.TrimSpace(res.Stdout)
-	// --autostash keeps the user's changes where only the operation finds them.
-	for _, state := range []string{"rebase-merge", "rebase-apply", "MERGE_AUTOSTASH"} {
-		if _, err := os.Stat(filepath.Join(gitDir, state)); err == nil {
-			losses = append(losses, "an unfinished rebase or merge")
-		}
+	// A resolved conflict can leave nothing for status to print, and --autostash
+	// keeps the user's changes where only the operation finds them.
+	unfinished := func(state string) bool {
+		_, err := os.Stat(filepath.Join(gitDir, state))
+		return err == nil
+	}
+	if slices.ContainsFunc([]string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"}, unfinished) {
+		losses = append(losses, "an unfinished rebase, merge, cherry-pick or revert")
 	}
 	if _, onBranch := CheckedOutBranch(ctx, runner, path); !onBranch {
 		found, err := UnkeptCommits(ctx, runner, path)
