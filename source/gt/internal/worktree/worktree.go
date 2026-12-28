@@ -297,23 +297,21 @@ func nukeOne(ctx context.Context, runner git.Runner, root string, item item, opt
 	if err != nil {
 		return branch, err
 	}
-	force := opts.Force
-	if !force {
-		r, err := inspect(ctx, runner, item.Path, nested)
+	if !opts.Force {
+		losses, err := inspect(ctx, runner, item.Path, nested)
 		if err != nil {
 			return branch, err
 		}
-		if len(r.Losses) > 0 {
-			return branch, fmt.Errorf("it has %s; re-run with --force to lose them", strings.Join(r.Losses, ", "))
+		if len(losses) > 0 {
+			return branch, fmt.Errorf("it has %s; re-run with --force to lose them", strings.Join(losses, ", "))
 		}
-		force = r.Submodules
 	}
 	if opts.DeleteBranches {
 		if branch, err = branchToDelete(ctx, runner, root, item.Path, item.Label, keep); err != nil {
 			return branch, err
 		}
 	}
-	return branch, removeWorktree(ctx, runner, root, item.Path, force)
+	return branch, removeWorktree(ctx, runner, root, item.Path, opts.Force)
 }
 
 // reportScratchKept tells the user the scratch worktree was left alone. Nuke

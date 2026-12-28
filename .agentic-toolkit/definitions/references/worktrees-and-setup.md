@@ -50,16 +50,17 @@ Adding the default branch to the type list would make `nuke` delete it.
 `wt rm`, `wt nuke` and `scratch --delete` all decide through `inspect` in
 `internal/worktree/inspect.go` whether a removal loses something. Do not rely on
 the refusal of `git worktree remove` for that. It looks at uncommitted changes
-alone, it follows the user's `status.showUntrackedFiles`, and it refuses every
-worktree with a submodule, so gt passes `--force` for those once `inspect` found
-nothing. A new way to lose work belongs there, not in one command.
+and submodules alone, and it follows the user's `status.showUntrackedFiles`. A
+new way to lose work belongs in `inspect`, not in one command.
 
 - `removeAsking` works out every loss, the branch's included, before it removes
   anything, and asks once. A question after the removal comes too late.
 - A lock holds even with `--force`, and `nestedWorktrees` looks for one below the
   worktree too, because git does not. gt never passes git a second `--force`.
-- A submodule's local tags are no copy of a commit: its repository goes with the
-  worktree. The superproject's tags are, since they are in `.bare`.
+- gt runs no git inside a submodule. A branch can put files at its path that git
+  takes for a repository with a configuration of its own, `core.fsmonitor`
+  included, and only the remote knows which commits were fetched by hash or by a
+  tag. So a submodule is always asked about.
 - The branch to delete is read from the worktree's `HEAD`, not from the
   directory name. `.bare`'s own `HEAD` is detached and does not name the default
   branch.

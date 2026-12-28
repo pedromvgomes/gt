@@ -158,8 +158,8 @@ Pass only the short `<name>` (without the type prefix). Use `--branch`/`-b`
 when the branch has been merged or is no longer needed.
 
 Without a terminal, `gt wt rm` refuses a worktree that holds the only copy of
-something (uncommitted changes, commits on no branch, unpushed submodule
-commits, another worktree inside it) and names it. Show that to the user; do not
+something (uncommitted changes, an unfinished rebase, commits on no branch, a submodule,
+another worktree inside it) and names it. Show that to the user; do not
 add `--force` on your own. Ignored files are deleted without a word. A locked
 worktree stays, whatever the flags.
 

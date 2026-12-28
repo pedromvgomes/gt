@@ -10,6 +10,7 @@ import (
 	"github.com/pedromvgomes/gt/v5/internal/git"
 	"github.com/pedromvgomes/gt/v5/internal/scratch"
 	"github.com/pedromvgomes/gt/v5/internal/worktree"
+	"go.vipengele.org/cli/spec"
 )
 
 // lossFixture is a real gt clone with one typed worktree, feature/x. What git
@@ -34,8 +35,15 @@ func newLossFixture(t *testing.T) lossFixture {
 func (f lossFixture) rm(answer string, opts worktree.RemoveOptions) (output string, err error) {
 	var out strings.Builder
 	opts.Name, opts.CWD = "x", f.root
-	err = worktree.Remove(context.Background(), git.ExecRunner{}, testInvocation(answer, &out, &out, answer != ""), testConfig(), opts)
+	err = worktree.Remove(context.Background(), git.ExecRunner{}, f.invocation(answer, &out), testConfig(), opts)
 	return out.String(), err
+}
+
+// invocation follows the fixture's quiet, which silences inv.Warning.
+func (f lossFixture) invocation(answer string, out *strings.Builder) *spec.Invocation {
+	inv := testInvocation(answer, out, out, answer != "")
+	inv.Output = spec.NewOutput(spec.OutputOptions{Quiet: f.quiet, NoColorStdout: true, NoColorStderr: true})
+	return inv
 }
 
 func (f lossFixture) nuke(opts worktree.NukeOptions) (output string, err error) {
@@ -65,11 +73,10 @@ func (f lossFixture) assertExists(path string, want bool) {
 
 // addSubmodule commits a submodule at vendor/sub to the worktree in dir, whose
 // source is the origin of the fixture.
-func (f lossFixture) addSubmodule(dir string) string {
+func (f lossFixture) addSubmodule(dir string) {
 	f.t.Helper()
 	gitOut(f.t, dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", filepath.Join(filepath.Dir(f.root), "origin.git"), "vendor/sub")
 	gitOut(f.t, dir, "commit", "-q", "-m", "submodule")
-	return filepath.Join(dir, "vendor", "sub")
 }
 
 // losses are the states in which removing a worktree deletes something for
@@ -95,37 +102,39 @@ var losses = []struct {
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/ignore")
 		gitOut(f.t, path, "worktree", "add", "-q", "-b", "inner", ".claude/worktrees/inner")
 	}},
-	{"unpushed submodule commit", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
-		sub := f.addSubmodule(path)
-		f.commit(sub, "inside")
-		gitOut(f.t, path, "commit", "-q", "-am", "bump")
-		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
-	}},
-	{"unpushed commit of a submodule that is not checked out any more", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
-		sub := f.addSubmodule(path)
-		f.commit(sub, "inside")
-		gitOut(f.t, path, "commit", "-q", "-am", "bump")
-		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
-		gitOut(f.t, path, "submodule", "deinit", "-q", "--all")
-	}},
-	{"submodule commit that only a local tag holds", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
-		sub := f.addSubmodule(path)
-		f.commit(sub, "inside")
-		gitOut(f.t, sub, "tag", "local")
-		gitOut(f.t, path, "commit", "-q", "-am", "bump")
-		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/bump")
-	}},
-	{"submodule whose remote does not answer", `1 unpushed commit(s) in submodule "sub" (`, func(f lossFixture, path string) {
-		sub := f.addSubmodule(path)
+	{"submodule", `submodules, whose unpushed commits go too (["vendor/sub"])`, func(f lossFixture, path string) {
+		f.addSubmodule(path)
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
-		gitOut(f.t, sub, "remote", "set-url", "origin", filepath.Join(f.t.TempDir(), "gone"))
 	}},
-	{"untracked file the configuration of a submodule hides", "uncommitted changes", func(f lossFixture, path string) {
-		sub := f.addSubmodule(path)
+	{"submodule that is not checked out any more", `submodules, whose unpushed commits go too (["vendor/sub"])`, func(f lossFixture, path string) {
+		f.addSubmodule(path)
+		gitOut(f.t, path, "rm", "-q", "vendor/sub")
+		gitOut(f.t, path, "commit", "-q", "-m", "without")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
-		gitOut(f.t, sub, "config", "status.showUntrackedFiles", "no")
-		writeFile(f.t, sub, "new.go", "new")
 	}},
+	{"submodule cloned by hand", `submodules, whose unpushed commits go too (["lib"])`, func(f lossFixture, path string) {
+		origin := filepath.Join(filepath.Dir(f.root), "origin.git")
+		gitOut(f.t, path, "clone", "-q", origin, "lib")
+		gitOut(f.t, path, "submodule", "add", "-q", origin, "lib")
+		gitOut(f.t, path, "commit", "-q", "-m", "submodule")
+		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
+	}},
+	{"changes a rebase stashed", "an unfinished rebase or merge", func(f lossFixture, path string) {
+		writeFile(f.t, path, "m1", "changed")
+		gitOut(f.t, path, "-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "--autostash", "HEAD")
+	}},
+}
+
+// lose puts feature/x in one of those states.
+func (f lossFixture) lose(t *testing.T, name string) {
+	t.Helper()
+	for _, tc := range losses {
+		if tc.name == name {
+			tc.lose(f, f.path)
+			return
+		}
+	}
+	t.Fatalf("no state %q", name)
 }
 
 func TestRemovalThatLosesSomethingIsRefusedWithoutATerminal(t *testing.T) {
@@ -195,30 +204,6 @@ func TestWorktreeRemoveAsksOnce(t *testing.T) {
 	}
 }
 
-// git refuses every worktree with a submodule, which alone is nothing to ask
-// the user about.
-func TestCleanWorktreeWithASubmoduleIsRemovedWithoutForce(t *testing.T) {
-	for name, remove := range map[string]func(f lossFixture) error{
-		"rm":      func(f lossFixture) error { _, err := f.rm("", worktree.RemoveOptions{}); return err },
-		"nuke":    func(f lossFixture) error { _, err := f.nuke(worktree.NukeOptions{}); return err },
-		"scratch": func(f lossFixture) error { _, err := f.scratch("", scratch.Options{Delete: true}); return err },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newLossFixture(t)
-			path := f.path
-			if name == "scratch" {
-				path = filepath.Join(f.root, "scratch")
-			}
-			f.addSubmodule(path)
-			gitOut(t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
-			if err := remove(f); err != nil {
-				t.Fatal(err)
-			}
-			f.assertExists(path, false)
-		})
-	}
-}
-
 // git looks at the lock of the worktree it is asked to remove and at no other.
 func TestLockedWorktreeStaysEvenWithForce(t *testing.T) {
 	const inner = ".claude/worktrees/inner"
@@ -237,6 +222,31 @@ func TestLockedWorktreeStaysEvenWithForce(t *testing.T) {
 			}
 			f.assertExists(filepath.Join(f.path, inner), true)
 		})
+	}
+}
+
+// The path git records is the resolved one, and the user can come by another.
+func TestWorktreeInsideIsFoundThroughALink(t *testing.T) {
+	f := newLossFixture(t)
+	f.lose(t, "worktree below an ignored directory")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(f.root, link); err != nil {
+		t.Fatal(err)
+	}
+	f.root = link
+	if _, err := f.rm("", worktree.RemoveOptions{}); err == nil || !strings.Contains(err.Error(), "another worktree inside it") {
+		t.Errorf("error = %v, want the worktree inside named", err)
+	}
+}
+
+// HEAD is also a file name.
+func TestScratchResetInARepositoryWithAFileCalledHEAD(t *testing.T) {
+	f := newLossFixture(t)
+	f.push("main", "HEAD")
+	for range 2 { // the first reset brings the file
+		if _, err := f.scratch("", scratch.Options{Reset: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -340,6 +350,16 @@ func TestBranchWithTheOnlyCopyOfACommitIsKept(t *testing.T) {
 				t.Errorf("output = %q, want %q", out, tc.says)
 			}
 		})
+	}
+}
+
+func TestAKeptBranchIsReportedUnderQuiet(t *testing.T) {
+	f := newLossFixture(t)
+	f.quiet = true
+	f.commit(f.path, "work")
+	out, err := f.rm("", worktree.RemoveOptions{DeleteBranch: true})
+	if err != nil || !strings.Contains(out, `Branch "feature/x" was not deleted`) {
+		t.Errorf("error = %v, output = %q, want the kept branch named", err, out)
 	}
 }
 

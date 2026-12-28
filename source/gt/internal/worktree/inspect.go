@@ -13,68 +13,55 @@ import (
 	"go.vipengele.org/cli/spec"
 )
 
-// removal is what inspect found out about a worktree somebody wants removed.
-type removal struct {
-	// Losses names each thing that exists nowhere else, as a phrase that
-	// completes "worktree x has ...".
-	Losses []string
-	// Submodules reports that git refuses the removal without --force although
-	// nothing may be lost by it.
-	Submodules bool
-}
-
-// inspect looks for what goes away with the worktree at path. It asks more than
-// `git worktree remove` does: git looks at uncommitted changes alone, follows
-// the user's status configuration while it does, and refuses every worktree
-// that has a submodule whether or not anything is at risk.
+// inspect names what goes away with the worktree at path and exists, or may
+// exist, nowhere else. Each is a phrase that completes "worktree x has ...". It
+// asks more than `git worktree remove` does: git looks at uncommitted changes
+// and at submodules alone, and follows the user's status configuration while it
+// does.
 //
 // Ignored files are not looked at. Nearly every worktree has some, so asking
-// about them would make --force a habit.
-func inspect(ctx context.Context, runner git.Runner, path string, nested []string) (r removal, err error) {
-	dirty, err := isDirty(ctx, runner, path)
+// about them would make --force a habit. Changes in a file marked skip-worktree
+// or assume-unchanged are not either: the user told git not to see them.
+func inspect(ctx context.Context, runner git.Runner, path string, nested []string) (losses []string, err error) {
+	status, err := runner.Run(ctx, "", "-C", path, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
-		return r, fmt.Errorf("check worktree status: %w", err)
+		return nil, fmt.Errorf("check worktree status: %w", err)
 	}
-	modules, err := submoduleGitDirs(ctx, runner, path)
+	if strings.TrimSpace(status.Stdout) != "" {
+		losses = append(losses, "uncommitted changes")
+	}
+	res, err := runner.Run(ctx, "", "-C", path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return r, err
+		return nil, fmt.Errorf("find the worktree's git directory: %w", err)
 	}
-	r.Submodules = len(modules) > 0
-	var commits []string
-	for _, dir := range modules {
-		// A submodule's own status follows the user's configuration even when the
-		// status of the worktree around it is told not to.
-		if checkout, ok := submoduleCheckout(ctx, runner, dir); ok && !dirty {
-			if dirty, err = isDirty(ctx, runner, checkout); err != nil {
-				return r, fmt.Errorf("check submodule status: %w", err)
-			}
+	gitDir := strings.TrimSpace(res.Stdout)
+	// --autostash keeps the user's changes where only the operation finds them.
+	for _, state := range []string{"rebase-merge", "rebase-apply", "MERGE_AUTOSTASH"} {
+		if _, err := os.Stat(filepath.Join(gitDir, state)); err == nil {
+			losses = append(losses, "an unfinished rebase or merge")
 		}
-		found, err := unpushed(ctx, runner, dir)
-		if err != nil {
-			return r, fmt.Errorf("check submodule commits: %w", err)
-		}
-		if len(found) > 0 {
-			// The name comes from the repository's .gitmodules, so it is quoted.
-			commits = append(commits, fmt.Sprintf("%d unpushed commit(s) in submodule %q (%s)", len(found), filepath.Base(dir), found[0]))
-		}
-	}
-	if dirty {
-		r.Losses = append(r.Losses, "uncommitted changes")
 	}
 	if _, onBranch := CheckedOutBranch(ctx, runner, path); !onBranch {
 		found, err := UnkeptCommits(ctx, runner, path)
 		if err != nil {
-			return r, err
+			return nil, err
 		}
 		if len(found) > 0 {
-			r.Losses = append(r.Losses, fmt.Sprintf("%d commit(s) on no branch (%s)", len(found), found[0]))
+			losses = append(losses, fmt.Sprintf("%d commit(s) on no branch (%s)", len(found), found[0]))
 		}
 	}
-	r.Losses = append(r.Losses, commits...)
-	for _, rel := range nested {
-		r.Losses = append(r.Losses, fmt.Sprintf("another worktree inside it (%q)", rel))
+	submodules, err := submodules(ctx, runner, path, gitDir)
+	if err != nil {
+		return nil, err
 	}
-	return r, nil
+	if len(submodules) > 0 {
+		// The names come from the repository, so they are quoted.
+		losses = append(losses, fmt.Sprintf("submodules, whose unpushed commits go too (%q)", submodules))
+	}
+	for _, rel := range nested {
+		losses = append(losses, fmt.Sprintf("another worktree inside it (%q)", rel))
+	}
+	return losses, nil
 }
 
 // target is one worktree to remove after asking.
@@ -101,7 +88,7 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 	}
 	force, branch := t.Force, t.Branch
 	if !force {
-		r, err := inspect(ctx, runner, t.Path, nested)
+		losses, err := inspect(ctx, runner, t.Path, nested)
 		if err != nil {
 			return err
 		}
@@ -112,16 +99,21 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 			case err != nil:
 				return fmt.Errorf("check branch %q: %w", branch, err)
 			case len(only) > 0 && inv.Env.IsTerminal(spec.Stdin):
-				r.Losses = append(r.Losses, fmt.Sprintf("%d commit(s) on branch %q and nowhere else (%s)", len(only), branch, only[0]))
+				losses = append(losses, fmt.Sprintf("%d commit(s) on branch %q and nowhere else (%s)", len(only), branch, only[0]))
 			case len(only) > 0:
-				defer inv.Warning("Branch %q was not deleted: %d commit(s) are nowhere else (%s)", branch, len(only), only[0])
+				// Written directly: inv.Warning prints nothing under --quiet, and the
+				// removal succeeds.
+				defer func(kept string) {
+					_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
+						fmt.Sprintf("Branch %q was not deleted: %d commit(s) are nowhere else (%s)", kept, len(only), only[0])))
+				}(branch)
 				branch = ""
 			}
 		}
-		if err := confirmLosses(inv, t, r); err != nil {
+		if err := confirmLosses(inv, t, losses); err != nil {
 			return err
 		}
-		force = len(r.Losses) > 0 || r.Submodules
+		force = len(losses) > 0
 	}
 	if err := removeWorktree(ctx, runner, root, t.Path, force); err != nil {
 		return err
@@ -134,11 +126,11 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 
 // confirmLosses asks before a removal that loses something, and returns an
 // error unless the answer is yes.
-func confirmLosses(inv *spec.Invocation, t target, r removal) error {
-	if len(r.Losses) == 0 {
+func confirmLosses(inv *spec.Invocation, t target, losses []string) error {
+	if len(losses) == 0 {
 		return nil
 	}
-	has := strings.Join(r.Losses, ", ")
+	has := strings.Join(losses, ", ")
 	if !inv.Env.IsTerminal(spec.Stdin) {
 		remedy := "run this in a terminal to confirm that it can go"
 		if t.Flag != "" {
@@ -196,39 +188,43 @@ func UnkeptCommits(ctx context.Context, runner git.Runner, path string) ([]strin
 // revList runs rev-list with revs in the repository that repo, git's own
 // arguments for it, selects.
 func revList(ctx context.Context, runner git.Runner, repo []string, revs ...string) ([]string, error) {
-	res, err := runner.Run(ctx, "", slices.Concat(repo, []string{"rev-list", "--abbrev-commit"}, revs)...)
+	res, err := runner.Run(ctx, "", slices.Concat(repo, []string{"rev-list", "--abbrev-commit"}, revs, []string{"--"})...)
 	if err != nil {
 		return nil, err
 	}
 	return lines(res.Stdout), nil
 }
 
-// isDirty reports whether git status prints anything: staged, unstaged and
-// untracked files. The options override status.showUntrackedFiles and a
-// submodule's ignore setting, which can hide files from the user's own status.
-func isDirty(ctx context.Context, runner git.Runner, path string) (bool, error) {
-	res, err := runner.Run(ctx, "", "-C", path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+// submodules names the submodules whose repository goes with the worktree at
+// path. A linked worktree has its own copy of each below its git directory,
+// which `git submodule deinit` and `git rm` leave behind. One that was cloned by
+// hand before it was added has its repository in the checkout instead.
+//
+// gt does not look for unpushed commits in them. A branch decides what is at a
+// submodule's path, so running git there can run a command that branch chose,
+// and only the remote knows which commits were fetched from it.
+func submodules(ctx context.Context, runner git.Runner, path, gitDir string) ([]string, error) {
+	names, err := repositoriesBelow(filepath.Join(gitDir, "modules"), "")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return strings.TrimSpace(res.Stdout) != "", nil
+	res, err := runner.Run(ctx, "", "-C", path, "ls-files", "--stage", "-z", ":/")
+	if err != nil {
+		return nil, fmt.Errorf("list submodules: %w", err)
+	}
+	for _, entry := range strings.Split(res.Stdout, "\x00") {
+		info, name, _ := strings.Cut(entry, "\t")
+		if strings.HasPrefix(info, "160000 ") && isDir(filepath.Join(path, name, ".git")) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
-// submoduleGitDirs returns the repositories of the worktree's submodules,
-// nested ones included. A linked worktree has its own copy of each, below its
-// git directory, and git deletes them with it. They are read from there and not
-// from the checkout, because `git submodule deinit` leaves them behind.
-func submoduleGitDirs(ctx context.Context, runner git.Runner, path string) ([]string, error) {
-	res, err := runner.Run(ctx, "", "-C", path, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return nil, fmt.Errorf("find the worktree's git directory: %w", err)
-	}
-	return repositoriesBelow(filepath.Join(strings.TrimSpace(res.Stdout), "modules"))
-}
-
-// repositoriesBelow finds the repositories in a modules directory. The name of
-// a submodule can hold slashes, so one can be any number of directories down.
-func repositoriesBelow(modules string) ([]string, error) {
+// repositoriesBelow names the repositories in a modules directory, each after
+// prefix. The name of a submodule can hold slashes, so one can be any number of
+// directories down.
+func repositoriesBelow(modules, prefix string) ([]string, error) {
 	entries, err := os.ReadDir(modules)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -241,54 +237,19 @@ func repositoriesBelow(modules string) ([]string, error) {
 		if !entry.IsDir() {
 			continue
 		}
-		dir := filepath.Join(modules, entry.Name())
-		next := dir
+		dir, name := filepath.Join(modules, entry.Name()), prefix+entry.Name()
 		if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
-			found = append(found, dir)
-			next = filepath.Join(dir, "modules")
+			// Those nested in it go with it.
+			found = append(found, name)
+			continue
 		}
-		below, err := repositoriesBelow(next)
+		below, err := repositoriesBelow(dir, name+"/")
 		if err != nil {
 			return nil, err
 		}
 		found = append(found, below...)
 	}
 	return found, nil
-}
-
-// unpushed lists the commits of the submodule repository at dir that its remote
-// does not have. The whole repository goes, so its own stashes and tags are no
-// copy. A clone also brings tags that are on no branch, and nothing local tells
-// those from a tag made here, so the remote is asked when it makes a
-// difference. Without an answer the commits count as unpushed.
-func unpushed(ctx context.Context, runner git.Runner, dir string) ([]string, error) {
-	repo := []string{"--git-dir=" + dir}
-	revs := []string{"--ignore-missing", "HEAD", "--all", "--not", "--remotes"}
-	found, err := revList(ctx, runner, repo, revs...)
-	if err != nil || len(found) == 0 {
-		return found, err
-	}
-	tags, err := runner.Run(ctx, "", "--git-dir="+dir, "ls-remote", "--tags", "origin")
-	if err != nil {
-		return found, nil
-	}
-	for _, line := range lines(tags.Stdout) {
-		hash, _, _ := strings.Cut(line, "\t")
-		revs = append(revs, hash)
-	}
-	return revList(ctx, runner, repo, revs...)
-}
-
-// submoduleCheckout returns where the submodule repository at dir is checked
-// out. git records that relative to the repository, and `git submodule deinit`
-// removes the record.
-func submoduleCheckout(ctx context.Context, runner git.Runner, dir string) (path string, ok bool) {
-	res, err := runner.Run(ctx, "", "--git-dir="+dir, "config", "--get", "core.worktree")
-	if err != nil {
-		return path, false
-	}
-	path = filepath.Join(dir, strings.TrimSpace(res.Stdout))
-	return path, isDir(path)
 }
 
 // nestedWorktrees returns the linked worktrees below path, relative to it. git
@@ -303,21 +264,20 @@ func nestedWorktrees(ctx context.Context, runner git.Runner, root, path string) 
 	if err != nil {
 		return nil, err
 	}
-	// git records resolved paths, and root is as the user typed it.
-	real, err := filepath.EvalSymlinks(path)
+	self, err := os.Stat(path)
 	if err != nil {
-		return nil, fmt.Errorf("resolve worktree path: %w", err)
+		return nil, fmt.Errorf("stat worktree path: %w", err)
 	}
 	var nested []string
 	var current string
 	for _, line := range lines(res.Stdout) {
 		if dir, ok := strings.CutPrefix(line, "worktree "); ok {
 			current = ""
-			if rel, below := strings.CutPrefix(dir, real+string(filepath.Separator)); below && isDir(dir) {
-				nested = append(nested, rel)
+			if rel, inside := relativeTo(self, dir); inside {
 				current = dir
-			} else if dir == real {
-				current = dir
+				if rel != "." {
+					nested = append(nested, rel)
+				}
 			}
 			continue
 		}
@@ -326,4 +286,23 @@ func nestedWorktrees(ctx context.Context, runner git.Runner, root, path string) 
 		}
 	}
 	return nested, nil
+}
+
+// relativeTo returns dir relative to the directory base when it is that
+// directory or below it. Files are compared and not names, because git records
+// a path with its links resolved and in the case it was created with, and the
+// user can have typed another one that leads there.
+func relativeTo(base os.FileInfo, dir string) (rel string, inside bool) {
+	if !isDir(dir) {
+		return rel, false
+	}
+	for at := dir; ; at = filepath.Dir(at) {
+		if info, err := os.Stat(at); err == nil && os.SameFile(base, info) {
+			rel, err = filepath.Rel(at, dir)
+			return rel, err == nil
+		}
+		if at == filepath.Dir(at) {
+			return rel, false
+		}
+	}
 }

@@ -93,14 +93,15 @@ Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch
 
 Before removing, gt looks for what exists nowhere else:
 
-- uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says, in the worktree and in its submodules;
+- uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says;
+- a rebase or merge that is not finished, which can hold changes `--autostash` put away;
 - commits on a detached `HEAD` that no branch or tag reaches;
-- commits and stashes in a submodule that its remote does not have, since a worktree has its own copy of each submodule's repository. The remote is asked when a local tag is all that holds a commit;
+- submodules, since a worktree has its own copy of each submodule's repository. gt does not look inside for unpushed commits, so it asks whenever there is one;
 - another worktree inside this one, for example below an ignored `.claude/worktrees/`.
 
 Then:
 
-- With none of them the worktree is removed without prompting. **Ignored files are deleted with it and not mentioned**, such as build output or a `.env`.
+- With none of them the worktree is removed without prompting. **Ignored files are deleted with it and not mentioned**, such as build output or a `.env`, and so are changes in a file marked `skip-worktree` or `assume-unchanged`.
 - Otherwise gt names what it found and asks in an interactive terminal (`Force delete and lose them? [y/N]`); answering no aborts with a non-zero exit and leaves the worktree untouched.
 - Without a terminal it aborts with an error instead — pass `--force`/`-f` to remove it anyway.
 
