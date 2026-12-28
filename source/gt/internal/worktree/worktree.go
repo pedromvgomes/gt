@@ -162,8 +162,15 @@ func Remove(ctx context.Context, runner git.Runner, inv *spec.Invocation, cfg co
 		if err != nil {
 			return err
 		}
+		// git refuses to delete a branch another worktree is on, and would do so
+		// only after this one is gone.
+		if active, err := activeWorktreeBranches(ctx, runner, root); err != nil {
+			return err
+		} else if active[t.Branch] > 1 {
+			t.Branch = ""
+		}
 		if t.Branch == "" {
-			inv.Warning("Worktree %q is on no branch that can be deleted", opts.Name)
+			WarnAlways(inv, "Worktree %q is on no branch that can be deleted", opts.Name)
 		}
 	}
 	if err := removeAsking(ctx, runner, inv, root, t); err != nil {
@@ -365,7 +372,7 @@ func PruneBranches(ctx context.Context, runner git.Runner, inv *spec.Invocation,
 	count := 0
 	failed := 0
 	for _, branch := range lines(result.Stdout) {
-		if longLived(branch, defaultBranch) || worktrees[branch] {
+		if longLived(branch, defaultBranch) || worktrees[branch] > 0 {
 			continue
 		}
 		count++
@@ -456,10 +463,7 @@ func syncWithOrigin(ctx context.Context, runner git.Runner, inv *spec.Invocation
 	case behind == 0:
 		return nil
 	case ahead > 0:
-		// Written directly: inv.Warning prints nothing under --quiet, and the add
-		// succeeds.
-		_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
-			fmt.Sprintf("Branch %q has diverged from origin/%s and was left as it is", branch, branch)))
+		WarnAlways(inv, "Branch %q has diverged from origin/%s and was left as it is", branch, branch)
 		return nil
 	}
 	// A fetch from the repository into itself moves the branch only when that is
@@ -518,17 +522,18 @@ func remoteRefExists(ctx context.Context, runner git.Runner, root, branch string
 	return err == nil, nil
 }
 
-func activeWorktreeBranches(ctx context.Context, runner git.Runner, root string) (map[string]bool, error) {
+// activeWorktreeBranches counts the worktrees each branch is checked out in.
+func activeWorktreeBranches(ctx context.Context, runner git.Runner, root string) (map[string]int, error) {
 	result, err := runner.Run(ctx, "", gitDir(root), "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
-	active := map[string]bool{}
+	active := map[string]int{}
 	scanner := bufio.NewScanner(strings.NewReader(result.Stdout))
 	for scanner.Scan() {
 		line := scanner.Text()
 		if branch, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
-			active[branch] = true
+			active[branch]++
 		}
 	}
 	if err := scanner.Err(); err != nil {

@@ -164,10 +164,7 @@ func resetScratch(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 			return err
 		}
 		if len(left) > 0 {
-			// Written directly: inv.Warning prints nothing under --quiet, and the
-			// reset succeeds.
-			_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
-				fmt.Sprintf("Left %d commit(s) that are on no branch. To keep them: git branch <name> %s", len(left), left[0])))
+			worktree.WarnAlways(inv, "Left %d commit(s) that are on no branch. To keep them: git branch <name> %s", len(left), left[0])
 		}
 		inv.Success("Scratch reset to origin/%s", defaultBranch)
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "\nLocation: %s\n", path)

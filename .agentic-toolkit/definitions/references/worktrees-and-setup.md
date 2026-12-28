@@ -59,7 +59,7 @@ new way to lose work belongs in `inspect`, not in one command.
   worktree too, because git does not. gt never passes git a second `--force`.
 - gt runs no git inside a submodule. A branch can put files at its path that git
   takes for a repository with a configuration of its own, `core.fsmonitor`
-  included, and only the remote knows which commits were fetched by hash or by a
+  included (`git.ExecRunner` rules that out, from git 2.38 on), and only the remote knows which commits were fetched by hash or by a
   tag. So a submodule is always asked about.
 - The branch to delete is read from the worktree's `HEAD`, not from the
   directory name. `.bare`'s own `HEAD` is detached and does not name the default

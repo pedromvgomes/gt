@@ -29,8 +29,13 @@ func (ExecRunner) Run(ctx context.Context, dir string, args ...string) (Result, 
 	// The binary is the literal "git" and args are passed as a slice, so no
 	// shell parses them and nothing here can become a second command. The
 	// arguments come from gt's own call sites; running git is the entire job.
+	//
+	// git takes a directory without .git for a bare repository when the files in
+	// it look like one, and runs the commands their config names. A branch can
+	// track such files, so git may use only a bare repository gt names itself.
+	// Before 2.38 git does not know the setting and ignores it.
 	// #nosec G204 -- fixed binary, argv passed directly, no shell involved.
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "safe.bareRepository=explicit"}, args...)...)
 	if dir != "" {
 		cmd.Dir = dir
 	}

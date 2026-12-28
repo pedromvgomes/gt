@@ -25,9 +25,9 @@ import (
 // commits that HEAD has left and only its reflog names, because every rebase
 // and amend leaves some.
 func inspect(ctx context.Context, runner git.Runner, path string, nested []string) (losses []string, err error) {
-	// Without the file git writes there, git takes the directory itself for a
-	// repository when the files of the branch look like one, and status then runs
-	// the command their config names. Git refuses to track a path named .git.
+	// Without the file git writes there, git would answer for a directory above,
+	// and before 2.38 for a repository made of the files of the branch
+	// (git.ExecRunner). Git refuses to track a path named .git.
 	if pointer, err := os.Lstat(filepath.Join(path, ".git")); err != nil || !pointer.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a worktree, because it has no .git file", path)
 	}
@@ -49,8 +49,8 @@ func inspect(ctx context.Context, runner git.Runner, path string, nested []strin
 		_, err := os.Stat(filepath.Join(gitDir, state))
 		return err == nil
 	}
-	if slices.ContainsFunc([]string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"}, unfinished) {
-		losses = append(losses, "an unfinished rebase, merge, cherry-pick or revert")
+	if slices.ContainsFunc([]string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_LOG"}, unfinished) {
+		losses = append(losses, "an unfinished rebase, merge, cherry-pick, revert or bisect")
 	}
 	if _, onBranch := CheckedOutBranch(ctx, runner, path); !onBranch {
 		found, err := UnkeptCommits(ctx, runner, path)
@@ -103,6 +103,9 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 		if err != nil {
 			return err
 		}
+		// Not for a loss of the branch alone: git then still refuses for what was
+		// written to the worktree while the question waited.
+		force = len(losses) > 0
 		if branch != "" {
 			only, err := revList(ctx, runner, []string{gitDir(root)}, "refs/heads/"+branch,
 				"--not", "--exclude="+branch, "--branches", "--remotes", "--tags")
@@ -112,19 +115,13 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 			case len(only) > 0 && inv.Env.IsTerminal(spec.Stdin):
 				losses = append(losses, fmt.Sprintf("%d commit(s) on branch %q and nowhere else (%s)", len(only), branch, only[0]))
 			case len(only) > 0:
-				// Written directly: inv.Warning prints nothing under --quiet, and the
-				// removal succeeds.
-				defer func(kept string) {
-					_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(
-						fmt.Sprintf("Branch %q was not deleted: %d commit(s) are nowhere else (%s)", kept, len(only), only[0])))
-				}(branch)
+				defer WarnAlways(inv, "Branch %q was not deleted: %d commit(s) are nowhere else (%s)", branch, len(only), only[0])
 				branch = ""
 			}
 		}
 		if err := confirmLosses(inv, t, losses); err != nil {
 			return err
 		}
-		force = len(losses) > 0
 	}
 	if err := removeWorktree(ctx, runner, root, t.Path, force); err != nil {
 		return err
@@ -133,6 +130,12 @@ func removeAsking(ctx context.Context, runner git.Runner, inv *spec.Invocation, 
 		return nil
 	}
 	return deleteBranch(ctx, runner, inv, root, branch)
+}
+
+// WarnAlways prints a warning that --quiet does not hide, for something the user
+// has to know although the command succeeds.
+func WarnAlways(inv *spec.Invocation, format string, args ...any) {
+	_, _ = fmt.Fprintln(inv.Env.Stderr, inv.Output.Styler(spec.Stderr).Warning(fmt.Sprintf(format, args...)))
 }
 
 // confirmLosses asks before a removal that loses something, and returns an
@@ -271,7 +274,7 @@ func repositoriesBelow(modules, prefix string) ([]string, error) {
 // --force to remove a locked worktree, which gt never gives, and does not look
 // at the locks of those below.
 func nestedWorktrees(ctx context.Context, runner git.Runner, root, path string) ([]string, error) {
-	res, err := runner.Run(ctx, "", gitDir(root), "worktree", "list", "--porcelain")
+	res, err := runner.Run(ctx, "", gitDir(root), "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +284,7 @@ func nestedWorktrees(ctx context.Context, runner git.Runner, root, path string) 
 	}
 	var nested []string
 	var current string
-	for _, line := range lines(res.Stdout) {
+	for _, line := range strings.Split(res.Stdout, "\x00") {
 		if dir, ok := strings.CutPrefix(line, "worktree "); ok {
 			current = ""
 			if rel, inside := relativeTo(self, dir); inside {

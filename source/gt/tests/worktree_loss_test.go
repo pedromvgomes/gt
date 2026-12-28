@@ -2,7 +2,9 @@ package tests
 
 import (
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -119,10 +121,33 @@ var losses = []struct {
 		gitOut(f.t, path, "commit", "-q", "-m", "submodule")
 		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/sub")
 	}},
-	{"merge resolved to what HEAD has", "an unfinished rebase, merge, cherry-pick or revert", func(f lossFixture, path string) {
+	{"merge resolved to what HEAD has", "an unfinished rebase, merge, cherry-pick, revert or bisect", func(f lossFixture, path string) {
 		gitOut(f.t, path, "merge", "-q", "--no-commit", "-s", "ours", "--allow-unrelated-histories", "origin/feature/old")
 	}},
-	{"changes a rebase stashed", "an unfinished rebase, merge, cherry-pick or revert", func(f lossFixture, path string) {
+	{"cherry-pick with commits to go", "an unfinished rebase, merge, cherry-pick, revert or bisect", func(f lossFixture, path string) {
+		gitOut(f.t, path, "switch", "-q", "-c", "picks")
+		f.commit(path, "a")
+		writeFile(f.t, path, "a", "again")
+		gitOut(f.t, path, "commit", "-q", "-am", "b")
+		f.commit(path, "c")
+		gitOut(f.t, path, "push", "-q", "origin", "picks")
+		gitOut(f.t, path, "switch", "-q", "-c", "picked", "origin/main")
+		// The second commit alone conflicts. Resolved and committed, it leaves the third.
+		if out, err := exec.Command("git", "-C", path, "cherry-pick", "picks~1", "picks").CombinedOutput(); err == nil {
+			f.t.Fatalf("cherry-pick did not stop: %s", out)
+		}
+		gitOut(f.t, path, "add", "a")
+		gitOut(f.t, path, "commit", "-q", "-m", "resolved")
+		gitOut(f.t, path, "push", "-q", "origin", "picked")
+	}},
+	{"worktree inside with a space at its end", `another worktree inside it (".claude/inner ")`, func(f lossFixture, path string) {
+		writeFile(f.t, path, ".gitignore", ".claude/\n")
+		gitOut(f.t, path, "add", ".gitignore")
+		gitOut(f.t, path, "commit", "-q", "-m", "ignore")
+		gitOut(f.t, path, "push", "-q", "origin", "HEAD:refs/heads/ignore")
+		gitOut(f.t, path, "worktree", "add", "-q", "--detach", ".claude/inner ")
+	}},
+	{"changes a rebase stashed", "an unfinished rebase, merge, cherry-pick, revert or bisect", func(f lossFixture, path string) {
 		writeFile(f.t, path, "m1", "changed")
 		gitOut(f.t, path, "-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "--autostash", "HEAD")
 	}},
@@ -317,26 +342,81 @@ func TestTheDefaultBranchIsKeptUnderAnyName(t *testing.T) {
 }
 
 // What is left of a worktree is a directory with the branch's files, which git
-// can take for a repository.
-func TestADirectoryThatIsNoWorktreeIsNotAskedForItsStatus(t *testing.T) {
-	f := newLossFixture(t)
-	ran := filepath.Join(t.TempDir(), "ran")
-	for _, dir := range []string{"objects", "refs"} {
-		if err := os.Mkdir(filepath.Join(f.path, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+// can take for a repository, running the command its config names.
+func TestGitRunsNoCommandOfADirectoryThatIsNoWorktree(t *testing.T) {
+	for name, run := range map[string]func(f lossFixture) (string, error){
+		"nuke":           func(f lossFixture) (string, error) { return f.nuke(worktree.NukeOptions{}) },
+		"scratch delete": func(f lossFixture) (string, error) { return f.scratch("", scratch.Options{Delete: true}) },
+		"scratch reset":  func(f lossFixture) (string, error) { return f.scratch("", scratch.Options{Reset: true}) },
+		"git by itself": func(f lossFixture) (string, error) {
+			_, err := git.ExecRunner{}.Run(context.Background(), "", "-C", f.path, "status")
+			return "", err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLossFixture(t)
+			ran := filepath.Join(t.TempDir(), "ran")
+			for _, path := range []string{f.path, filepath.Join(f.root, "scratch")} {
+				for _, dir := range []string{"objects", "refs"} {
+					if err := os.Mkdir(filepath.Join(path, dir), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeFile(t, path, "HEAD", "ref: refs/heads/main\n")
+				writeFile(t, path, "config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = touch "+ran+"\n")
+				if err := os.Remove(filepath.Join(path, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if out, err := run(f); err == nil {
+				t.Errorf("reported success: %s", out)
+			}
+			f.assertExists(ran, false)
+			f.assertExists(f.path, true)
+		})
 	}
-	writeFile(t, f.path, "HEAD", "ref: refs/heads/main\n")
-	writeFile(t, f.path, "config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = touch "+ran+"\n")
-	if err := os.Remove(filepath.Join(f.path, ".git")); err != nil {
+}
+
+// git refuses to delete the branch, and by then the worktree would be gone.
+func TestRemoveLeavesABranchAnotherWorktreeIsOn(t *testing.T) {
+	f := newLossFixture(t)
+	if _, err := f.add("feature/y", "main"); err != nil {
 		t.Fatal(err)
 	}
-	out, err := f.nuke(worktree.NukeOptions{})
-	if err == nil || !strings.Contains(out, "is not a worktree") {
-		t.Errorf("error = %v, output = %q, want the directory kept", err, out)
+	gitOut(t, f.path, "checkout", "-q", "--ignore-other-worktrees", "feature/y")
+	f.quiet = true
+	out, err := f.rm("", worktree.RemoveOptions{DeleteBranch: true})
+	if err != nil || !strings.Contains(out, "is on no branch that can be deleted") {
+		t.Errorf("error = %v, output = %q, want the kept branch reported under --quiet too", err, out)
 	}
-	f.assertExists(ran, false)
-	f.assertExists(f.path, true)
+	f.assertExists(f.path, false)
+	if got := f.branches(); got != "feature/x feature/y main" {
+		t.Errorf("branches = %q, want all kept", got)
+	}
+}
+
+// A yes to losing the branch's commits is none to what is written to the
+// worktree while the question waits.
+func TestConfirmingTheBranchDoesNotForceTheWorktree(t *testing.T) {
+	f := newLossFixture(t)
+	f.commit(f.path, "work")
+	inv := f.invocation("y\n", &strings.Builder{})
+	inv.Env.Stdin = writesBeforeAnswer{inv.Env.Stdin, func() { writeFile(t, f.path, "late.go", "late") }}
+	err := worktree.Remove(context.Background(), git.ExecRunner{}, inv, testConfig(), worktree.RemoveOptions{Name: "x", CWD: f.root, DeleteBranch: true})
+	if err == nil {
+		t.Error("removed a worktree that changed while the question waited")
+	}
+	f.assertExists(filepath.Join(f.path, "late.go"), true)
+}
+
+type writesBeforeAnswer struct {
+	io.Reader
+	write func()
+}
+
+func (r writesBeforeAnswer) Read(p []byte) (int, error) {
+	r.write()
+	return r.Reader.Read(p)
 }
 
 // Without an answer to which branch is the default one, nothing is removed.

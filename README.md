@@ -89,12 +89,12 @@ Create a typed worktree and branch, for example `gt wt add feature/new-thing --f
 
 ### `gt wt rm [--branch] [--force] <name>`
 
-Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and a worktree that was switched to the default branch, `main`, `master` or `scratch` leaves that branch alone.
+Aliases: `remove`, `delete`. Remove a worktree by its short name. With `--branch`/`-b`, also delete the local branch checked out in it, whatever the directory is called. A detached worktree has none, and the default branch, `main`, `master`, `scratch` and a branch that another worktree is on stay when a worktree was switched to one.
 
 Before removing, gt looks for what exists nowhere else:
 
 - uncommitted changes: staged, unstaged or untracked, whatever `status.showUntrackedFiles` says;
-- a rebase, merge, cherry-pick or revert that is not finished, which can hold resolved conflicts or changes `--autostash` put away;
+- a rebase, merge, cherry-pick, revert or bisect that is not finished, which can hold resolved conflicts or changes `--autostash` put away;
 - commits on a detached `HEAD` that no branch or tag reaches;
 - submodules, since a worktree has its own copy of each submodule's repository. gt does not look inside for unpushed commits, so it asks whenever there is one;
 - another worktree inside this one, for example below an ignored `.claude/worktrees/`.
