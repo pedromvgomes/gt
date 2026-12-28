@@ -345,15 +345,17 @@ func TestBranchWithTheOnlyCopyOfACommitIsKept(t *testing.T) {
 
 func TestNukeDeletesABranchCheckedOutTwiceOnce(t *testing.T) {
 	f := newLossFixture(t)
-	if _, err := f.add("feature/y", "main"); err != nil {
-		t.Fatal(err)
+	for _, spec := range []string{"feature/y", "feature/z"} { // feature/y comes between the two
+		if _, err := f.add(spec, "main"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	gitOut(t, filepath.Join(f.root, "feature", "y"), "checkout", "-q", "--ignore-other-worktrees", "feature/x")
+	gitOut(t, filepath.Join(f.root, "feature", "z"), "checkout", "-q", "--ignore-other-worktrees", "feature/x")
 	if out, err := f.nuke(worktree.NukeOptions{DeleteBranches: true}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if got := f.branches(); got != "feature/y main" {
-		t.Errorf("branches = %q, want feature/x alone deleted", got)
+	if got := f.branches(); got != "feature/z main" {
+		t.Errorf("branches = %q, want feature/x and feature/y deleted", got)
 	}
 }
 
