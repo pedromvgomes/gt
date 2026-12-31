@@ -250,17 +250,17 @@ func TestDetectKeepsOneEntryForGradleBuildsIncludingEachOther(t *testing.T) {
 		[]string{"gradle@/example"})
 }
 
+// A commented-out include, includeFlat and a projectDir override naming another
+// directory leave the build with its own entry.
 func TestDetectKeepsGradleBuildsNoSettingsFileDeclares(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle", `// include 'line'
-include 'comp' + 'uted'
 include("$dir/interpolated")
-include 'mixed', name
 includeFlat 'flat'
 include 'moved'
 project(':moved').projectDir = file("$dir/moved")
 `)
-	dirs := []string{"standalone", "line", "comp", "mixed", "flat", "moved"}
+	dirs := []string{"standalone", "line", "interpolated", "flat", "moved"}
 	want := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
 		writeFile(t, root, dir+"/build.gradle", "")
@@ -270,6 +270,9 @@ project(':moved').projectDir = file("$dir/moved")
 	assertDetected(t, detected(t, root), want, nil)
 }
 
+// Declared projects are those Dependabot reads from the settings file: a
+// parent of a nested project is not one, and a projectDir with no quoted
+// literal leaves the project at its default path.
 func TestDetectCollapsesDeclaredGradleProjects(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle", "include ':a', ':b:c',\n    'd' // modules\n")
@@ -281,15 +284,34 @@ include(":g", ":shared", ":h")
 project(":shared").projectDir = file("../shared")
 project(':g').projectDir = new File(settingsDir, 'moved/g')
 project(':h').projectDir = new File('moved/h')
+include 'computed', name
+include 'comp' + 'uted'
+project(':computed').projectDir = file(elsewhere)
 `)
-	dirs := []string{"a", "b", "b/c", "d", "android/e", "android/f", "shared", "android/moved/g", "android/moved/h", "buildSrc"}
+	writeFile(t, root, "b/build.gradle", "")
+	dirs := []string{
+		"a", "b/c", "d", "android/e", "android/f", "shared", "android/moved/g", "android/moved/h",
+		"android/computed", "android/comp", "buildSrc",
+	}
 	unwanted := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
 		writeFile(t, root, dir+"/build.gradle", "")
 		unwanted = append(unwanted, "gradle@/"+dir)
 	}
 
-	assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/android"}, unwanted)
+	assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/android", "gradle@/b"}, unwanted)
+}
+
+func TestDetectReadsGradleSettingsWithCRLFLineEndings(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle",
+		"include ':app', ':lib' // modules\r\nproject(':lib').projectDir = file('libs/lib')\r\n")
+	writeFile(t, root, "app/build.gradle", "")
+	writeFile(t, root, "libs/lib/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/"},
+		[]string{"gradle@/app", "gradle@/libs/lib"})
 }
 
 func TestDetectCollapsesBuildSrcOfGradleBuildWithoutSettings(t *testing.T) {
