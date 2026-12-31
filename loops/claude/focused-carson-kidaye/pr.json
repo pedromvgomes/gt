@@ -760,16 +760,91 @@
       "severity": "AMBER",
       "test": null,
       "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/detect.go:392",
+        "source/gt/internal/repogov/detect.go:316"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A user runs `gt repo init`, which calls Detect, on a repository whose root settings.gradle.kts contains `includeBuild(\"logic\")` on its own line and `dependencyResolutionManagement { versionCatalogs.create(\"libs\") { from(files(\"logic/gradle/libs.versions.toml\")) } }`. That is valid Gradle with no `versionCatalogs {` block. logic/ holds build.gradle.kts, settings.gradle.kts and gradle/libs.versions.toml. gradleCatalog matches, so fetch.build(\".\") adds logic/gradle/libs.versions.toml to the root's updates. The root also reaches logic's build and settings files through includeBuild, so every file in updates[\"/logic\"] is covered and /logic is dropped. By the comment's account Dependabot does not read that catalog from the root entry, so logic/gradle/libs.versions.toml is never updated. The Dependabot side rests on the code comment; the upstream source could not be fetched to confirm it.",
+        "fingerprint": "9b9283a5d713",
+        "issue": "parseGradleSettings credits an entry with every `from(files(...))` catalog anywhere in the settings file. The code's own comment says Dependabot reads that form only inside a versionCatalogs block. This errs in the unsafe direction: the entry is credited with updating a catalog Dependabot never fetches for it, so collapseGradleBuilds can drop the directory whose own entry would have updated it. That build's version catalog then silently gets no Dependabot updates. It also contradicts the rule added in this change (gradle-detection-follows-dependabot-not-gradle.md), which says detection must follow Dependabot's reading, because dropping a directory on any other reading leaves it with no updates.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/detect.go",
+        "reviewed_head": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+        "roots": [
+          5109828247
+        ],
+        "severity": "AMBER",
+        "start_line": 394
+      },
+      "fingerprint": "9b9283a5d713",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "lands_on": {
+        "commit": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+        "fingerprints": [
+          "a7cb1ef39025",
+          "9a9cac5744f3"
+        ]
+      },
+      "line": 394,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "catalog declared without a versionCatalogs block",
+          "line": "source/gt/internal/repogov/detect.go:392"
+        },
+        {
+          "condition": "the including build's settings import the included build's own catalog",
+          "line": "source/gt/internal/repogov/detect.go:316"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 2,
+      "path": "source/gt/internal/repogov/detect.go",
+      "reachable_by": null,
+      "reason": "needs two unrelated unusual settings at once",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    },
+    {
+      "category": "performance",
+      "commit": null,
+      "decision": null,
+      "dismissal_check": null,
+      "escalation": null,
+      "fingerprint": "bd2eaa0a5f46",
+      "fix_files": [],
+      "line": 303,
+      "origin": "introduced",
+      "outcome": "left",
+      "pass": 2,
+      "path": "source/gt/internal/repogov/detect.go",
+      "reason": "",
+      "severity": "GREEN"
     }
   ],
   "max": 5,
-  "open": {
-    "head": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
-    "pass": 2,
-    "review_base": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
-    "started": "2026-12-31T14:12:53Z",
-    "step": "pass"
-  },
+  "open": null,
   "origin_base": "f667e4f7b01e2f8c7800eb68ed5b29e55d348eec",
   "phase": "pr",
   "steps": [
@@ -786,6 +861,19 @@
       "head_before": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
       "pass": 1,
       "recorded": "2026-12-31T14:09:34Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "9b9283a5d713"
+      ],
+      "head_after": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "head_before": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "pass": 2,
+      "recorded": "2026-12-31T14:13:42Z",
       "step": "pass",
       "unfixed": [],
       "warnings": []
