@@ -238,8 +238,9 @@ func hasCargoWorkspace(cargoToml string) bool {
 // an entry's whole build from its directory: the projects its settings file
 // declares, buildSrc and the builds it includes. An entry for any of those opens
 // a second PR for the same bump. A build needs no settings file to have a
-// buildSrc, but a declared project is not a build and has none. A build file nothing declares keeps its own
-// entry, since a missing entry means no updates at all.
+// buildSrc, but a declared project is not a build and has none. A build file
+// nothing declares keeps its own entry, since a missing entry means no updates
+// at all.
 func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 	sorted := make([]string, 0, len(roots))
 	for root := range roots {
