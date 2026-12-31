@@ -61,6 +61,7 @@ func TestRenderDependabotPolicy(t *testing.T) {
 	spec.Dependabot = []repospec.DependabotEntry{
 		{Ecosystem: "gomod", Directory: "/"},
 		{Ecosystem: "github-actions", Directory: "/"},
+		{Ecosystem: "gradle", Directory: "/"},
 	}
 	got := renderMap(t, testInput(spec))[".github/dependabot.yml"]
 
@@ -88,8 +89,15 @@ func TestRenderDependabotPolicy(t *testing.T) {
 	if parsed.Version != 2 {
 		t.Errorf("version = %d, want 2", parsed.Version)
 	}
-	if len(parsed.Updates) != 2 {
-		t.Fatalf("updates = %d, want 2", len(parsed.Updates))
+	if len(parsed.Updates) != 3 {
+		t.Fatalf("updates = %d, want 3", len(parsed.Updates))
+	}
+	prefixes := map[string]string{}
+	for _, u := range parsed.Updates {
+		prefixes[u.Ecosystem] = u.CommitMessage.Prefix
+	}
+	if prefixes["gradle"] != "build" {
+		t.Errorf("gradle commit-message.prefix = %q, want build", prefixes["gradle"])
 	}
 
 	accepted := map[string]bool{}

@@ -24,6 +24,12 @@ func TestParseAppliesDefaults(t *testing.T) {
 	}
 }
 
+func TestParseAcceptsGradle(t *testing.T) {
+	if _, err := repospec.Parse([]byte("dependabot:\n  - ecosystem: gradle\n    directory: /\n"), "t.yaml"); err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+}
+
 // A Decoder, unlike yaml.Unmarshal, reports an empty document as io.EOF
 // rather than decoding zero fields — Parse must absorb that itself or a
 // repository with an empty or comments-only .gt-repo.yaml starts failing

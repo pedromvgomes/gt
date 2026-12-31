@@ -37,9 +37,9 @@ const dependencyBumpReason = "A version bump of a dependency the base already de
 // stays an uncovered path and refers the pull request — the safe failure.
 //
 // Ecosystems absent here contribute nothing, so their bumps stay referred:
-// pip, docker and terraform have no reader in lydite, and github-actions is
-// absent because lydite cannot yet measure an action bump. A workflow path
-// listed here would pass the patch-and-minor condition vacuously.
+// pip, docker, terraform and gradle have no reader in lydite, and
+// github-actions is absent because lydite cannot yet measure an action bump. A
+// workflow path listed here would pass the patch-and-minor condition vacuously.
 var bumpPaths = map[string][]string{
 	"gomod": {"go.mod", "go.sum"},
 	"cargo": {"Cargo.lock"},

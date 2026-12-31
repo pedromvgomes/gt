@@ -129,6 +129,7 @@ func TestLyditeExemptionsOmittedForUnreadableEcosystems(t *testing.T) {
 		{Ecosystem: "docker", Directory: "/"},
 		{Ecosystem: "terraform", Directory: "/infra"},
 		{Ecosystem: "github-actions", Directory: "/"},
+		{Ecosystem: "gradle", Directory: "/"},
 	}
 	if content, ok := renderedExemptions(t, spec); ok {
 		t.Errorf("rendered an exemptions file with nothing lydite can measure:\n%s", content)
