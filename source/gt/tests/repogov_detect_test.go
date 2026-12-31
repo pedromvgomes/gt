@@ -175,6 +175,7 @@ func TestDetectProducesValidSpec(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "go.mod", "module demo\n")
 	writeFile(t, root, "web/package.json", `{"name":"web"}`)
+	writeFile(t, root, "android/settings.gradle", "")
 	writeFile(t, root, ".github/workflows/ci.yml", "name: CI\non: pull_request\n")
 
 	entries, err := repogov.Detect(root)
@@ -186,4 +187,74 @@ func TestDetectProducesValidSpec(t *testing.T) {
 	if err := repospec.Validate(spec); err != nil {
 		t.Fatalf("detected spec failed validation: %v", err)
 	}
+}
+
+// Dependabot reaches app/ and buildSrc/ from the root's entry, including a
+// buildSrc that declares its own settings file.
+func TestDetectCollapsesGradleProjectsIntoTheirBuildRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle.kts", `include(":app")`)
+	writeFile(t, root, "build.gradle.kts", "")
+	writeFile(t, root, "app/build.gradle.kts", "")
+	writeFile(t, root, "buildSrc/settings.gradle.kts", "")
+	writeFile(t, root, "buildSrc/build.gradle.kts", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/"},
+		[]string{"gradle@/app", "gradle@/buildSrc"})
+}
+
+func TestDetectCollapsesGradleIncludedBuilds(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "android/settings.gradle.kts", `pluginManagement {
+    includeBuild("../build-logic")
+}
+`)
+	writeFile(t, root, "android/build.gradle.kts", "")
+	writeFile(t, root, "build-logic/settings.gradle", "includeBuild './convention' // plugins\n")
+	writeFile(t, root, "build-logic/convention/settings.gradle", "")
+	writeFile(t, root, "build-logic/convention/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/android"},
+		[]string{"gradle@/build-logic", "gradle@/build-logic/convention"})
+}
+
+// Only a literal includeBuild in live code folds a build into another: a
+// commented-out or computed one leaves the nested build with its own entry.
+func TestDetectKeepsGradleBuildsNoSettingsFileIncludes(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", `// includeBuild("line")
+/* includeBuild("block") */
+includeBuild("comp" + "uted")
+includeBuild("$dir/interpolated")
+includeBuild("../outside")
+`)
+	for _, dir := range []string{"line", "block", "comp", "outside"} {
+		writeFile(t, root, dir+"/settings.gradle", "")
+	}
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/", "gradle@/line", "gradle@/block", "gradle@/comp", "gradle@/outside"},
+		nil)
+}
+
+// Builds that include each other still need one entry between them.
+func TestDetectKeepsOneEntryForGradleBuildsIncludingEachOther(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", `includeBuild("example")`)
+	writeFile(t, root, "example/settings.gradle", `includeBuild("..")`)
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/"},
+		[]string{"gradle@/example"})
+}
+
+func TestDetectLoneGradleBuildFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "tools/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/tools"},
+		[]string{"gradle@/"})
 }

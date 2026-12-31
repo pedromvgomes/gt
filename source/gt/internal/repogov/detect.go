@@ -6,6 +6,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,6 +54,7 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 		}
 		found[ecosystem][dir] = true
 	}
+	gradleBuilds, gradleRoots := map[string]bool{}, map[string]bool{}
 
 	err := filepath.WalkDir(workdir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -69,6 +72,12 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 		}
 		if strings.HasSuffix(d.Name(), ".tf") {
 			add("terraform", dir)
+		}
+		switch d.Name() {
+		case "build.gradle", "build.gradle.kts":
+			gradleBuilds[dir] = true
+		case "settings.gradle", "settings.gradle.kts":
+			gradleRoots[dir] = true
 		}
 		return nil
 	})
@@ -89,6 +98,10 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 	}
 	if dirs, ok := found["cargo"]; ok {
 		found["cargo"] = collapseWorkspaces(workdir, dirs, "Cargo.toml", hasCargoWorkspace, cargoLockfiles)
+	}
+
+	for _, dir := range gradleDirs(workdir, gradleBuilds, gradleRoots) {
+		add("gradle", dir)
 	}
 
 	var entries []repospec.DependabotEntry
@@ -219,6 +232,97 @@ func hasCargoWorkspace(cargoToml string) bool {
 		}
 	}
 	return false
+}
+
+// gradleDirs picks the directories that need a gradle entry. Dependabot fetches
+// an entry's whole build from its directory: the projects under it, buildSrc and
+// the builds its settings file includes. An entry for any of those opens a
+// second PR for the same bump.
+func gradleDirs(workdir string, builds, roots map[string]bool) []string {
+	sorted := make([]string, 0, len(roots))
+	for root := range roots {
+		sorted = append(sorted, root)
+	}
+	slices.Sort(sorted)
+
+	includes := map[string][]string{}
+	for _, root := range sorted {
+		includes[root] = append(includes[root], includedBuilds(workdir, root)...)
+		if parent := path.Dir(root); path.Base(root) == "buildSrc" && roots[parent] {
+			includes[parent] = append(includes[parent], root)
+		}
+	}
+
+	// Walking from each still-uncovered root, in sorted order, leaves one entry
+	// for builds that include each other.
+	covered := map[string]bool{}
+	for _, root := range sorted {
+		if covered[root] {
+			continue
+		}
+		seen := map[string]bool{root: true}
+		queue := []string{root}
+		for len(queue) > 0 {
+			next := queue[0]
+			queue = queue[1:]
+			for _, dir := range includes[next] {
+				if !seen[dir] {
+					seen[dir], covered[dir] = true, true
+					queue = append(queue, dir)
+				}
+			}
+		}
+	}
+
+	var dirs []string
+	for _, root := range sorted {
+		if !covered[root] {
+			dirs = append(dirs, root)
+		}
+	}
+	for dir := range builds {
+		underRoot := slices.ContainsFunc(sorted, func(root string) bool { return isUnder(dir, root) })
+		if !roots[dir] && !covered[dir] && !underRoot {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+var (
+	// gradleComment also matches string literals, so that a "//" or "/*" inside
+	// one is not read as the start of a comment.
+	gradleComment = regexp.MustCompile(`("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*(?s:.*?)\*/`)
+	// gradleIncludeBuild matches only a literal argument: a concatenated or
+	// interpolated path is computed by the script and cannot be read here.
+	gradleIncludeBuild = regexp.MustCompile(`(?m)\bincludeBuild(?:\s*\(\s*["']([^"'$\n]+)["']\s*\)|[ \t]+["']([^"'$\n]+)["']\s*(?:[;{}]|$))`)
+)
+
+// includedBuilds lists the directories that root's settings files include, in
+// Dependabot's form. A path leaving the repository matches no directory.
+func includedBuilds(workdir, root string) []string {
+	var dirs []string
+	for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
+		// #nosec G304 -- reads a settings file of the repository being governed.
+		data, err := os.ReadFile(filepath.Join(workdir, filepath.FromSlash(root), name))
+		if err != nil {
+			continue
+		}
+		code := gradleComment.ReplaceAllString(string(data), "$1")
+		for _, m := range gradleIncludeBuild.FindAllStringSubmatch(code, -1) {
+			target := m[1] + m[2]
+			if path.IsAbs(target) {
+				continue
+			}
+			// Joining onto a relative root keeps a leading "..", which
+			// joining onto "/" silently drops.
+			if target = path.Join("."+root, target); target == "." {
+				target = ""
+			}
+			dirs = append(dirs, "/"+target)
+		}
+	}
+	return dirs
 }
 
 // isUnder reports whether dir is nested inside root, both in Dependabot's
