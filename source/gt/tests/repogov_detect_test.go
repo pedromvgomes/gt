@@ -3,6 +3,7 @@ package tests
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/pedromvgomes/gt/v5/internal/repogov"
@@ -436,4 +437,114 @@ func TestDetectReadsNonUTF8GradleSettings(t *testing.T) {
 	assertDetected(t, detected(t, root),
 		[]string{"gradle@/"},
 		[]string{"gradle@/app", "gradle@/cafe"})
+}
+
+// Reaching a directory's build file from the root's entry folds it only when
+// that entry also updates the other version-bearing files its own would.
+func TestDetectGradleDirectoryWithItsOwnVersionFiles(t *testing.T) {
+	const rootSettings = "include ':app'\nincludeBuild 'logic'\n"
+	const applies = "apply from: 'dependencies.gradle'\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		// kept are the directories with an entry beside the root's, of app,
+		// logic and buildSrc.
+		kept []string
+	}{
+		{name: "no version file but the root's", files: map[string]string{"gradle/libs.versions.toml": ""}},
+		{
+			name:  "included build with a catalog",
+			files: map[string]string{"logic/gradle/libs.versions.toml": ""},
+			kept:  []string{"logic"},
+		},
+		{
+			name:  "subproject with a catalog",
+			files: map[string]string{"app/gradle/libs.versions.toml": ""},
+			kept:  []string{"app"},
+		},
+		{
+			name:  "buildSrc with a catalog",
+			files: map[string]string{"buildSrc/gradle/libs.versions.toml": ""},
+			kept:  []string{"buildSrc"},
+		},
+		{
+			name: "included build declaring its own catalog",
+			files: map[string]string{
+				"logic/settings.gradle": `versionCatalogs { libs { from(files("$rootDir/deps.toml")) } }`,
+				"logic/deps.toml":       "",
+			},
+			kept: []string{"logic"},
+		},
+		{
+			name: "included build declaring the root's catalog",
+			files: map[string]string{
+				"logic/settings.gradle":     `versionCatalogs { libs { from(files('../gradle/libs.versions.toml')) } }`,
+				"gradle/libs.versions.toml": "",
+			},
+		},
+		{
+			name:  "subproject applying its own script",
+			files: map[string]string{"app/build.gradle": applies, "app/dependencies.gradle": ""},
+			kept:  []string{"app"},
+		},
+		{
+			name:  "subproject applying a script that does not resolve from it",
+			files: map[string]string{"app/build.gradle": applies, "dependencies.gradle": ""},
+		},
+		{
+			name:  "subproject applying a script by a path Dependabot does not look up",
+			files: map[string]string{"app/build.gradle": "apply from: './dependencies.gradle'", "app/dependencies.gradle": ""},
+		},
+		{
+			name: "subproject applying the script the root applies",
+			files: map[string]string{
+				"build.gradle": applies, "app/build.gradle": "apply from: '../dependencies.gradle'", "dependencies.gradle": "",
+			},
+		},
+		{
+			// The root's entry fetches the script, but looks it up as
+			// dependencies.gradle at the root and so never updates it.
+			name:  "included build applying its own script",
+			files: map[string]string{"logic/build.gradle": applies, "logic/dependencies.gradle": ""},
+			kept:  []string{"logic"},
+		},
+		{
+			name:  "subproject with a wrapper",
+			files: map[string]string{"app/gradle/wrapper/gradle-wrapper.properties": ""},
+			kept:  []string{"app"},
+		},
+		{
+			name:  "included build with a wrapper",
+			files: map[string]string{"logic/gradle/wrapper/gradle-wrapper.properties": ""},
+		},
+		{
+			name:  "subproject with a settings file",
+			files: map[string]string{"app/settings.gradle": ""},
+			kept:  []string{"app"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, "settings.gradle", rootSettings)
+			for _, file := range []string{
+				"build.gradle", "app/build.gradle", "logic/settings.gradle", "logic/build.gradle", "buildSrc/build.gradle",
+			} {
+				writeFile(t, root, file, "")
+			}
+			for file, body := range tt.files {
+				writeFile(t, root, file, body)
+			}
+
+			want, unwanted := []string{"gradle@/"}, []string{}
+			for _, dir := range []string{"app", "logic", "buildSrc"} {
+				if slices.Contains(tt.kept, dir) {
+					want = append(want, "gradle@/"+dir)
+				} else {
+					unwanted = append(unwanted, "gradle@/"+dir)
+				}
+			}
+			assertDetected(t, detected(t, root), want, unwanted)
+		})
+	}
 }

@@ -1,8 +1,10 @@
 package repogov
 
 import (
+	"cmp"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -230,45 +232,46 @@ func hasCargoWorkspace(cargoToml string) bool {
 	return false
 }
 
-// collapseGradleBuilds drops the gradle directories another entry already
-// updates. An entry updates the build files Dependabot fetches from it and
-// nothing else, so each directory's fetch is simulated and a directory is
-// dropped only when an entry that is kept fetches its build file. One with only
-// a settings file is dropped when such an entry visits it as a build.
+// collapseGradleBuilds drops the gradle directories whose entry would update
+// nothing the other entries do not. Each directory's fetch is simulated, and a
+// directory goes only when the entries that are kept update every file its own
+// would: a build file reached from another entry says nothing about the version
+// catalog or applied script beside it.
 func collapseGradleBuilds(workdir string, dirs map[string]bool) map[string]bool {
-	repo := os.DirFS(workdir)
-	target, fetched := map[string]string{}, map[string]map[string]bool{}
-	var left []string
+	updates := map[string]map[string]bool{}
+	order := make([]string, 0, len(dirs))
 	for dir := range dirs {
-		rel := path.Join(".", dir)
-		target[dir] = rel
-		if file := firstFile(repo, rel, gradleBuildFiles); file != "" {
-			target[dir] = file
+		root := path.Join(".", dir)
+		fetch := gradleFetch{
+			repo: os.DirFS(workdir), root: root, buildFiles: gradleBuildFiles,
+			visited: map[string]bool{}, updates: map[string]bool{},
 		}
-		fetch := gradleFetch{repo: repo, fetched: map[string]bool{}, buildFiles: gradleBuildFiles}
-		fetch.build(rel)
-		fetched[dir] = fetch.fetched
-		left = append(left, dir)
+		fetch.build(root)
+		updates[dir] = fetch.updates
+		order = append(order, dir)
 	}
-	slices.Sort(left)
+	// The entry updating the most is tried first, so that a build is dropped
+	// before the projects only it and they reach. Builds that include each other
+	// tie, and the first by name stays.
+	slices.SortFunc(order, func(a, b string) int {
+		return cmp.Or(len(updates[b])-len(updates[a]), strings.Compare(b, a))
+	})
 
-	out := map[string]bool{}
-	for len(left) > 0 {
-		// An entry goes first to a directory that no other one left fetches, or
-		// that fetches those back, as builds including each other do. A chain
-		// of differing build file names can leave none, and any order is then
-		// complete.
-		next := left[max(0, slices.IndexFunc(left, func(dir string) bool {
-			return !slices.ContainsFunc(left, func(other string) bool {
-				return fetched[other][target[dir]] && !fetched[dir][target[other]]
-			})
-		}))]
-		out[next] = true
-		left = slices.DeleteFunc(left, func(dir string) bool {
-			return dir == next || fetched[next][target[dir]]
-		})
+	kept := maps.Clone(dirs)
+	for _, dir := range order {
+		delete(kept, dir)
+		for file := range updates[dir] {
+			updated := false
+			for other := range kept {
+				updated = updated || updates[other][file]
+			}
+			if !updated {
+				kept[dir] = true
+				break
+			}
+		}
 	}
-	return out
+	return kept
 }
 
 var (
@@ -276,31 +279,44 @@ var (
 	gradleSettingsFiles = []string{"settings.gradle", "settings.gradle.kts"}
 )
 
-// gradleFetch follows dependabot-core's Gradle FileFetcher through one entry.
-// Paths are io/fs ones, so a path leaving the repository names no file.
+// gradleFetch follows dependabot-core's Gradle FileFetcher and FileParser
+// through one entry. Paths are io/fs ones, so a path leaving the repository
+// names no file.
 type gradleFetch struct {
 	repo fs.FS
-	// fetched holds the build files fetched and the directories visited as
-	// builds.
-	fetched map[string]bool
+	// root is the entry's own directory.
+	root    string
+	visited map[string]bool
+	// updates holds the fetched files whose versions the entry updates.
+	updates map[string]bool
 	// buildFiles are the names a project's build file is looked up under. The
 	// first build file fetched narrows them to its own name.
 	buildFiles []string
 }
 
-// build visits dir as a build: its own build file, the projects its settings
-// file declares, then its buildSrc and the builds its settings file includes.
+// build visits dir as a build: its own files, the projects its settings file
+// declares, then its buildSrc and the builds its settings file includes.
 func (f *gradleFetch) build(dir string) {
-	if info, err := fs.Stat(f.repo, dir); err != nil || !info.IsDir() || f.fetched[dir] {
+	if info, err := fs.Stat(f.repo, dir); err != nil || !info.IsDir() || f.visited[dir] {
 		return
 	}
-	f.fetched[dir] = true
-	f.project(dir, gradleBuildFiles)
+	f.visited[dir] = true
+	buildFile := f.project(dir, gradleBuildFiles)
+	f.add(dir, "gradle/wrapper/gradle-wrapper.properties")
 
-	var projects, builds []string
-	if file := firstFile(f.repo, dir, gradleSettingsFiles); file != "" {
+	var projects, builds, catalogs []string
+	if file := f.add(dir, gradleSettingsFiles...); file != "" {
 		if data, err := fs.ReadFile(f.repo, file); err == nil {
-			projects, builds = parseGradleSettings(string(data))
+			projects, builds, catalogs = parseGradleSettings(string(data))
+		}
+	}
+	// Catalogs are fetched for the entry's own directory alone. An included
+	// build's applied scripts are fetched too, but never updated: Dependabot
+	// looks them up by the applied path, relative to the entry.
+	if dir == f.root {
+		f.add(dir, "gradle/libs.versions.toml")
+		for _, file := range append(catalogs, f.scripts(buildFile)...) {
+			f.add(dir, file)
 		}
 	}
 	for _, project := range projects {
@@ -311,15 +327,47 @@ func (f *gradleFetch) build(dir string) {
 	}
 }
 
-func (f *gradleFetch) project(dir string, names []string) {
-	file := firstFile(f.repo, dir, names)
-	if file == "" {
-		return
-	}
-	f.fetched[file] = true
-	if len(f.buildFiles) > 1 {
+func (f *gradleFetch) project(dir string, names []string) string {
+	file := f.add(dir, names...)
+	if file != "" && len(f.buildFiles) > 1 {
 		f.buildFiles = []string{path.Base(file)}
 	}
+	return file
+}
+
+// add records the first of names that exists in dir and returns its path.
+func (f *gradleFetch) add(dir string, names ...string) string {
+	file := firstFile(f.repo, dir, names)
+	if file != "" {
+		f.updates[file] = true
+	}
+	return file
+}
+
+// gradleApply is FileParser.find_include_names' pattern. Like it, it reads
+// comments too.
+var gradleApply = regexp.MustCompile(`apply(?:\(| )\s*from(?:\s+=|:)\s+['"]([^'"]+)['"]`)
+
+// scripts returns the dependency scripts buildFile applies that Dependabot
+// updates: named *dependencies*, and applied by a path already in its shortest
+// relative form, since the file is looked up again by that exact text.
+func (f *gradleFetch) scripts(buildFile string) []string {
+	if buildFile == "" {
+		return nil
+	}
+	data, err := fs.ReadFile(f.repo, buildFile)
+	if err != nil {
+		return nil
+	}
+	var scripts []string
+	for _, m := range gradleApply.FindAllStringSubmatch(string(data), -1) {
+		name := m[1]
+		dotted := !strings.Contains(name, "/") && strings.Count(name, ".") > 1
+		if strings.Contains(name, "dependencies") && !dotted && path.Join(".", name) == name {
+			scripts = append(scripts, name)
+		}
+	}
+	return scripts
 }
 
 // firstFile returns the path of the first of names that exists in dir, or "".
@@ -341,12 +389,17 @@ var (
 	gradleBlockComment = regexp.MustCompile(`(?ms)(^|\s)/\*.*?\*/`)
 	gradleInclude      = regexp.MustCompile(`(?m)(?:^|\s)(include|includeBuild)(?:\s*\(|\s)(\s*[^\s,)]+(?:,\s*[^\s,)]+)*)`)
 	gradleProjectDir   = regexp.MustCompile(`(?i)['"]:([^'"\s]+)['"].*dir\s*=.*['"](.*?)['"]`)
+	// Dependabot reads this only inside a versionCatalogs block; here it counts
+	// anywhere in the settings file.
+	gradleCatalog = regexp.MustCompile(`\bfrom\s*\(?\s*files\s*\(?\s*(?:layout\s*\.\s*(?:rootDirectory|settingsDirectory)\s*\.\s*file\s*\(\s*)?(?:"([^"']+)"|'([^"']+)')`)
+	gradleRootDir = regexp.MustCompile(`^\$(?:\{(?:rootDir|settingsDir)\}|rootDir|settingsDir)/`)
 )
 
-// parseGradleSettings returns the project and build directories, relative to
-// the settings file, that Dependabot reads from its text. Where that differs
-// from what Gradle would evaluate, Dependabot's reading decides what is fetched.
-func parseGradleSettings(text string) (projects, builds []string) {
+// parseGradleSettings returns the project and build directories and the version
+// catalog files, relative to the settings file, that Dependabot reads from its
+// text. Where that differs from what Gradle would evaluate, Dependabot's reading
+// decides what is fetched.
+func parseGradleSettings(text string) (projects, builds, catalogs []string) {
 	text = gradleLineComment.ReplaceAllString(text, "$1\n")
 	text = gradleBlockComment.ReplaceAllString(text, "$1")
 
@@ -381,7 +434,12 @@ func parseGradleSettings(text string) (projects, builds []string) {
 			projects = append(projects, dir)
 		}
 	}
-	return projects, builds
+	for _, m := range gradleCatalog.FindAllStringSubmatch(text, -1) {
+		if file := gradleRootDir.ReplaceAllString(m[1]+m[2], ""); !strings.Contains(file, "$") {
+			catalogs = append(catalogs, file)
+		}
+	}
+	return projects, builds, catalogs
 }
 
 // isUnder reports whether dir is nested inside root, both in Dependabot's

@@ -5,10 +5,12 @@ from them, with the cooldown and the commit-message prefixes coming from gt's
 templates rather than the spec, so changing them everywhere is one release.
 
 `gt repo init` detects ecosystems from the files on disk (`repogov/detect.go`,
-which collapses npm and cargo workspaces to their root). For gradle, an entry
-also covers the projects and builds that Dependabot's own settings-file parsing
-finds from it; any other build file keeps its own entry. Detection over-finds on
-purpose; pruning it is a human step.
+which collapses npm and cargo workspaces to their root). For gradle, a
+directory is folded only when the remaining entries update every version-bearing
+file its own entry would: build and settings files, wrapper properties, version
+catalogs and applied dependency scripts, each as Dependabot's own fetcher and
+parser find them. A project or included build with its own catalog therefore
+keeps its entry. Detection over-finds on purpose; pruning it is a human step.
 
 ## The merge executor
 
