@@ -708,9 +708,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "performance",
+      "check_reason": "both needs hold",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/detect.go:299"
@@ -765,9 +766,10 @@
       "acceptance": null,
       "accepted_by": null,
       "category": "correctness",
+      "check_reason": "both needs hold and are independent",
       "commit": null,
       "decision": "dismiss",
-      "dismissal_check": null,
+      "dismissal_check": "agree",
       "escalation": null,
       "evidence": [
         "source/gt/internal/repogov/detect.go:392",
@@ -844,13 +846,7 @@
     }
   ],
   "max": 5,
-  "open": {
-    "head": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
-    "pass": 2,
-    "review_base": null,
-    "started": "2026-12-31T14:14:58Z",
-    "step": "check"
-  },
+  "open": null,
   "origin_base": "f667e4f7b01e2f8c7800eb68ed5b29e55d348eec",
   "phase": "pr",
   "steps": [
@@ -881,6 +877,20 @@
       "pass": 2,
       "recorded": "2026-12-31T14:13:42Z",
       "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    },
+    {
+      "commits": [],
+      "fingerprints": [
+        "1c85d9eab146",
+        "9b9283a5d713"
+      ],
+      "head_after": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "head_before": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "pass": 2,
+      "recorded": "2026-12-31T14:15:00Z",
+      "step": "check",
       "unfixed": [],
       "warnings": []
     }
