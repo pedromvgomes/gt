@@ -417,6 +417,25 @@ func TestDetectKeepsGradleBuildIncludingEarlierSortedOnes(t *testing.T) {
 		[]string{"gradle@/a", "gradle@/b"})
 }
 
+// lib's settings file is updated from the root's entry and its project from that
+// project's own, so lib is the one to drop. Trying the project first drops it
+// instead and keeps lib. Directories are collected from a map, so detection is
+// repeated to cover the orders they arrive in.
+func TestDetectDropsGradleBuildBeforeTheProjectsOnlyItReaches(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "build.gradle.kts", "")
+	writeFile(t, root, "settings.gradle", "includeBuild 'lib'")
+	writeFile(t, root, "lib/settings.gradle", "include 'p'")
+	writeFile(t, root, "lib/p/build.gradle", "")
+
+	for range 100 {
+		assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/lib/p"}, []string{"gradle@/lib"})
+		if t.Failed() {
+			return
+		}
+	}
+}
+
 func TestDetectReadsSeveralGradleProjectDirsOnOneLine(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle",
