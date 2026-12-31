@@ -1,0 +1,609 @@
+{
+  "branch": "claude/focused-carson-kidaye",
+  "carried_in": [
+    {
+      "finding": {
+        "category": "correctness",
+        "confidence": "medium",
+        "corroboration": 1,
+        "end_line": 269,
+        "evidence": "\t\tleft = slices.DeleteFunc(left, func(dir string) bool {\n\t\t\treturn dir == next || fetched[next][target[dir]]\n\t\t})",
+        "failure_scenario": "`gt repo init` (service.go:305 calls Detect) runs on a repository with /settings.gradle containing `include ':sample'`, /sample/build.gradle, /sample/settings.gradle (so the sample also opens standalone) and /sample/gradle/libs.versions.toml. gradleFetch from \".\" calls project(\"sample\"), which records sample/build.gradle in fetched but never visits sample as a build. target[\"/sample\"] is sample/build.gradle, so once \"/\" is chosen DeleteFunc drops /sample. The written spec has only gradle@/, and nothing updates the versions in sample/gradle/libs.versions.toml. No warning is given.",
+        "fingerprint": "a7cb1ef39025",
+        "id": "f1",
+        "issue": "A directory that is a complete build of its own (it has a settings file) is dropped as soon as a kept entry fetches its build file as a declared project. Only the build file is compared. Dependabot reads a build's version catalog (gradle/libs.versions.toml) relative to the build's directory, not to each declared project, so the kept entry does not cover the dropped directory's catalog. Its dependencies silently stop being updated, security fixes included. The diff's base kept an entry for every directory with a settings file unless a build included it. The step not confirmed is Dependabot's catalog lookup: its source could not be fetched during this review.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/detect.go",
+        "reviewed_head": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+        "reviewer": "unified",
+        "severity": "AMBER",
+        "start_line": 267,
+        "suggestion": "For a directory that has its own settings file, require that the kept entry visited it as a build (fetched[next] contains the directory itself) as well as fetching its build file. Add a test for a declared project that has its own settings file.",
+        "unverified": false
+      },
+      "fingerprint": "a7cb1ef39025",
+      "outcome": "carried",
+      "reason": "lands on a chain that has had its redesign",
+      "redesigned_chain": "2575504e0d8a",
+      "tried": [
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "2575504e0d8aaf4a1998787e46ac4d16034f9712",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:284"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 287,
+            "evidence": "\t\tunderRoot := slices.ContainsFunc(sorted, func(root string) bool { return isUnder(dir, root) })",
+            "failure_scenario": "The root `settings.gradle` contains `include ':app'`, and the repository also has `tools/codegen/build.gradle`, which is not included and is run separately (for example with `gradle -c` or an older Gradle). `gt repo init` calls Detect, which puts /tools/codegen in gradleBuilds. isUnder(\"/tools/codegen\", \"/\") is true, so it is dropped and only `gradle@/` is written. My understanding, not confirmed against its source, is that Dependabot's fetcher follows the settings file's `include` list, so it never reads tools/codegen/build.gradle and no update or security PR is opened for it. In the reverse case, `android/settings.gradle` has `include ':lib'; project(':lib').projectDir = new File('../lib')`, and `/lib/build.gradle` gets its own entry on top of `/android`.",
+            "fingerprint": "82a50e0c84b2",
+            "id": "f2",
+            "issue": "Every directory with a build file below any settings file is treated as part of that build, without checking that the settings file declares it with `include`. A Gradle build consists only of the projects its settings file names, so an undeclared nested build.gradle is dropped from the spec with no message and its dependencies get no updates. That is the unsafe direction: dependabot.md says detection over-finds on purpose, and TestDetectKeepsNestedPackageWithOwnLockfile guards npm against silently stopping updates to a standalone package. The reverse case also fails: a project declared from outside the root through `projectDir` is not recognised as covered and gets a duplicate entry.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 284,
+            "suggestion": "Collapse a nested build file only when an ancestor settings file declares it with a literal `include` (mapping `:a:b` to `a/b`), and keep its entry when that cannot be determined, so detection errs towards over-finding. If the limitation is accepted, say so in the function comment instead of claiming that all projects under the directory are fetched.",
+            "unverified": false
+          },
+          "fingerprint": "82a50e0c84b2",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "line": 284,
+          "loses": "owner of a standalone nested Gradle build gets no updates",
+          "needs": [
+            {
+              "condition": "nested build file the settings file does not declare",
+              "line": "source/gt/internal/repogov/detect.go:284"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 1,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "owner chose to fix it",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "a repogov_detect_test.go case keeping an undeclared nested gradle build",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:355"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 312,
+            "evidence": "\t\t`(?m)\\binclude(?:\\s*\\(\\s*(LIST)\\s*,?\\s*\\)|[ \\t]+(LIST)[ \\t]*(?:[;{}]|$))`,",
+            "failure_scenario": "A repository has settings.gradle committed with CRLF, or checked out on Windows with autocrlf, containing `include ':app'\\r\\ninclude ':lib'\\r\\n`, plus app/build.gradle and lib/build.gradle. The user runs `gt repo init`, which calls Detect -> gradleDirs -> declaredProjects. After `':app'` the regex needs `;`, `{`, `}` or end of line but sees `\\r`, so there is no match and declared stays empty for both. The spec gets gradle@/, gradle@/app and gradle@/lib instead of only gradle@/. The replaced code dropped any build file under a settings root, so it did not emit these entries.",
+            "fingerprint": "9d9cc1887fd2",
+            "id": "f1",
+            "issue": "The unparenthesised (Groovy) branch of gradleInclude ends with `[ \\t]*(?:[;{}]|$)`. In Go regexp, `$` under (?m) matches only before `\\n`, and `\\r` is in neither class, so no `include ':app'` line matches in a settings.gradle with CRLF line endings. Every declared subproject is treated as undeclared and gets its own Dependabot entry, so each bump opens duplicate PRs. That is what this function exists to prevent. The includeBuild regex tolerates CRLF because it uses `\\s*` in the same position. gradleProjectDir's trailing `[ \\t]*(?:[;}]|$)` has the same flaw: a literal projectDir on a CRLF line is treated as computed.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 310,
+            "suggestion": "Normalise line endings once in gradleSettings (strings.ReplaceAll(string(data), \"\\r\\n\", \"\\n\")) before stripping comments, and add a CRLF case to the declared-projects test.",
+            "unverified": false
+          },
+          "fingerprint": "9d9cc1887fd2",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "2575504e0d8aaf4a1998787e46ac4d16034f9712",
+            "fingerprints": [
+              "82a50e0c84b2"
+            ]
+          },
+          "line": 310,
+          "loses": "duplicate entries for a CRLF settings file",
+          "needs": [
+            {
+              "condition": "CRLF settings file",
+              "line": "source/gt/internal/repogov/detect.go:315"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "CRLF include lines went unmatched",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "the CRLF case in repogov_detect_test.go",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:355"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 355,
+            "evidence": "\t\t\t// Including a:b also creates the project a.",
+            "failure_scenario": "settings.gradle contains only `include ':b:c'`, and both b/build.gradle (with its own dependencies) and b/c/build.gradle exist. `gt repo init` runs Detect; the loop sets projects[\"b\"] and projects[\"b/c\"], so both are declared and only gradle@/ is emitted. Dependabot, running from /, resolves the include to b/c/build.gradle only, so dependencies in b/build.gradle are never updated and nothing reports it. TestDetectCollapsesDeclaredGradleProjects asserts this drop of `b`, so the test locks the behaviour in.",
+            "fingerprint": "70bf98836142",
+            "id": "f2",
+            "issue": "declaredProjects marks every intermediate segment of an include path as covered, because Gradle implicitly creates the parent project. Coverage depends on what Dependabot fetches, not on Gradle's model. As I recall it, Dependabot's settings-file parser turns each include argument into a single path (`:b:c` -> `b/c`) and does not add `b`. I could not fetch its source in this session to confirm. If so, b/build.gradle is neither fetched from the root entry nor given its own, and its dependencies silently get no updates, including security updates. The function's own comment names this as the outcome to avoid.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 350,
+            "suggestion": "Check Dependabot's gradle settings_file_parser.rb (subproject_paths). If it does not expand parents, declare only the full path of each include argument, so an implicit parent with a build file keeps its own entry, and update the test.",
+            "unverified": false
+          },
+          "fingerprint": "70bf98836142",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "2575504e0d8aaf4a1998787e46ac4d16034f9712",
+            "fingerprints": [
+              "82a50e0c84b2"
+            ]
+          },
+          "line": 350,
+          "loses": "a parent project's build file gets no updates",
+          "needs": [
+            {
+              "condition": "parent never included explicitly",
+              "line": "source/gt/internal/repogov/detect.go:355"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 2,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "parents were marked declared",
+          "risk": null,
+          "severity": "AMBER",
+          "test": "the repogov_detect_test.go case where include ':b:c' keeps gradle@/b",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "check_reason": "both needs hold and are independent",
+          "commit": null,
+          "decision": "dismiss",
+          "dismissal_check": "agree",
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:355",
+            "source/gt/internal/repogov/detect.go:263"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 316,
+            "evidence": "\t// gradleProjectDir matches every projectDir assignment, capturing the",
+            "failure_scenario": "settings.gradle holds `include ':tools'` and `project(':tools').setProjectDir(file('modules/tools'))`, and the repository also has a standalone build at tools/build.gradle. `gt repo init` runs Detect; gradleProjectDir does not match, so projects[\"tools\"] stays \"tools\" and /tools is marked declared. No gradle@/tools entry is emitted, although the settings file does not cover that directory. The standalone build's dependencies get no Dependabot updates. The actual project at modules/tools gets a redundant entry.",
+            "fingerprint": "b9109bf6340d",
+            "id": "f3",
+            "issue": "gradleProjectDir claims to match every projectDir assignment but recognises only the exact form `project('x').projectDir =`. With `project(':a').setProjectDir(...)`, `project(':a').with { projectDir = ... }`, a line break before `.projectDir`, or a loop over rootProject.children, the project stays recorded at its default directory. If an unrelated build sits at that default directory, its entry is suppressed and it silently gets no updates. This is the unsafe direction: an unrecognised form should leave the entry in place.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 313,
+            "suggestion": "Also recognise setProjectDir(...) and whitespace before `.projectDir`. For any other mention of projectDir that cannot be tied to a literal project and path, do not mark the affected projects as declared.",
+            "unverified": false
+          },
+          "fingerprint": "b9109bf6340d",
+          "fix_files": [],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "2575504e0d8aaf4a1998787e46ac4d16034f9712",
+            "fingerprints": [
+              "82a50e0c84b2"
+            ]
+          },
+          "line": 313,
+          "loses": null,
+          "needs": [
+            {
+              "condition": "projectDir moved by a form other than the usual assignment",
+              "line": "source/gt/internal/repogov/detect.go:355"
+            },
+            {
+              "condition": "an unrelated build file sits at the old default directory",
+              "line": "source/gt/internal/repogov/detect.go:263"
+            }
+          ],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": true,
+          "origin": "introduced",
+          "outcome": "dismissed",
+          "pass": 2,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": null,
+          "reason": "detection mirrors Dependabot, which does not read those forms either and so fetches the default directory",
+          "risk": null,
+          "severity": "AMBER",
+          "test": null,
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:349"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 306,
+            "evidence": "\tgradleIncludeBuild = regexp.MustCompile(`(?m)\\bincludeBuild(?:\\s*\\(\\s*[\"']([^\"'$\\n]+)[\"']\\s*\\)|[ \\t]+[\"']([^\"'$\\n]+)[\"']\\s*(?:[;{}]|$))`)",
+            "failure_scenario": "settings.gradle.kts contains `pluginManagement {includeBuild(\"build-logic\")}` with no space after the brace, and build-logic has its own settings file. gradleIncludeBuild matches after `{`, so /build-logic is covered and only gradle@/ is emitted. Dependabot's `(?:^|\\s)includeBuild` does not match, it never fetches build-logic, and nothing updates it.",
+            "fingerprint": "3c35c34d8942",
+            "id": "f4",
+            "issue": "Only `include` follows Dependabot's parsing; `includeBuild` still uses a Gradle-style pattern anchored with `\\b`. As I recall Dependabot's parser (not confirmed here), it uses the same function regex for both, requiring start of line or whitespace before the name. An includeBuild preceded by another character folds the build here while Dependabot does not see it, so that build gets no entry and no updates.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 306,
+            "suggestion": "Parse includeBuild with the same Dependabot-equivalent prefix and comment stripping as include.",
+            "unverified": false
+          },
+          "fingerprint": "3c35c34d8942",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "line": 306,
+          "loses": "an included build loses updates",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "redesigned: simulate Dependabot's fetch",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestDetectKeepsGradleBuildsNoSettingsFileIncludes: {includeBuild} keeps x",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness:test-coverage",
+          "commit": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:349"
+          ],
+          "finding": {
+            "category": "correctness:test-coverage",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 310,
+            "evidence": "\tdependabotBlockComment = regexp.MustCompile(`(?ms)(^|\\s)/\\*.*?\\*/`)",
+            "failure_scenario": "Delete the dependabotBlockComment replacement in declaredProjects, or break its `s` flag. For `/*\\ninclude ':old'\\n*/` with old/build.gradle present, /old is then folded into / and loses its entry. TestDetectKeepsGradleBuildsNoSettingsFileDeclares still passes, because it only has the line comment `// include 'line'`.",
+            "fingerprint": "d196ccfa8c33",
+            "id": "f5",
+            "issue": "No test puts a block-commented `include` in a settings file. The only block-comment case covers includeBuild, which goes through the separate gradleComment pattern. The declared-project tests pass whether or not dependabotBlockComment works, and a break there would silently drop a project's entry.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 310,
+            "suggestion": "Add a multi-line block-commented include to TestDetectKeepsGradleBuildsNoSettingsFileDeclares, with a matching build directory expected to keep its own entry.",
+            "unverified": false
+          },
+          "fingerprint": "d196ccfa8c33",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+            "fingerprints": [
+              "9d9cc1887fd2",
+              "70bf98836142"
+            ]
+          },
+          "line": 310,
+          "loses": "a commented include could drop an entry unnoticed",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "redesigned: simulate Dependabot's fetch",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestDetectKeepsGradleBuildsNoSettingsFileDeclares: block-commented include",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:293"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 323,
+            "evidence": "\t\ttext.WriteString(string(data) + \"\\n\")",
+            "failure_scenario": "A half-migrated repository has settings.gradle with `include ':app'` and a leftover settings.gradle.kts with `include(\":app\", \":tools\")`, plus tools/build.gradle. `gt repo init` (service.go:305) reads both files, marks /tools declared and emits only gradle@/. Dependabot reads settings.gradle, never fetches tools/build.gradle, and /tools gets no updates. A projectDir override in one file also redirects an include in the other.",
+            "fingerprint": "3a49bb9c5a53",
+            "id": "f2",
+            "issue": "declaredProjects states that what folds into a root's entry is what Dependabot fetches from it, but its input concatenates settings.gradle and settings.gradle.kts. Dependabot (from memory of its file fetcher, not confirmed here) and Gradle use only the first one present. Projects declared only in the ignored file are folded away, so they get no entry and silently receive no updates.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 317,
+            "suggestion": "Return the first settings file that exists, in the order Dependabot looks for them, rather than concatenating both.",
+            "unverified": false
+          },
+          "fingerprint": "3a49bb9c5a53",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+            "fingerprints": [
+              "9d9cc1887fd2",
+              "70bf98836142"
+            ]
+          },
+          "line": 317,
+          "loses": "projects in the ignored file lose updates",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "redesigned: simulate Dependabot's fetch",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestDetectReadsOneGradleSettingsFile",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:349"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "high",
+            "corroboration": 1,
+            "end_line": 356,
+            "evidence": "\t\t\tprojectDir := regexp.MustCompile(`(?i)['\"]:` + regexp.QuoteMeta(strings.TrimPrefix(name, \":\")) +",
+            "failure_scenario": "A repository has a settings.gradle saved as Latin-1/Windows-1252 containing `include ':caf\\xe9'`. `gt repo init` calls Detect (internal/repogov/service.go:305), then gradleDirs and declaredProjects. dependabotInclude's `[^\\s,)]+` matches the raw 0xE9 byte (decoded as U+FFFD) and the captured name keeps that byte. The pattern passed to regexp.MustCompile is invalid UTF-8, so it panics with `invalid UTF-8`. I found no recover() in source/gt. Traced by reading, not run.",
+            "fingerprint": "feac2bd34607",
+            "id": "f1",
+            "issue": "A regexp is compiled with MustCompile from text read out of the settings file. QuoteMeta escapes metacharacters but passes invalid UTF-8 bytes through, and Go's regexp parser rejects a pattern that is not valid UTF-8. MustCompile then panics, so `gt repo init` dies with a stack trace instead of detecting anything, for every ecosystem in the repository.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 355,
+            "suggestion": "Do not build a pattern from file text. Use one fixed package-level regexp that captures the project path and the directory from each projectDir line, collect the results into a map keyed by lower-cased project path (first match wins), and look each name up in it.",
+            "unverified": false
+          },
+          "fingerprint": "feac2bd34607",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "none",
+          "issue": null,
+          "lands_on": {
+            "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+            "fingerprints": [
+              "9d9cc1887fd2",
+              "70bf98836142"
+            ]
+          },
+          "line": 355,
+          "loses": "gt repo init panics",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "redesigned: simulate Dependabot's fetch",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestDetectReadsNonUTF8GradleSettings",
+          "tracked": null
+        },
+        {
+          "acceptance": null,
+          "accepted_by": null,
+          "category": "correctness",
+          "commit": "64d65892f4ddbbf98f6bba9208882805ef2ddf76",
+          "decision": "fix",
+          "dismissal_check": null,
+          "escalation": null,
+          "evidence": [
+            "source/gt/internal/repogov/detect.go:293"
+          ],
+          "finding": {
+            "category": "correctness",
+            "confidence": "medium",
+            "corroboration": 1,
+            "end_line": 360,
+            "evidence": "\t\t\tdirs = append(dirs, gradleDir(root, strings.TrimPrefix(target, \"/\")))",
+            "failure_scenario": "A project midway through a Groovy-to-Kotlin migration has a root build.gradle, a settings.gradle with `include ':app'`, and app/build.gradle.kts. Detect records /app as a gradle build without its filename, declaredProjects marks it declared, and only gradle@/ is emitted. Dependabot at / looks for app/build.gradle, does not find it and skips it, so app's dependencies are never updated.",
+            "fingerprint": "3f08711103c6",
+            "id": "f3",
+            "issue": "A declared project's directory is folded into the root whatever its build file is called. As I recall Dependabot's file fetcher (not confirmed here), once it has found the root's build file it looks for that same filename in each subproject and ignores a missing one. A project using the other DSL is then not fetched, yet gt has dropped its entry, so it gets no updates. gradleDirs' own comment calls a missing entry the outcome to avoid.",
+            "origin": "introduced",
+            "path": "source/gt/internal/repogov/detect.go",
+            "reviewer": "unified",
+            "severity": "AMBER",
+            "start_line": 360,
+            "suggestion": "Check the fetcher's build-file lookup in dependabot-core. If it reuses the root's filename, record which build filename each directory has and fold a declared project only when it has the root's.",
+            "unverified": false
+          },
+          "fingerprint": "3f08711103c6",
+          "fix_files": [
+            "source/gt/internal/repogov/detect.go",
+            "source/gt/tests/repogov_detect_test.go"
+          ],
+          "gap_because": null,
+          "harm": "silent",
+          "issue": null,
+          "lands_on": {
+            "commit": "29f0bab3c33fe52cb34aaebcccb8ecc931cb477b",
+            "fingerprints": [
+              "9d9cc1887fd2",
+              "70bf98836142"
+            ]
+          },
+          "line": 360,
+          "loses": "a project with the other DSL loses updates",
+          "needs": [],
+          "no_gain": false,
+          "no_gain_because": null,
+          "not_worth_because": null,
+          "not_worth_fixing": false,
+          "origin": "introduced",
+          "outcome": "fixed",
+          "pass": 3,
+          "path": "source/gt/internal/repogov/detect.go",
+          "reachable_by": "source/gt/internal/repogov/service.go:305",
+          "reason": "redesigned: simulate Dependabot's fetch",
+          "redesign": true,
+          "risk": null,
+          "severity": "AMBER",
+          "test": "TestDetectKeepsGradleProjectsWithAnotherBuildFileName",
+          "tracked": null
+        }
+      ]
+    }
+  ],
+  "created": "2026-12-31T13:59:56Z",
+  "entries": [],
+  "max": 5,
+  "open": null,
+  "phase": "pr",
+  "steps": [],
+  "unreliable": null,
+  "version": 1
+}
