@@ -237,14 +237,14 @@ func hasCargoWorkspace(cargoToml string) bool {
 // gradleDirs picks the directories that need a gradle entry. Dependabot fetches
 // an entry's whole build from its directory: the projects its settings file
 // declares, buildSrc and the builds it includes. An entry for any of those opens
-// a second PR for the same bump. A build file nothing declares keeps its own
+// a second PR for the same bump. A build needs no settings file to have a
+// buildSrc, but a declared project is not a build and has none. A build file nothing declares keeps its own
 // entry, since a missing entry means no updates at all.
 func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 	sorted := make([]string, 0, len(roots))
 	for root := range roots {
 		sorted = append(sorted, root)
 	}
-	slices.Sort(sorted)
 
 	includes, declared := map[string][]string{}, map[string]bool{}
 	for _, root := range sorted {
@@ -259,8 +259,15 @@ func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 		}
 	}
 
-	// Walking from each still-uncovered root, in sorted order, leaves one entry
+	for dir := range builds {
+		if !roots[dir] && !declared[dir] {
+			sorted = append(sorted, dir)
+			includes[dir] = []string{path.Join(dir, "buildSrc")}
+		}
+	}
+	// Walking from each still-uncovered build, in sorted order, leaves one entry
 	// for builds that include each other.
+	slices.Sort(sorted)
 	covered := map[string]bool{}
 	for _, root := range sorted {
 		if covered[root] {
@@ -284,11 +291,6 @@ func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 	for _, root := range sorted {
 		if !covered[root] {
 			dirs = append(dirs, root)
-		}
-	}
-	for dir := range builds {
-		if !roots[dir] && !covered[dir] && !declared[dir] {
-			dirs = append(dirs, dir)
 		}
 	}
 	return dirs

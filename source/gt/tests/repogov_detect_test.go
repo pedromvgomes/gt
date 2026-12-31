@@ -292,6 +292,36 @@ project(':h').projectDir = new File('moved/h')
 	assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/android"}, unwanted)
 }
 
+func TestDetectCollapsesBuildSrcOfGradleBuildWithoutSettings(t *testing.T) {
+	for _, file := range []string{"build.gradle", "settings.gradle"} {
+		root := t.TempDir()
+		writeFile(t, root, "build.gradle", "")
+		writeFile(t, root, "buildSrc/"+file, "")
+
+		assertDetected(t, detected(t, root), []string{"gradle@/"}, []string{"gradle@/buildSrc"})
+	}
+}
+
+func TestDetectCollapsesBuildOnlyBuildSrcUnderSettingsFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", "")
+	writeFile(t, root, "buildSrc/build.gradle", "")
+
+	assertDetected(t, detected(t, root), []string{"gradle@/"}, []string{"gradle@/buildSrc"})
+}
+
+// A declared project is not a build, so no entry reaches a buildSrc under it.
+func TestDetectKeepsBuildSrcOfGradleSubproject(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", "include 'app'")
+	writeFile(t, root, "app/build.gradle", "")
+	writeFile(t, root, "app/buildSrc/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/", "gradle@/app/buildSrc"},
+		[]string{"gradle@/app"})
+}
+
 func TestDetectLoneGradleBuildFile(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "tools/build.gradle", "")
