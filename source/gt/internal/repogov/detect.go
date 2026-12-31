@@ -32,12 +32,16 @@ var skipDirs = map[string]bool{
 
 // manifests maps a filename to the ecosystem it implies.
 var manifests = map[string]string{
-	"go.mod":           "gomod",
-	"Cargo.toml":       "cargo",
-	"package.json":     "npm",
-	"pyproject.toml":   "pip",
-	"requirements.txt": "pip",
-	"Dockerfile":       "docker",
+	"go.mod":              "gomod",
+	"Cargo.toml":          "cargo",
+	"package.json":        "npm",
+	"pyproject.toml":      "pip",
+	"requirements.txt":    "pip",
+	"Dockerfile":          "docker",
+	"build.gradle":        "gradle",
+	"build.gradle.kts":    "gradle",
+	"settings.gradle":     "gradle",
+	"settings.gradle.kts": "gradle",
 }
 
 // Detect infers Dependabot entries from what is actually in the working tree.
@@ -54,7 +58,6 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 		}
 		found[ecosystem][dir] = true
 	}
-	gradleBuilds, gradleRoots := map[string]bool{}, map[string]bool{}
 
 	err := filepath.WalkDir(workdir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -72,12 +75,6 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 		}
 		if strings.HasSuffix(d.Name(), ".tf") {
 			add("terraform", dir)
-		}
-		switch d.Name() {
-		case "build.gradle", "build.gradle.kts":
-			gradleBuilds[dir] = true
-		case "settings.gradle", "settings.gradle.kts":
-			gradleRoots[dir] = true
 		}
 		return nil
 	})
@@ -99,9 +96,8 @@ func Detect(workdir string) ([]repospec.DependabotEntry, error) {
 	if dirs, ok := found["cargo"]; ok {
 		found["cargo"] = collapseWorkspaces(workdir, dirs, "Cargo.toml", hasCargoWorkspace, cargoLockfiles)
 	}
-
-	for _, dir := range gradleDirs(workdir, gradleBuilds, gradleRoots) {
-		add("gradle", dir)
+	if dirs, ok := found["gradle"]; ok {
+		found["gradle"] = collapseGradleBuilds(workdir, dirs)
 	}
 
 	var entries []repospec.DependabotEntry
@@ -234,144 +230,158 @@ func hasCargoWorkspace(cargoToml string) bool {
 	return false
 }
 
-// gradleDirs picks the directories that need a gradle entry. Dependabot fetches
-// an entry's whole build from its directory: the projects its settings file
-// declares, buildSrc and the builds it includes. An entry for any of those opens
-// a second PR for the same bump. A build needs no settings file to have a
-// buildSrc, but a declared project is not a build and has none. A build file
-// nothing declares keeps its own entry, since a missing entry means no updates
-// at all.
-func gradleDirs(workdir string, builds, roots map[string]bool) []string {
-	sorted := make([]string, 0, len(roots))
-	for root := range roots {
-		sorted = append(sorted, root)
+// collapseGradleBuilds drops the gradle directories another entry already
+// updates. An entry updates the build files Dependabot fetches from it and
+// nothing else, so each directory's fetch is simulated and a directory is
+// dropped only when an entry that is kept fetches its build file. One with only
+// a settings file is dropped when such an entry visits it as a build.
+func collapseGradleBuilds(workdir string, dirs map[string]bool) map[string]bool {
+	repo := os.DirFS(workdir)
+	target, fetched := map[string]string{}, map[string]map[string]bool{}
+	var left []string
+	for dir := range dirs {
+		rel := path.Join(".", dir)
+		target[dir] = rel
+		if file := firstFile(repo, rel, gradleBuildFiles); file != "" {
+			target[dir] = file
+		}
+		fetch := gradleFetch{repo: repo, fetched: map[string]bool{}, buildFiles: gradleBuildFiles}
+		fetch.build(rel)
+		fetched[dir] = fetch.fetched
+		left = append(left, dir)
 	}
+	slices.Sort(left)
 
-	includes, declared := map[string][]string{}, map[string]bool{}
-	for _, root := range sorted {
-		settings := gradleSettings(workdir, root)
-		includes[root] = append(includes[root], includedBuilds(settings, root)...)
-		for _, dir := range declaredProjects(settings, root) {
-			declared[dir] = true
-		}
-		declared[path.Join(root, "buildSrc")] = true
-		if parent := path.Dir(root); path.Base(root) == "buildSrc" && roots[parent] {
-			includes[parent] = append(includes[parent], root)
-		}
+	out := map[string]bool{}
+	for len(left) > 0 {
+		// An entry goes first to a directory that no other one left fetches, or
+		// that fetches those back, as builds including each other do. A chain
+		// of differing build file names can leave none, and any order is then
+		// complete.
+		next := left[max(0, slices.IndexFunc(left, func(dir string) bool {
+			return !slices.ContainsFunc(left, func(other string) bool {
+				return fetched[other][target[dir]] && !fetched[dir][target[other]]
+			})
+		}))]
+		out[next] = true
+		left = slices.DeleteFunc(left, func(dir string) bool {
+			return dir == next || fetched[next][target[dir]]
+		})
 	}
-
-	for dir := range builds {
-		if !roots[dir] && !declared[dir] {
-			sorted = append(sorted, dir)
-			includes[dir] = []string{path.Join(dir, "buildSrc")}
-		}
-	}
-	// Walking from each still-uncovered build, in sorted order, leaves one entry
-	// for builds that include each other.
-	slices.Sort(sorted)
-	covered := map[string]bool{}
-	for _, root := range sorted {
-		if covered[root] {
-			continue
-		}
-		seen := map[string]bool{root: true}
-		queue := []string{root}
-		for len(queue) > 0 {
-			next := queue[0]
-			queue = queue[1:]
-			for _, dir := range includes[next] {
-				if !seen[dir] {
-					seen[dir], covered[dir] = true, true
-					queue = append(queue, dir)
-				}
-			}
-		}
-	}
-
-	var dirs []string
-	for _, root := range sorted {
-		if !covered[root] {
-			dirs = append(dirs, root)
-		}
-	}
-	return dirs
+	return out
 }
 
 var (
-	// gradleComment also matches string literals, so that a "//" or "/*" inside
-	// one is not read as the start of a comment.
-	gradleComment = regexp.MustCompile(`("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*(?s:.*?)\*/`)
-	// gradleIncludeBuild matches only a literal argument: a concatenated or
-	// interpolated path is computed by the script and cannot be read here.
-	gradleIncludeBuild = regexp.MustCompile(`(?m)\bincludeBuild(?:\s*\(\s*["']([^"'$\n]+)["']\s*\)|[ \t]+["']([^"'$\n]+)["']\s*(?:[;{}]|$))`)
-	// The patterns below are those of dependabot-core's Gradle
-	// SettingsFileParser, with its lookbehinds rewritten as captured prefixes.
-	dependabotLineComment  = regexp.MustCompile(`(?m)(^|\s)//.*$`)
-	dependabotBlockComment = regexp.MustCompile(`(?ms)(^|\s)/\*.*?\*/`)
-	dependabotInclude      = regexp.MustCompile(`(?m)(?:^|\s)include(?:\s*\(|\s)(\s*[^\s,)]+(?:,\s*[^\s,)]+)*)`)
+	gradleBuildFiles    = []string{"build.gradle", "build.gradle.kts"}
+	gradleSettingsFiles = []string{"settings.gradle", "settings.gradle.kts"}
 )
 
-// gradleSettings returns the text of root's settings files.
-func gradleSettings(workdir, root string) string {
-	var text strings.Builder
-	for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
-		// #nosec G304 -- reads a settings file of the repository being governed.
-		data, err := os.ReadFile(filepath.Join(workdir, filepath.FromSlash(root), name))
-		if err != nil {
+// gradleFetch follows dependabot-core's Gradle FileFetcher through one entry.
+// Paths are io/fs ones, so a path leaving the repository names no file.
+type gradleFetch struct {
+	repo fs.FS
+	// fetched holds the build files fetched and the directories visited as
+	// builds.
+	fetched map[string]bool
+	// buildFiles are the names a project's build file is looked up under. The
+	// first build file fetched narrows them to its own name.
+	buildFiles []string
+}
+
+// build visits dir as a build: its own build file, the projects its settings
+// file declares, then its buildSrc and the builds its settings file includes.
+func (f *gradleFetch) build(dir string) {
+	if info, err := fs.Stat(f.repo, dir); err != nil || !info.IsDir() || f.fetched[dir] {
+		return
+	}
+	f.fetched[dir] = true
+	f.project(dir, gradleBuildFiles)
+
+	var projects, builds []string
+	if file := firstFile(f.repo, dir, gradleSettingsFiles); file != "" {
+		if data, err := fs.ReadFile(f.repo, file); err == nil {
+			projects, builds = parseGradleSettings(string(data))
+		}
+	}
+	for _, project := range projects {
+		f.project(path.Join(dir, project), f.buildFiles)
+	}
+	for _, build := range append([]string{"buildSrc"}, builds...) {
+		f.build(path.Join(dir, build))
+	}
+}
+
+func (f *gradleFetch) project(dir string, names []string) {
+	file := firstFile(f.repo, dir, names)
+	if file == "" {
+		return
+	}
+	f.fetched[file] = true
+	if len(f.buildFiles) > 1 {
+		f.buildFiles = []string{path.Base(file)}
+	}
+}
+
+// firstFile returns the path of the first of names that exists in dir, or "".
+func firstFile(repo fs.FS, dir string, names []string) string {
+	for _, name := range names {
+		file := path.Join(dir, name)
+		if info, err := fs.Stat(repo, file); err == nil && !info.IsDir() {
+			return file
+		}
+	}
+	return ""
+}
+
+// These are the patterns of dependabot-core's Gradle SettingsFileParser, with
+// its lookbehinds written as captured prefixes and its per-project directory
+// pattern capturing the project's path.
+var (
+	gradleLineComment  = regexp.MustCompile(`(?m)(^|\s)//.*$`)
+	gradleBlockComment = regexp.MustCompile(`(?ms)(^|\s)/\*.*?\*/`)
+	gradleInclude      = regexp.MustCompile(`(?m)(?:^|\s)(include|includeBuild)(?:\s*\(|\s)(\s*[^\s,)]+(?:,\s*[^\s,)]+)*)`)
+	gradleProjectDir   = regexp.MustCompile(`(?i)['"]:([^'"\s]+)['"].*dir\s*=.*['"](.*?)['"]`)
+)
+
+// parseGradleSettings returns the project and build directories, relative to
+// the settings file, that Dependabot reads from its text. Where that differs
+// from what Gradle would evaluate, Dependabot's reading decides what is fetched.
+func parseGradleSettings(text string) (projects, builds []string) {
+	text = gradleLineComment.ReplaceAllString(text, "$1\n")
+	text = gradleBlockComment.ReplaceAllString(text, "$1")
+
+	// Each search resumes right after the last project path, since one line can
+	// hold several and a match runs to the end of its line.
+	projectDirs := map[string]string{}
+	for rest := text; ; {
+		m := gradleProjectDir.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		name := strings.ToLower(rest[m[2]:m[3]])
+		if _, ok := projectDirs[name]; !ok {
+			projectDirs[name] = rest[m[4]:m[5]]
+		}
+		rest = rest[m[3]:]
+	}
+
+	unquote := strings.NewReplacer(`"`, "", "'", "")
+	for _, m := range gradleInclude.FindAllStringSubmatch(text, -1) {
+		args := unquote.Replace(m[2])
+		if m[1] == "includeBuild" {
+			builds = append(builds, strings.TrimSpace(args))
 			continue
 		}
-		text.WriteString(string(data) + "\n")
-	}
-	return text.String()
-}
-
-// includedBuilds lists the directories of the builds root's settings include.
-func includedBuilds(settings, root string) []string {
-	code := gradleComment.ReplaceAllString(settings, "$1")
-	var dirs []string
-	for _, m := range gradleIncludeBuild.FindAllStringSubmatch(code, -1) {
-		if target := m[1] + m[2]; !path.IsAbs(target) {
-			dirs = append(dirs, gradleDir(root, target))
+		for _, name := range strings.Split(args, ",") {
+			name = strings.TrimSpace(name)
+			dir, ok := projectDirs[strings.ToLower(strings.TrimPrefix(name, ":"))]
+			if !ok {
+				dir = strings.ReplaceAll(name, ":", "/")
+			}
+			projects = append(projects, dir)
 		}
 	}
-	return dirs
-}
-
-// declaredProjects lists the directories of the projects root's settings
-// declare. The parsing mirrors Dependabot's rather than Gradle's, so that what
-// folds into root's entry is what Dependabot fetches from it.
-func declaredProjects(settings, root string) []string {
-	code := dependabotLineComment.ReplaceAllString(settings, "$1\n")
-	code = dependabotBlockComment.ReplaceAllString(code, "$1\n")
-
-	var dirs []string
-	for _, m := range dependabotInclude.FindAllStringSubmatch(code, -1) {
-		for _, arg := range strings.Split(m[1], ",") {
-			name := strings.TrimSpace(strings.NewReplacer(`"`, "", "'", "").Replace(arg))
-			if name == "" {
-				continue
-			}
-			target := strings.ReplaceAll(name, ":", "/")
-			projectDir := regexp.MustCompile(`(?i)['"]:` + regexp.QuoteMeta(strings.TrimPrefix(name, ":")) +
-				`['"].*dir\s*=.*['"](.*?)['"]`)
-			if override := projectDir.FindStringSubmatch(code); override != nil {
-				target = override[1]
-			}
-			dirs = append(dirs, gradleDir(root, strings.TrimPrefix(target, "/")))
-		}
-	}
-	return dirs
-}
-
-// gradleDir resolves a path relative to root into Dependabot's form. A path
-// leaving the repository matches no directory.
-func gradleDir(root, target string) string {
-	// Joining onto a relative root keeps a leading "..", which joining onto "/"
-	// silently drops.
-	if target = path.Join("."+root, target); target == "." {
-		target = ""
-	}
-	return "/" + target
+	return projects, builds
 }
 
 // isUnder reports whether dir is nested inside root, both in Dependabot's

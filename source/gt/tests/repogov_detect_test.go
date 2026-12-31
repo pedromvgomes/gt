@@ -220,8 +220,9 @@ func TestDetectCollapsesGradleIncludedBuilds(t *testing.T) {
 		[]string{"gradle@/build-logic", "gradle@/build-logic/convention"})
 }
 
-// Only a literal includeBuild in live code folds a build into another: a
-// commented-out or computed one leaves the nested build with its own entry.
+// An includeBuild folds a build only where Dependabot reads one: not in a
+// comment, not right after a brace, and not outside the repository. A computed
+// path is read as its first word.
 func TestDetectKeepsGradleBuildsNoSettingsFileIncludes(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle", `// includeBuild("line")
@@ -229,14 +230,15 @@ func TestDetectKeepsGradleBuildsNoSettingsFileIncludes(t *testing.T) {
 includeBuild("comp" + "uted")
 includeBuild("$dir/interpolated")
 includeBuild("../outside")
+pluginManagement {includeBuild("brace")}
 `)
-	for _, dir := range []string{"line", "block", "comp", "outside"} {
+	for _, dir := range []string{"line", "block", "comp", "computed", "outside", "brace"} {
 		writeFile(t, root, dir+"/settings.gradle", "")
 	}
 
 	assertDetected(t, detected(t, root),
-		[]string{"gradle@/", "gradle@/line", "gradle@/block", "gradle@/comp", "gradle@/outside"},
-		nil)
+		[]string{"gradle@/", "gradle@/line", "gradle@/block", "gradle@/computed", "gradle@/outside", "gradle@/brace"},
+		[]string{"gradle@/comp"})
 }
 
 // Builds that include each other still need one entry between them.
@@ -255,12 +257,15 @@ func TestDetectKeepsOneEntryForGradleBuildsIncludingEachOther(t *testing.T) {
 func TestDetectKeepsGradleBuildsNoSettingsFileDeclares(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle", `// include 'line'
+/*
+include 'block'
+*/
 include("$dir/interpolated")
 includeFlat 'flat'
 include 'moved'
 project(':moved').projectDir = file("$dir/moved")
 `)
-	dirs := []string{"standalone", "line", "interpolated", "flat", "moved"}
+	dirs := []string{"standalone", "line", "block", "interpolated", "flat", "moved"}
 	want := make([]string, 0, len(dirs))
 	for _, dir := range dirs {
 		writeFile(t, root, dir+"/build.gradle", "")
@@ -328,8 +333,11 @@ func TestDetectCollapsesBuildOnlyBuildSrcUnderSettingsFile(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "settings.gradle", "")
 	writeFile(t, root, "buildSrc/build.gradle", "")
+	writeFile(t, root, "buildSrc/buildSrc/build.gradle", "")
 
-	assertDetected(t, detected(t, root), []string{"gradle@/"}, []string{"gradle@/buildSrc"})
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/"},
+		[]string{"gradle@/buildSrc", "gradle@/buildSrc/buildSrc"})
 }
 
 // A declared project is not a build, so no entry reaches a buildSrc under it.
@@ -351,4 +359,81 @@ func TestDetectLoneGradleBuildFile(t *testing.T) {
 	assertDetected(t, detected(t, root),
 		[]string{"gradle@/tools"},
 		[]string{"gradle@/"})
+}
+
+// Dependabot reads settings.gradle alone when both settings files exist.
+func TestDetectReadsOneGradleSettingsFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", "include ':app'")
+	writeFile(t, root, "settings.gradle.kts", `include(":app", ":tools")
+project(":app").projectDir = file("moved")`)
+	writeFile(t, root, "app/build.gradle", "")
+	writeFile(t, root, "tools/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/", "gradle@/tools"},
+		[]string{"gradle@/app"})
+}
+
+// The first build file Dependabot fetches fixes the name it looks for in every
+// declared project, across included builds too.
+func TestDetectKeepsGradleProjectsWithAnotherBuildFileName(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "build.gradle", "")
+	writeFile(t, root, "settings.gradle", "include ':app', ':lib'\nincludeBuild 'logic'")
+	writeFile(t, root, "app/build.gradle.kts", "")
+	writeFile(t, root, "lib/build.gradle", "")
+	writeFile(t, root, "logic/settings.gradle.kts", `include(":plugin")`)
+	writeFile(t, root, "logic/build.gradle.kts", "")
+	writeFile(t, root, "logic/plugin/build.gradle.kts", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/", "gradle@/app", "gradle@/logic/plugin"},
+		[]string{"gradle@/lib", "gradle@/logic"})
+}
+
+func TestDetectFixesGradleBuildFileNameFromFirstProject(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", "include ':a', ':b', ':c'")
+	writeFile(t, root, "a/build.gradle.kts", "")
+	writeFile(t, root, "b/build.gradle", "")
+	writeFile(t, root, "c/build.gradle.kts", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/", "gradle@/b"},
+		[]string{"gradle@/a", "gradle@/c"})
+}
+
+// The entry goes to the build that fetches the others, wherever it sorts.
+func TestDetectKeepsGradleBuildIncludingEarlierSortedOnes(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "a/settings.gradle", "includeBuild '../b'")
+	writeFile(t, root, "b/settings.gradle", "includeBuild '../a'")
+	writeFile(t, root, "c/settings.gradle", "includeBuild '../a'")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/c"},
+		[]string{"gradle@/a", "gradle@/b"})
+}
+
+func TestDetectReadsSeveralGradleProjectDirsOnOneLine(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle",
+		"include 'A', 'b'; project(':a').projectDir = file('x'); project(':b').projectDir = file('y')")
+	writeFile(t, root, "b/build.gradle", "")
+	writeFile(t, root, "y/build.gradle", "")
+
+	assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/b"}, []string{"gradle@/y"})
+}
+
+func TestDetectReadsNonUTF8GradleSettings(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle",
+		"include ':caf\xe9', ':app'\nproject(':caf\xe9').projectDir = file('cafe')")
+	writeFile(t, root, "cafe/build.gradle", "")
+	writeFile(t, root, "app/build.gradle", "")
+
+	assertDetected(t, detected(t, root),
+		[]string{"gradle@/"},
+		[]string{"gradle@/app", "gradle@/cafe"})
 }

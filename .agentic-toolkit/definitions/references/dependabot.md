@@ -5,11 +5,10 @@ from them, with the cooldown and the commit-message prefixes coming from gt's
 templates rather than the spec, so changing them everywhere is one release.
 
 `gt repo init` detects ecosystems from the files on disk (`repogov/detect.go`,
-which collapses npm and cargo workspaces to their root). For gradle, a build's
-entry also covers the projects its settings file declares (literal `include`),
-its `buildSrc` and the builds it names with a literal `includeBuild`; a build
-file nothing declares keeps its own entry. Detection over-finds on purpose;
-pruning it is a human step.
+which collapses npm and cargo workspaces to their root). For gradle, an entry
+also covers the projects and builds that Dependabot's own settings-file parsing
+finds from it; any other build file keeps its own entry. Detection over-finds on
+purpose; pruning it is a human step.
 
 ## The merge executor
 
