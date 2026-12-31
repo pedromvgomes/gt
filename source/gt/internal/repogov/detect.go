@@ -235,9 +235,10 @@ func hasCargoWorkspace(cargoToml string) bool {
 }
 
 // gradleDirs picks the directories that need a gradle entry. Dependabot fetches
-// an entry's whole build from its directory: the projects under it, buildSrc and
-// the builds its settings file includes. An entry for any of those opens a
-// second PR for the same bump.
+// an entry's whole build from its directory: the projects its settings file
+// declares, buildSrc and the builds it includes. An entry for any of those opens
+// a second PR for the same bump. A build file nothing declares keeps its own
+// entry, since a missing entry means no updates at all.
 func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 	sorted := make([]string, 0, len(roots))
 	for root := range roots {
@@ -245,9 +246,14 @@ func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 	}
 	slices.Sort(sorted)
 
-	includes := map[string][]string{}
+	includes, declared := map[string][]string{}, map[string]bool{}
 	for _, root := range sorted {
-		includes[root] = append(includes[root], includedBuilds(workdir, root)...)
+		code := gradleSettings(workdir, root)
+		includes[root] = append(includes[root], includedBuilds(code, root)...)
+		for _, dir := range declaredProjects(code, root) {
+			declared[dir] = true
+		}
+		declared[path.Join(root, "buildSrc")] = true
 		if parent := path.Dir(root); path.Base(root) == "buildSrc" && roots[parent] {
 			includes[parent] = append(includes[parent], root)
 		}
@@ -281,8 +287,7 @@ func gradleDirs(workdir string, builds, roots map[string]bool) []string {
 		}
 	}
 	for dir := range builds {
-		underRoot := slices.ContainsFunc(sorted, func(root string) bool { return isUnder(dir, root) })
-		if !roots[dir] && !covered[dir] && !underRoot {
+		if !roots[dir] && !covered[dir] && !declared[dir] {
 			dirs = append(dirs, dir)
 		}
 	}
@@ -296,33 +301,82 @@ var (
 	// gradleIncludeBuild matches only a literal argument: a concatenated or
 	// interpolated path is computed by the script and cannot be read here.
 	gradleIncludeBuild = regexp.MustCompile(`(?m)\bincludeBuild(?:\s*\(\s*["']([^"'$\n]+)["']\s*\)|[ \t]+["']([^"'$\n]+)["']\s*(?:[;{}]|$))`)
+	gradleLiteral      = regexp.MustCompile(`["']([^"'$\n]+)["']`)
+	// gradleInclude captures the argument list of an include whose arguments
+	// are all literals.
+	gradleInclude = regexp.MustCompile(strings.ReplaceAll(
+		`(?m)\binclude(?:\s*\(\s*(LIST)\s*,?\s*\)|[ \t]+(LIST)[ \t]*(?:[;{}]|$))`,
+		"LIST", `["'][^"'$\n]+["'](?:\s*,\s*["'][^"'$\n]+["'])*`))
+	// gradleProjectDir matches every projectDir assignment, capturing the
+	// directory only when it is a literal.
+	gradleProjectDir = regexp.MustCompile(`(?m)\bproject\s*\(\s*["']([^"'$\n]+)["']\s*\)\.projectDir\s*=\s*` +
+		`(?:(?:file|(?:new\s+)?File)\s*\(\s*(?:settingsDir\s*,\s*)?["']([^"'$\n]+)["']\s*\)[ \t]*(?:[;}]|$))?`)
 )
 
-// includedBuilds lists the directories that root's settings files include, in
-// Dependabot's form. A path leaving the repository matches no directory.
-func includedBuilds(workdir, root string) []string {
-	var dirs []string
+// gradleSettings returns the code of root's settings files, comments stripped.
+func gradleSettings(workdir, root string) string {
+	var code strings.Builder
 	for _, name := range []string{"settings.gradle", "settings.gradle.kts"} {
 		// #nosec G304 -- reads a settings file of the repository being governed.
 		data, err := os.ReadFile(filepath.Join(workdir, filepath.FromSlash(root), name))
 		if err != nil {
 			continue
 		}
-		code := gradleComment.ReplaceAllString(string(data), "$1")
-		for _, m := range gradleIncludeBuild.FindAllStringSubmatch(code, -1) {
-			target := m[1] + m[2]
-			if path.IsAbs(target) {
-				continue
-			}
-			// Joining onto a relative root keeps a leading "..", which
-			// joining onto "/" silently drops.
-			if target = path.Join("."+root, target); target == "." {
-				target = ""
-			}
-			dirs = append(dirs, "/"+target)
+		code.WriteString(gradleComment.ReplaceAllString(string(data), "$1") + "\n")
+	}
+	return code.String()
+}
+
+// includedBuilds lists the directories of the builds root's settings include.
+func includedBuilds(code, root string) []string {
+	var dirs []string
+	for _, m := range gradleIncludeBuild.FindAllStringSubmatch(code, -1) {
+		if target := m[1] + m[2]; !path.IsAbs(target) {
+			dirs = append(dirs, gradleDir(root, target))
 		}
 	}
 	return dirs
+}
+
+// declaredProjects lists the directories of the projects root's settings
+// declare. A project whose projectDir is computed has no known directory.
+func declaredProjects(code, root string) []string {
+	projects := map[string]string{} // project path -> directory under root
+	for _, m := range gradleInclude.FindAllStringSubmatch(code, -1) {
+		for _, arg := range gradleLiteral.FindAllStringSubmatch(m[1]+m[2], -1) {
+			// Including a:b also creates the project a.
+			name := ""
+			for _, part := range strings.Split(strings.TrimPrefix(arg[1], ":"), ":") {
+				name = path.Join(name, part)
+				projects[name] = name
+			}
+		}
+	}
+	for _, m := range gradleProjectDir.FindAllStringSubmatch(code, -1) {
+		name := strings.ReplaceAll(strings.TrimPrefix(m[1], ":"), ":", "/")
+		if target := m[2]; target == "" || path.IsAbs(target) {
+			delete(projects, name)
+		} else if _, ok := projects[name]; ok {
+			projects[name] = target
+		}
+	}
+
+	var dirs []string
+	for _, target := range projects {
+		dirs = append(dirs, gradleDir(root, target))
+	}
+	return dirs
+}
+
+// gradleDir resolves a path relative to root into Dependabot's form. A path
+// leaving the repository matches no directory.
+func gradleDir(root, target string) string {
+	// Joining onto a relative root keeps a leading "..", which joining onto "/"
+	// silently drops.
+	if target = path.Join("."+root, target); target == "." {
+		target = ""
+	}
+	return "/" + target
 }
 
 // isUnder reports whether dir is nested inside root, both in Dependabot's

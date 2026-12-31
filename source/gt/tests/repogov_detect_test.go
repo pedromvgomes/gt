@@ -250,6 +250,48 @@ func TestDetectKeepsOneEntryForGradleBuildsIncludingEachOther(t *testing.T) {
 		[]string{"gradle@/example"})
 }
 
+func TestDetectKeepsGradleBuildsNoSettingsFileDeclares(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", `// include 'line'
+include 'comp' + 'uted'
+include("$dir/interpolated")
+include 'mixed', name
+includeFlat 'flat'
+include 'moved'
+project(':moved').projectDir = file("$dir/moved")
+`)
+	dirs := []string{"standalone", "line", "comp", "mixed", "flat", "moved"}
+	want := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		writeFile(t, root, dir+"/build.gradle", "")
+		want = append(want, "gradle@/"+dir)
+	}
+
+	assertDetected(t, detected(t, root), want, nil)
+}
+
+func TestDetectCollapsesDeclaredGradleProjects(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "settings.gradle", "include ':a', ':b:c',\n    'd' // modules\n")
+	writeFile(t, root, "android/settings.gradle.kts", `include(
+    ":e",
+    ":f",
+)
+include(":g", ":shared", ":h")
+project(":shared").projectDir = file("../shared")
+project(':g').projectDir = new File(settingsDir, 'moved/g')
+project(':h').projectDir = new File('moved/h')
+`)
+	dirs := []string{"a", "b", "b/c", "d", "android/e", "android/f", "shared", "android/moved/g", "android/moved/h", "buildSrc"}
+	unwanted := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		writeFile(t, root, dir+"/build.gradle", "")
+		unwanted = append(unwanted, "gradle@/"+dir)
+	}
+
+	assertDetected(t, detected(t, root), []string{"gradle@/", "gradle@/android"}, unwanted)
+}
+
 func TestDetectLoneGradleBuildFile(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "tools/build.gradle", "")
