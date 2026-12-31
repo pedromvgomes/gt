@@ -599,17 +599,192 @@
     }
   ],
   "created": "2026-12-31T14:04:00Z",
-  "entries": [],
+  "entries": [
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/detect.go:240"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "A user runs `gt repo init` (service.go:305 calls Detect) in a composite build. Root settings.gradle.kts contains `includeBuild(\"build-logic\")`. build-logic/ has settings.gradle.kts, a build.gradle.kts that uses `libs.*`, and its own build-logic/gradle/libs.versions.toml holding all its versions. gradleFetch from '.' visits build-logic and records build-logic/build.gradle.kts as fetched, so DeleteFunc removes /build-logic and only gradle@/ is written. Dependabot at / reads only /gradle/libs.versions.toml, so every version in build-logic's catalog goes un-updated with no warning. Keeping the /build-logic entry would have covered it.",
+        "fingerprint": "a7cb1ef39025",
+        "issue": "collapseGradleBuilds drops a directory once a kept entry fetches its build file, but ignores that directory's own gradle/libs.versions.toml. The memory note this change adds says Dependabot reads the catalog only from the entry's own directory, and that 'a folded directory with its own catalog gets no updates for it'. gt repo init therefore silently writes a spec under which that build's catalog dependencies, security fixes included, are never updated. This contradicts the function's own contract ('drops the gradle directories another entry already updates'). It also contradicts the change's rule file, which warns against dropping a directory that is then left 'with no updates', and dependabot.md's 'Detection over-finds on purpose'. Nothing in the init output or user documentation tells the user a directory was lost. The one unconfirmed step is Dependabot's catalog behaviour: it is taken from the change's own note, not checked against dependabot-core.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/detect.go",
+        "reviewed_head": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
+        "roots": [
+          5109763017
+        ],
+        "severity": "RED",
+        "start_line": 269
+      },
+      "fingerprint": "a7cb1ef39025",
+      "fix_files": [
+        "source/gt/internal/repogov/detect.go",
+        "source/gt/tests/repogov_detect_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 269,
+      "loses": "a directory's own version catalog gets no updates",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/detect.go",
+      "reachable_by": "source/gt/internal/cli/repo.go:94",
+      "reason": "coverage compares every updated file",
+      "redesign": true,
+      "redesigned_chain": "2575504e0d8a",
+      "risk": null,
+      "severity": "RED",
+      "test": "TestDetectGradleDirectoryWithItsOwnVersionFiles",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "correctness",
+      "commit": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "decision": "fix",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/detect.go:299"
+      ],
+      "finding": {
+        "category": "correctness",
+        "failure_scenario": "`gt repo init` runs on a repo whose root settings.gradle has `include ':app'`, where app/build.gradle contains `apply from: 'dependencies.gradle'` and app/dependencies.gradle holds the versions. gradleFetch records app/build.gradle as fetched from the root and /app is dropped. The root entry resolves script plugins only from the root build file, so app/dependencies.gradle is never fetched or updated. An entry at /app would have fetched it.",
+        "fingerprint": "9a9cac5744f3",
+        "issue": "A subproject is treated as fully covered once its build file is fetched. As I recall dependabot-core's Gradle FileFetcher, it also fetches dependency script plugins (`apply from:` files whose name contains 'dependencies'), but only for build roots and not for declared subprojects. Folding a subproject that applies its own such script would silently lose updates for the versions in it. I could not fetch the upstream source to confirm this.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/detect.go",
+        "reviewed_head": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
+        "roots": [
+          5109763028
+        ],
+        "severity": "AMBER",
+        "start_line": 308
+      },
+      "fingerprint": "9a9cac5744f3",
+      "fix_files": [
+        "source/gt/internal/repogov/detect.go",
+        "source/gt/tests/repogov_detect_test.go"
+      ],
+      "gap_because": null,
+      "harm": "silent",
+      "issue": null,
+      "line": 308,
+      "loses": "a subproject's applied dependency script gets no updates",
+      "needs": [],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": false,
+      "origin": "introduced",
+      "outcome": "fixed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/detect.go",
+      "reachable_by": "source/gt/internal/cli/repo.go:94",
+      "reason": "applied scripts are part of what an entry updates",
+      "risk": null,
+      "severity": "AMBER",
+      "test": "TestDetectGradleDirectoryWithItsOwnVersionFiles",
+      "tracked": null
+    },
+    {
+      "acceptance": null,
+      "accepted_by": null,
+      "category": "performance",
+      "commit": null,
+      "decision": "dismiss",
+      "dismissal_check": null,
+      "escalation": null,
+      "evidence": [
+        "source/gt/internal/repogov/detect.go:299"
+      ],
+      "finding": {
+        "category": "performance",
+        "failure_scenario": "A repository commits symlinks `a -> .` and `b -> .`, and a settings.gradle with `includeBuild 'a'` and `includeBuild 'b'` on separate lines. `gt repo init` calls Detect (service.go:305), then collapseGradleBuilds, then fetch.build(\".\"). That visits a and b, then a/a, a/b, b/a, b/b and so on. Each path is a distinct key in f.fetched, each Stat succeeds, and each level re-reads the same settings file, doubling until ELOOP at about depth 40. I found no such layout in this tree; the trigger is the content of the governed repository.",
+        "fingerprint": "1c85d9eab146",
+        "issue": "The recursion guard in gradleFetch.build is keyed by the lexical path, while fs.Stat on os.DirFS follows symlinks. A directory symlink pointing back at an ancestor gives a new path at every level, so the visited check never fires and only the OS symlink limit (about 40 on Linux) stops the descent. With two such links reachable as builds, the walk branches in two at each level, roughly 2^40 visits, and `gt repo init` effectively never finishes. The WalkDir above it does not follow symlinks, so this change creates the exposure. The repository's content author writes the links. The harm is a hung CLI on the machine of whoever runs init; nothing leaks or executes.",
+        "origin": "introduced",
+        "path": "source/gt/internal/repogov/detect.go",
+        "reviewed_head": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
+        "roots": [
+          5109763023
+        ],
+        "severity": "AMBER",
+        "start_line": 297
+      },
+      "fingerprint": "1c85d9eab146",
+      "fix_files": [],
+      "gap_because": null,
+      "harm": "none",
+      "issue": null,
+      "line": 297,
+      "loses": null,
+      "needs": [
+        {
+          "condition": "two different directory symlinks each pointing back at an ancestor",
+          "line": "source/gt/internal/repogov/detect.go:299"
+        },
+        {
+          "condition": "a settings file names both looping symlinks as builds",
+          "line": "source/gt/internal/repogov/detect.go:299"
+        }
+      ],
+      "no_gain": false,
+      "no_gain_because": null,
+      "not_worth_because": null,
+      "not_worth_fixing": true,
+      "origin": "introduced",
+      "outcome": "dismissed",
+      "pass": 1,
+      "path": "source/gt/internal/repogov/detect.go",
+      "reachable_by": null,
+      "reason": "a hung local command needing two unlikely conditions",
+      "risk": null,
+      "severity": "AMBER",
+      "test": null,
+      "tracked": null
+    }
+  ],
   "max": 5,
-  "open": {
-    "head": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
-    "pass": 1,
-    "review_base": null,
-    "started": "2026-12-31T14:04:00Z",
-    "step": "pass"
-  },
+  "open": null,
+  "origin_base": "f667e4f7b01e2f8c7800eb68ed5b29e55d348eec",
   "phase": "pr",
-  "steps": [],
+  "steps": [
+    {
+      "commits": [
+        "095c7306c4b0ff6fba4ec8803dc51240f80b9100"
+      ],
+      "fingerprints": [
+        "1c85d9eab146",
+        "9a9cac5744f3",
+        "a7cb1ef39025"
+      ],
+      "head_after": "095c7306c4b0ff6fba4ec8803dc51240f80b9100",
+      "head_before": "fa464c3e3d2c3ddd5e4b1ab76b588871aed3bd05",
+      "pass": 1,
+      "recorded": "2026-12-31T14:09:34Z",
+      "step": "pass",
+      "unfixed": [],
+      "warnings": []
+    }
+  ],
   "unreliable": null,
   "version": 1
 }
