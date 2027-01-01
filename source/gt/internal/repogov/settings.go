@@ -694,13 +694,26 @@ func rulesetChanges(spec repospec.Spec, live *liveRuleset) []SettingChange {
 // is renamed. The referral status is the exception: it is not a job the gate
 // can aggregate, because a referred pull request leaves its job green.
 func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) ([]SettingChange, error) {
+	preview, err := PreviewSettings(ctx, gh, spec, owner, name)
+	return preview.Changes, err
+}
+
+// SettingsPreview keeps advisory warnings separate from changes an apply can make.
+type SettingsPreview struct {
+	Changes           []SettingChange
+	RulesetsAvailable bool
+	BranchWarning     string
+}
+
+// PreviewSettings uses the same live values for the diff and its warnings.
+func PreviewSettings(ctx context.Context, gh GH, spec repospec.Spec, owner, name string) (SettingsPreview, error) {
 	if owner == "" || name == "" {
-		return nil, fmt.Errorf("could not determine the GitHub repository from origin")
+		return SettingsPreview{}, fmt.Errorf("could not determine the GitHub repository from origin")
 	}
 
 	live, err := readRepoSettings(ctx, gh, owner, name)
 	if err != nil {
-		return nil, err
+		return SettingsPreview{}, err
 	}
 	changes := mergeSettingsChanges(spec, live)
 
@@ -708,7 +721,7 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 	mine, others, err := findRuleset(ctx, gh, owner, name, bp.Branch)
 	rulesets := !errors.Is(err, ErrRulesetsUnavailable)
 	if err != nil && rulesets {
-		return nil, err
+		return SettingsPreview{}, err
 	}
 	if rulesets {
 		changes = append(changes, rulesetChanges(spec, mine)...)
@@ -726,22 +739,28 @@ func SettingsDiff(ctx context.Context, gh GH, spec repospec.Spec, owner, name st
 
 	relay, err := lyditeRelayChanges(ctx, gh, spec, owner, name)
 	if err != nil {
-		return nil, err
+		return SettingsPreview{}, err
 	}
 	changes = append(changes, relay...)
 
+	preview := SettingsPreview{RulesetsAvailable: rulesets}
 	// A plan without rulesets has no environments with branch policies either,
 	// so the auto-merge environment is skipped there like branch protection;
 	// reporting it would leave a diff no apply on that plan can converge.
 	if rulesets && wantsAutoMergeEnvironment(spec) {
 		env, err := autoMergeEnvironmentDiff(ctx, gh, spec, owner, name, live.DefaultBranch)
 		if err != nil {
-			return nil, err
+			return SettingsPreview{}, err
 		}
 		changes = append(changes, env...)
+	} else if defaultBranchMismatch(spec, live.DefaultBranch) {
+		// Without the auto-merge environment, protecting another branch
+		// can be deliberate. Warn without proposing a change.
+		preview.BranchWarning = fmt.Sprintf("settings.branch_protection.branch is %q, but the repository's default branch is %q",
+			bp.Branch, live.DefaultBranch)
 	}
-
-	return changes, nil
+	preview.Changes = changes
+	return preview, nil
 }
 
 // readRepoSettings reads the repository object's settings.

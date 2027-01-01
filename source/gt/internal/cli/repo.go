@@ -64,6 +64,7 @@ func repoOptions(ctx context.Context, inv *spec.Invocation, d Deps, skipWorkflow
 		WorkDir:       workdir,
 		RepoOwner:     rcontext.RepoOwner,
 		RepoName:      rcontext.RepoName,
+		DefaultBranch: rcontext.DefaultBranch,
 		GTVersion:     d.Version,
 		SkipWorkflows: skipWorkflows,
 	}, nil
@@ -291,6 +292,7 @@ func confirmSync(inv *spec.Invocation, drifted []repogov.Result) (bool, error) {
 
 func printSpecSummary(inv *spec.Invocation, declared repospec.Spec, opts repogov.Options) {
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "Detected governance for %s/%s:\n", opts.RepoOwner, opts.RepoName)
+	_, _ = fmt.Fprintf(inv.Env.Stdout, "  branch:     %s\n", declared.Settings.BranchProtection.Branch)
 	if len(declared.Dependabot) == 0 {
 		_, _ = fmt.Fprintln(inv.Env.Stdout, "  dependabot: (no ecosystems detected)")
 	}

@@ -34,13 +34,12 @@ func newRepoSettingsDiffCommand(d Deps) *spec.Command {
 				return err
 			}
 			gh := d.gh()
-			changes, err := repogov.SettingsDiff(ctx, gh,
+			preview, err := repogov.PreviewSettings(ctx, gh,
 				declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {
 				return err
 			}
-			protected := warnIfRulesetsUnavailable(ctx, inv, gh, govOpts)
-			printSettingChanges(inv, changes, govOpts, protected)
+			printSettingChanges(inv, preview, govOpts)
 			return nil
 		},
 	}
@@ -60,13 +59,12 @@ func newRepoSettingsApplyCommand(d Deps) *spec.Command {
 			}
 			gh := d.gh()
 
-			changes, err := repogov.SettingsDiff(ctx, gh, declared, govOpts.RepoOwner, govOpts.RepoName)
+			preview, err := repogov.PreviewSettings(ctx, gh, declared, govOpts.RepoOwner, govOpts.RepoName)
 			if err != nil {
 				return err
 			}
-			protected := warnIfRulesetsUnavailable(ctx, inv, gh, govOpts)
-			printSettingChanges(inv, changes, govOpts, protected)
-			if len(changes) == 0 {
+			printSettingChanges(inv, preview, govOpts)
+			if len(preview.Changes) == 0 {
 				return nil
 			}
 
@@ -109,24 +107,19 @@ func loadSpecContext(ctx context.Context, inv *spec.Invocation, d Deps) (repogov
 	return govOpts, declared, nil
 }
 
-// warnIfRulesetsUnavailable warns when the repository's plan has no rulesets
-// and returns whether branch protection is managed. A silent skip would read
-// as "protected" when the default branch has no protection at all.
-func warnIfRulesetsUnavailable(ctx context.Context, inv *spec.Invocation, gh repogov.GH, opts repogov.Options) bool {
-	ok, err := repogov.RulesetsAvailable(ctx, gh, opts.RepoOwner, opts.RepoName)
-	if err != nil || ok {
-		return true
+func printSettingChanges(inv *spec.Invocation, preview repogov.SettingsPreview, opts repogov.Options) {
+	if preview.BranchWarning != "" {
+		inv.Warning("%s", preview.BranchWarning)
 	}
-	inv.Warning("%s/%s is on a plan without rulesets (private repository on a free plan): "+
-		"branch protection is NOT applied and the default branch is unprotected. "+
-		"Make the repository public or upgrade the plan to enforce it. "+
-		"With dependabot_auto_merge enabled, the auto-merge environment is not created either, "+
-		"so the App credentials have no safe home.",
-		opts.RepoOwner, opts.RepoName)
-	return false
-}
-
-func printSettingChanges(inv *spec.Invocation, changes []repogov.SettingChange, opts repogov.Options, protected bool) {
+	if !preview.RulesetsAvailable {
+		inv.Warning("%s/%s is on a plan without rulesets (private repository on a free plan): "+
+			"branch protection is NOT applied and the default branch is unprotected. "+
+			"Make the repository public or upgrade the plan to enforce it. "+
+			"With dependabot_auto_merge enabled, the auto-merge environment is not created either, "+
+			"so the App credentials have no safe home.",
+			opts.RepoOwner, opts.RepoName)
+	}
+	changes := preview.Changes
 	target := fmt.Sprintf("%s/%s", opts.RepoOwner, opts.RepoName)
 	if len(changes) == 0 {
 		inv.Info("%s settings already match.", target)
@@ -136,7 +129,7 @@ func printSettingChanges(inv *spec.Invocation, changes []repogov.SettingChange, 
 	for _, c := range changes {
 		_, _ = fmt.Fprintf(inv.Env.Stdout, "  %s\n", c)
 	}
-	if !protected {
+	if !preview.RulesetsAvailable {
 		return
 	}
 	_, _ = fmt.Fprintf(inv.Env.Stdout, "\nBranch protection will require exactly one check: %q\n", repospec.GateCheckJob)

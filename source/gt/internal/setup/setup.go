@@ -366,12 +366,8 @@ func readDefaultBranch(ctx context.Context, runner git.Runner, root string) stri
 
 func readPlainDefaultBranch(ctx context.Context, runner git.Runner, root string) string {
 	if res, err := runner.Run(ctx, root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		ref := strings.TrimSpace(res.Stdout)
-		if idx := strings.LastIndex(ref, "/"); idx >= 0 {
-			return ref[idx+1:]
-		}
-		if ref != "" {
-			return ref
+		if branch := strings.TrimPrefix(strings.TrimSpace(res.Stdout), "origin/"); branch != "" {
+			return branch
 		}
 	}
 	if res, err := runner.Run(ctx, root, "symbolic-ref", "--short", "HEAD"); err == nil {

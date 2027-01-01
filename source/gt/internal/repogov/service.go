@@ -43,6 +43,8 @@ type Options struct {
 	WorkDir   string
 	RepoOwner string
 	RepoName  string
+	// DefaultBranch seeds new specs only. An empty value keeps the spec default.
+	DefaultBranch string
 	// GTVersion is the running gt version, stamped into rendered files.
 	GTVersion string
 	// SkipWorkflows excludes .github/workflows/** from the run. The weekly
@@ -296,11 +298,13 @@ func displayVersion(v string) string {
 }
 
 // Init seeds a .gt-repo.yaml for a repository that does not have one, using
-// detected ecosystems and the check names its existing workflows already
-// produce. It does not write governance files; callers follow with Sync.
+// the detected default branch and ecosystems. Callers follow with Sync.
 func Init(opts Options) (repospec.Spec, error) {
 	spec := repospec.Default()
 	spec.GTVersion = opts.GTVersion
+	if opts.DefaultBranch != "" {
+		spec.Settings.BranchProtection.Branch = opts.DefaultBranch
+	}
 
 	entries, err := Detect(opts.WorkDir)
 	if err != nil {
