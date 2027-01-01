@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
 	"gopkg.in/yaml.v3"
 )
 

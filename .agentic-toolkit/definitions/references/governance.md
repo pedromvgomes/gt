@@ -66,8 +66,8 @@ pull request waits on `lydite/referral` for a human. The file holds:
   patch-and-minor`. Its paths are the files lydite can measure, joined under
   each entry's `directory`, sorted and de-duplicated: `gomod` → `go.mod`, `go.sum`;
   `cargo` → `Cargo.lock`; `npm` → `package-lock.json`. `pip`, `docker`,
-  `terraform` and `github-actions` contribute nothing: lydite cannot yet
-  measure an action bump, so a workflow path would pass vacuously and the
+  `terraform`, `gradle` and `github-actions` contribute nothing: lydite cannot
+  yet measure an action bump, so a workflow path would pass vacuously and the
   bump stays referred. Manifests (`Cargo.toml`, `package.json`) are never
   listed: lydite reads no comparison from them, so the condition would pass
   vacuously over a manifest-only edit.

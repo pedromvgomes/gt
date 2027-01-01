@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v5/internal/git"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/git"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 	"gopkg.in/yaml.v3"
 )
 

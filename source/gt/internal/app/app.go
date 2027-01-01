@@ -6,9 +6,9 @@ package app
 import (
 	"context"
 
-	gtcli "github.com/pedromvgomes/gt/v5/internal/cli"
-	"github.com/pedromvgomes/gt/v5/internal/config"
-	"github.com/pedromvgomes/gt/v5/internal/selfupdate"
+	gtcli "github.com/pedromvgomes/gt/v6/internal/cli"
+	"github.com/pedromvgomes/gt/v6/internal/config"
+	"github.com/pedromvgomes/gt/v6/internal/selfupdate"
 	vcli "go.vipengele.org/cli/core"
 	"go.vipengele.org/cli/core/buildinfo"
 	"go.vipengele.org/cli/spec"

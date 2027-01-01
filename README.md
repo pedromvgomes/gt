@@ -355,7 +355,7 @@ Every key is optional; the defaults below are what `gt repo config` resolves.
 | Key | Default | Meaning |
 |---|---|---|
 | `gt_version` | — | The gt release that last ran `sync`; `check` warns when the running gt is newer. Written by gt, not by hand. The reusable workflows install the newest gt release of its major. |
-| `dependabot[]` | none | One entry per `ecosystem` (`github-actions`, `gomod`, `npm`, `pip`, `docker`, `terraform`, `cargo`) and `directory`. Optional `note` (emitted as a comment), `groups[]` (`name`, `patterns`, `note`, `applies_to: version-updates\|security-updates`) to move lockstep dependencies in one PR, and `allow[]` (`dependency_name`, `dependency_type`: `direct`, `indirect`, `all`, `production`, `development`) to include dependencies Dependabot skips by default. A `github-actions` entry that covers `.github/workflows` excludes the workflows gt manages, whose pins gt bumps in its releases; your stage workflows are still updated. |
+| `dependabot[]` | none | One entry per `ecosystem` (`github-actions`, `gomod`, `npm`, `pip`, `docker`, `terraform`, `cargo`, `gradle`) and `directory`. Optional `note` (emitted as a comment), `groups[]` (`name`, `patterns`, `note`, `applies_to: version-updates\|security-updates`) to move lockstep dependencies in one PR, and `allow[]` (`dependency_name`, `dependency_type`: `direct`, `indirect`, `all`, `production`, `development`) to include dependencies Dependabot skips by default. A `github-actions` entry that covers `.github/workflows` excludes the workflows gt manages, whose pins gt bumps in its releases; your stage workflows are still updated. |
 | `dependabot_auto_merge` | `enabled: false`, `schedule: "0 1 * * *"`, `max_bump: minor`, `delete_branch: true` | Auto-merge of eligible Dependabot PRs. `schedule` is when the job runs unprompted; with `gt_bot_app` and `pipeline.ci` it also runs each time `gt CI` completes on a Dependabot branch, so a backlog drains without waiting for the next scheduled run. `enabled` is `false` by default and requires the top-level `gt_bot_app` block (`client_id`, `id`), which mints the merge token from a GitHub App, so PRs touching `.github/workflows/**` can merge and behind PRs are updated from the base with CI re-run. The key lives in the `gt-bot` environment, limited to the default branch; see [Dependabot](.agentic-toolkit/definitions/references/dependabot.md). |
 | `lydite` | `enabled: true`, `coverage: true`, `exempt_dependency_bumps: true` | The lydite gate. `dir` scopes it to a subdirectory, `relay` overrides the comment relay identity, `exemptions[]` adds entries to `.lydite/exemptions.yml`. |
 | `pipeline.ci` | `enabled: true`, `stages: [preflight, build, test, end2end]` | Stages rendered into `ci-orchestration.yml`. `stage_permissions` widens one stage's token scopes; `independent_stages` names stages that need not wait for `build`. |
@@ -454,7 +454,7 @@ SCA rows are green, whoever wrote it.
 | `gomod` | `go.mod`, `go.sum` |
 | `cargo` | `Cargo.lock` — never `Cargo.toml`, which lydite cannot measure |
 | `npm` | `package-lock.json` — never `package.json`, for the same reason |
-| `pip`, `docker`, `terraform` | nothing: lydite has no reader, so their bumps stay referred |
+| `pip`, `docker`, `terraform`, `gradle` | nothing: lydite has no reader, so their bumps stay referred |
 | `github-actions` | nothing: lydite cannot yet measure an action bump, so it stays referred |
 
 ```yaml

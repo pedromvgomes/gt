@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 )
 
 func TestParseAppliesDefaults(t *testing.T) {
@@ -21,6 +21,12 @@ func TestParseAppliesDefaults(t *testing.T) {
 	}
 	if spec.Settings.BranchProtection.Branch != "main" {
 		t.Errorf("branch = %q, want main", spec.Settings.BranchProtection.Branch)
+	}
+}
+
+func TestParseAcceptsGradle(t *testing.T) {
+	if _, err := repospec.Parse([]byte("dependabot:\n  - ecosystem: gradle\n    directory: /\n"), "t.yaml"); err != nil {
+		t.Fatalf("Parse() error = %v", err)
 	}
 }
 
