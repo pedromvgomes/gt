@@ -117,9 +117,8 @@ func newRepoConfigCommand(d Deps) *spec.Command {
 		Summary: "Print the resolved " + repospec.FileName + ", with defaults applied",
 		Description: "Emits the spec exactly as gt understands it, after defaults and validation.\n\n" +
 			"gt's workflows consume this rather than parsing " + repospec.FileName + " themselves.\n" +
-			"Re-implementing the defaults in yq had already produced three bugs: `//` is\n" +
-			"the alternative operator, so an explicit `false` reads back as the default,\n" +
-			"and a key gt defaults in Go had no fallback at all in the workflow.",
+			"In yq, `//` substitutes the fallback even for an explicit `false`. Reading\n" +
+			"the file directly also misses defaults that gt supplies in Go.",
 		Args:  spec.NoArgs(),
 		Flags: []spec.Flag{asJSON},
 		Run: func(ctx context.Context, inv *spec.Invocation) error {

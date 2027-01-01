@@ -79,10 +79,8 @@ func (r Report) Clean() bool {
 // gt_version still records an older gt — a repository whose rendering did not
 // change across the releases between.
 //
-// Each was, at some point, left out and made its state permanently unfixable:
-// `check` reported it, `sync` wrote nothing, and the report never cleared.
-// Advice the tool itself cannot take is worse than no advice, because it
-// teaches its reader to ignore the signal.
+// Without any one of these conditions, `check` reports a state that `sync`
+// cannot fix: it returns early without writing the change.
 //
 // VersionStale does not count under skipWorkflows, where apply deliberately
 // withholds the stamp: the workflow files it describes were not rendered, so
@@ -100,9 +98,8 @@ func (r Report) NeedsWrite(skipWorkflows bool) bool {
 //
 // The prefix is not cosmetic drift between two conventions we control: goreleaser
 // stamps main.version from {{.Version}}, which is "1.0.0", while tags, docs and
-// hand-built binaries all say "v1.0.0". A raw string compare therefore called
-// every repository stale the moment it was rendered by anything but a release
-// build, and told its owner to re-sync a repository that was already identical.
+// hand-built binaries all say "v1.0.0". A raw string comparison treats these
+// as different versions and asks owners to re-sync an identical repository.
 //
 // Warning wrongly is worse here than not warning: the whole point of the signal
 // is that it means something when it fires.

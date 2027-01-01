@@ -528,12 +528,10 @@ const mergeQueueRule = "merge_queue"
 // Fixed rather than derived from desiredRuleset(spec), which is the point.
 // required_status_checks is conditional there: with pipeline.ci disabled gt
 // renders no gate, because requiring a context nothing reports would block
-// every pull request forever. Deriving the owned set from that output made the
-// rule look *unmanaged* the moment it was omitted, so apply carried a live
-// `ci-gate` requirement through verbatim and the repository kept the very gate
-// the omission exists to remove — permanently, because diff asked for a
-// removal apply would never perform. merge_queue is owned for the same reason:
-// see mergeQueueRule.
+// every pull request forever. Deriving ownership from that output makes an
+// omitted rule look unmanaged. Apply then preserves a live `ci-gate` requirement
+// even though diff calls for its removal. merge_queue is owned for the same
+// reason: see mergeQueueRule.
 var gtRuleTypes = map[string]bool{
 	"deletion":                true,
 	"non_fast_forward":        true,
