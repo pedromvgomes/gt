@@ -474,6 +474,7 @@ var Ecosystems = []string{
 	"docker",
 	"github-actions",
 	"gomod",
+	"gradle",
 	"npm",
 	"pip",
 	"terraform",

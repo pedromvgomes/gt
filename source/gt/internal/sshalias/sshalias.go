@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v5/internal/config"
+	"github.com/pedromvgomes/gt/v6/internal/config"
 )
 
 // CanonicalHost reverses the alias maps so a URL like git@github-personal:...

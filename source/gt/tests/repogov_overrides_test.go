@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 )
 
 // A written spec must contain only what differs from gt's defaults.

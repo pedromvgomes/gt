@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/clone"
-	"github.com/pedromvgomes/gt/v5/internal/config"
-	"github.com/pedromvgomes/gt/v5/internal/git"
-	"github.com/pedromvgomes/gt/v5/internal/setauth"
-	"github.com/pedromvgomes/gt/v5/internal/setup"
-	"github.com/pedromvgomes/gt/v5/internal/sshalias"
+	"github.com/pedromvgomes/gt/v6/internal/clone"
+	"github.com/pedromvgomes/gt/v6/internal/config"
+	"github.com/pedromvgomes/gt/v6/internal/git"
+	"github.com/pedromvgomes/gt/v6/internal/setauth"
+	"github.com/pedromvgomes/gt/v6/internal/setup"
+	"github.com/pedromvgomes/gt/v6/internal/sshalias"
 )
 
 func TestURLsAddTheHostAnAliasStandsFor(t *testing.T) {

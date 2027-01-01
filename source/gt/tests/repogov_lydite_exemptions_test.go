@@ -10,8 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 )
 
 // lyditeExemptionsDoc mirrors the shape lydite loads, decoded strictly so a
@@ -129,6 +129,7 @@ func TestLyditeExemptionsOmittedForUnreadableEcosystems(t *testing.T) {
 		{Ecosystem: "docker", Directory: "/"},
 		{Ecosystem: "terraform", Directory: "/infra"},
 		{Ecosystem: "github-actions", Directory: "/"},
+		{Ecosystem: "gradle", Directory: "/"},
 	}
 	if content, ok := renderedExemptions(t, spec); ok {
 		t.Errorf("rendered an exemptions file with nothing lydite can measure:\n%s", content)

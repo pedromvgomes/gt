@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/git"
-	"github.com/pedromvgomes/gt/v5/internal/scratch"
+	"github.com/pedromvgomes/gt/v6/internal/git"
+	"github.com/pedromvgomes/gt/v6/internal/scratch"
 )
 
 func TestScratchBranchPromptsForBranchAndSource(t *testing.T) {

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/config"
-	"github.com/pedromvgomes/gt/v5/internal/git"
-	"github.com/pedromvgomes/gt/v5/internal/setup"
+	"github.com/pedromvgomes/gt/v6/internal/config"
+	"github.com/pedromvgomes/gt/v6/internal/git"
+	"github.com/pedromvgomes/gt/v6/internal/setup"
 )
 
 // layManagedRoot gives root the two entries that make it gt-managed: the

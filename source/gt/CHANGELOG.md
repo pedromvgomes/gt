@@ -1,5 +1,29 @@
 # Changelog
 
+## v6.0.0 - 2027-01-01
+
+### Breaking changes
+
+- **repogov:** fail the gate when preflight itself was skipped (#308) (bd8e574)
+- **setup:** match profiles and templates when the origin uses an SSH alias (#307) (83b5a62)
+- **repogov:** let each preflight output skip only its own stage (#299) (a76cc0a)
+
+### Features
+
+- **repo:** render and detect dependabot entries for gradle projects (#322) (8e12df5)
+
+### Fixes
+
+- **worktree:** do not lose work silently when a worktree is removed (#311) (9c9fb77)
+- **repogov:** keep Dependabot off every workflow gt manages (#306) (e5d1c07)
+- **worktree:** check out the current commit of a branch that is on origin (#304) (199bd27)
+- **ci:** install the gt major that rendered the repository (#300) (e3b4a79)
+
+### Other changes
+
+- **deps:** bump go.vipengele.org/update from 0.2.1 to 0.2.4 in /source/gt (#313) (f667e4f)
+- **deps:** bump go.vipengele.org/cli/core from 0.4.0 to 0.7.0 in /source/gt (#318) (10da199)
+
 ## v5.2.1 - 2026-12-25
 
 ### Fixes
