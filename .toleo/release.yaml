@@ -1,9 +1,9 @@
 version: 1
 releases:
   - path: source/gt
-    module: github.com/pedromvgomes/gt/v5
-    previous: v5.2.0
-    version: v5.2.1
+    module: github.com/pedromvgomes/gt/v6
+    previous: v5.2.1
+    version: v6.0.0
     level: 0
-    tree: f70bfa93fb66c951a3529e753ce1c162e5a71fba
+    tree: 309a3cec8c556e0f369b356ee644420701037f00
     reason: changed

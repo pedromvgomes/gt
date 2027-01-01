@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/clone"
-	"github.com/pedromvgomes/gt/v5/internal/git"
-	"github.com/pedromvgomes/gt/v5/internal/worktree"
+	"github.com/pedromvgomes/gt/v6/internal/clone"
+	"github.com/pedromvgomes/gt/v6/internal/git"
+	"github.com/pedromvgomes/gt/v6/internal/worktree"
 	"go.vipengele.org/cli/spec"
 )
 

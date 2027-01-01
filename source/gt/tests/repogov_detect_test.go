@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 )
 
 // writeFile creates a fixture file, making parent directories as needed.

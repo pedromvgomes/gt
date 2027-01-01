@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 	"gopkg.in/yaml.v3"
 )
 

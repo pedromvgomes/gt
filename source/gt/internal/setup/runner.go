@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/pedromvgomes/gt/v5/internal/config"
+	"github.com/pedromvgomes/gt/v6/internal/config"
 	"go.vipengele.org/cli/spec"
 )
 

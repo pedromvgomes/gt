@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/pedromvgomes/gt/v5/internal/repogov"
-	"github.com/pedromvgomes/gt/v5/internal/repospec"
+	"github.com/pedromvgomes/gt/v6/internal/repogov"
+	"github.com/pedromvgomes/gt/v6/internal/repospec"
 	"go.vipengele.org/cli/spec"
 )
 

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/pedromvgomes/gt/v5/internal/sshalias"
+	"github.com/pedromvgomes/gt/v6/internal/sshalias"
 )
 
 // TestMain disables the SSH-config fallback by default so tests don't
